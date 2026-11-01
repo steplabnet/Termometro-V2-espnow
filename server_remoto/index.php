@@ -317,6 +317,14 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       font-size: 1.15rem;
     }
 
+    /* Seconda riga sotto un valore: i kWh che vanno con le ore di Statistiche. */
+    .minmax-sub {
+      color: var(--text-faint);
+      font-size: 0.68rem;
+      font-weight: 600;
+      margin-top: 1px;
+    }
+
     .val-min {
       color: var(--accent-blue);
     }
@@ -2124,26 +2132,25 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
                dava comunque una mano. Le due colonne sommate fanno il tempo di
                scarica: e' la stessa ora, letta in due modi, e per questo
                stanno affiancate invece che su righe diverse.
-               "Oggi" riparte a mezzanotte e vive in RAM; "Ieri" e "Totale"
-               vengono dal file su disco. -->
-          <div class="minmax-row minmax-lead">
-            <div class="minmax-item"><span class="minmax-label">Oggi 100%</span><span class="minmax-val"
-                data-live="stats.todayFull"><?php echo $p['stats']['todayFull'] ?? '--'; ?></span></div>
-            <div class="minmax-item"><span class="minmax-label">Oggi parziale</span><span class="minmax-val"
-                data-live="stats.todayPart"><?php echo $p['stats']['todayPart'] ?? '--'; ?></span></div>
+               Sotto ogni durata, i kWh che il pacco ha consegnato in quelle
+               stesse ore.
+               "Oggi" e "Ieri" sono giorni di calendario: "Oggi" riparte a
+               mezzanotte e vive in RAM; "Ieri" e "Totale" vengono dal file su
+               disco. -->
+          <?php foreach ([
+            ['today', 'Oggi', ' minmax-lead'],
+            ['yest', 'Ieri', ''],
+            ['tot', 'Totale', ''],
+          ] as [$sk, $sl, $sc]): ?>
+          <div class="minmax-row<?php echo $sc; ?>">
+            <div class="minmax-item"><span class="minmax-label"><?php echo $sl; ?> 100%</span><span class="minmax-val"
+                data-live="stats.<?php echo $sk; ?>Full"><?php echo $p['stats'][$sk . 'Full'] ?? '--'; ?></span><span class="minmax-sub"
+                data-live="stats.<?php echo $sk; ?>FullE"><?php echo $p['stats'][$sk . 'FullE'] ?? '--'; ?></span></div>
+            <div class="minmax-item"><span class="minmax-label"><?php echo $sl; ?> parziale</span><span class="minmax-val"
+                data-live="stats.<?php echo $sk; ?>Part"><?php echo $p['stats'][$sk . 'Part'] ?? '--'; ?></span><span class="minmax-sub"
+                data-live="stats.<?php echo $sk; ?>PartE"><?php echo $p['stats'][$sk . 'PartE'] ?? '--'; ?></span></div>
           </div>
-          <div class="minmax-row">
-            <div class="minmax-item"><span class="minmax-label">Ieri 100%</span><span class="minmax-val"
-                data-live="stats.yestFull"><?php echo $p['stats']['yestFull'] ?? '--'; ?></span></div>
-            <div class="minmax-item"><span class="minmax-label">Ieri parziale</span><span class="minmax-val"
-                data-live="stats.yestPart"><?php echo $p['stats']['yestPart'] ?? '--'; ?></span></div>
-          </div>
-          <div class="minmax-row">
-            <div class="minmax-item"><span class="minmax-label">Totale 100%</span><span class="minmax-val"
-                data-live="stats.totFull"><?php echo $p['stats']['totFull'] ?? '--'; ?></span></div>
-            <div class="minmax-item"><span class="minmax-label">Totale parziale</span><span class="minmax-val"
-                data-live="stats.totPart"><?php echo $p['stats']['totPart'] ?? '--'; ?></span></div>
-          </div>
+          <?php endforeach; ?>
           <div class="minmax-row">
             <div class="minmax-item"><span class="minmax-label">A riserva</span><span class="minmax-val"><span
                   data-live="stats.hits"><?php echo $p['stats']['hits']; ?></span> volte</span></div>

@@ -173,32 +173,24 @@ function instant_is_fresh(?array $payload): bool
  *   *_full = the subset of those with no other source in play.
  *   parziale = secs - full, computed where it is shown.
  *
- * THE "DAY" HERE IS NOT THE CALENDAR DAY. It runs from the morning the pack
- * starts charging to the next morning it does: that is the cycle the numbers
- * describe -- fill in the sun, empty over the evening and the night -- and
- * midnight falls in the middle of it, splitting one night's work in two. So
- * the counter rolls over on a charge START, not at 00:00.
+ * Next to the time, the energy the pack delivered (AC side, Wh) in the same
+ * two buckets:
  *
- * Two conditions pick the right transition out of the many charge starts a
- * day has. The charge must begin in the morning window (BATT_CHARGE_HOUR_FROM
- * to BATT_CHARGE_HOUR_TO): a pack that resumes charging at four in the
- * afternoon is finishing today's fill, not opening tomorrow. And it must
- * happen on a LATER calendar day than the one the open cycle started on, so
- * the stop and start of the charge as clouds pass leaves the cycle alone.
+ *   *_wh_full = delivered while it covered the house alone;
+ *   *_wh_part = delivered while other sources were in play too.
  *
- * There is no timeout: with no morning charge at all -- days of rain, or the
- * bridge down -- the cycle simply stays open until one arrives. That is the
- * rule taken literally, and it is the honest reading: those hours of discharge
- * really do belong to the last fill.
+ * The day is the calendar day: the counter rolls over at local midnight, and
+ * the sample that straddles it is split, the part before 00:00 going to the
+ * day that just ended.
  *
- * The cycle in progress lives in tmpfs and is rewritten on every payload build
+ * The day in progress lives in tmpfs and is rewritten on every payload build
  * (a few times a minute); only when it closes is it moved to `prev_*`, added
  * to the running total and pushed to disk, so the disk sees one write a day
  * instead of thousands.
  *
- * The price of that is the cycle in progress: a reboot wipes /dev/shm and the
- * hours accumulated since the morning go with it. The previous cycle and the
- * total are on disk and survive.
+ * The price of that is the day in progress: a reboot wipes /dev/shm and what
+ * was accumulated since midnight goes with it. The previous day and the total
+ * are on disk and survive.
  */
 const BATT_RUNTIME_RAM_FILE = INSTANT_RAM_DIR . '/batt_runtime.json';
 const BATT_RUNTIME_DISK_FILE = __DIR__ . '/batt_runtime.json';
@@ -211,126 +203,116 @@ const BATT_RUNTIME_DISK_FILE = __DIR__ . '/batt_runtime.json';
  */
 const BATT_RUNTIME_MAX_GAP = 300;
 
-/**
- * The morning window, as local hours: only a charge starting inside it can
- * open a new day. From 05:00 to 12:00 -- before five it is still night (and a
- * charge there comes off the grid, not the sun), after noon the fill is
- * already under way.
- */
-const BATT_CHARGE_HOUR_FROM = 5;
-const BATT_CHARGE_HOUR_TO = 12;
-
-/**
- * How far back "ieri" may reach before the card stops calling it that
- * (seconds). Nothing to do with the rollover: it only keeps a cycle from
- * weeks ago being presented as the previous day.
- */
-const BATT_PREV_MAX = 345600;   // 4 giorni
-
-/** Read the counter: RAM first, disk (previous cycle + total) as the fallback. */
+/** Read the counter: RAM first, disk (previous day + total) as the fallback. */
 function batt_runtime_read(): array
 {
     $st = (instant_ram_ready() ? instant_decode(BATT_RUNTIME_RAM_FILE) : null)
         ?? instant_decode(BATT_RUNTIME_DISK_FILE)
         ?? [];
     $int = static fn($v): int => max(0, (int) ($v ?? 0));
+    $wh = static fn($v): float => max(0.0, (float) ($v ?? 0));
     return [
-        // Calendar date the open cycle started on: only a label, used to say
-        // which day the figures belong to.
-        'day'         => (string) ($st['day'] ?? ''),
-        'cycle_start' => $int($st['cycle_start'] ?? 0),
-        'day_secs'    => $int($st['day_secs'] ?? 0),
+        // Calendar date (Y-m-d) the open `day_*` counters belong to.
+        'day'           => (string) ($st['day'] ?? ''),
+        'day_secs'      => $int($st['day_secs'] ?? 0),
         // The _full fields arrived after the plain ones: a file written by the
         // previous version has none, and its seconds stay where they are --
         // counted as discharge, attributed to "parziale" for want of a better
-        // answer, rather than thrown away.
-        'day_full'    => $int($st['day_full'] ?? 0),
-        'prev_day'    => (string) ($st['prev_day'] ?? ''),
-        'prev_start'  => $int($st['prev_start'] ?? 0),
-        'prev_secs'   => $int($st['prev_secs'] ?? 0),
-        'prev_full'   => $int($st['prev_full'] ?? 0),
-        'total_secs'  => $int($st['total_secs'] ?? 0),
-        'total_full'  => $int($st['total_full'] ?? 0),
-        'last_ts'     => $int($st['last_ts'] ?? 0),
+        // answer, rather than thrown away. The _wh_ fields came later still
+        // and simply start from zero.
+        'day_full'      => $int($st['day_full'] ?? 0),
+        'day_wh_full'   => $wh($st['day_wh_full'] ?? 0),
+        'day_wh_part'   => $wh($st['day_wh_part'] ?? 0),
+        'prev_day'      => (string) ($st['prev_day'] ?? ''),
+        'prev_secs'     => $int($st['prev_secs'] ?? 0),
+        'prev_full'     => $int($st['prev_full'] ?? 0),
+        'prev_wh_full'  => $wh($st['prev_wh_full'] ?? 0),
+        'prev_wh_part'  => $wh($st['prev_wh_part'] ?? 0),
+        'total_secs'    => $int($st['total_secs'] ?? 0),
+        'total_full'    => $int($st['total_full'] ?? 0),
+        'total_wh_full' => $wh($st['total_wh_full'] ?? 0),
+        'total_wh_part' => $wh($st['total_wh_part'] ?? 0),
+        'last_ts'       => $int($st['last_ts'] ?? 0),
         // State the battery was in at last_ts: the interval between two samples
         // is credited to the state that held at its start (sample and hold),
         // not to the one that happens to hold now.
-        'disch'       => !empty($st['disch']),
-        'full'        => !empty($st['full']),
-        'charging'    => !empty($st['charging']),
+        'disch'         => !empty($st['disch']),
+        'full'          => !empty($st['full']),
+        'watts'         => $wh($st['watts'] ?? 0),
     ];
+}
+
+/** Credit $secs of the held state (disch/full/watts) to the open day. */
+function batt_runtime_credit(array &$st, int $secs): void
+{
+    if ($secs <= 0 || !$st['disch']) {
+        return;
+    }
+    $wh = $st['watts'] * $secs / 3600.0;
+    $st['day_secs'] += $secs;
+    if ($st['full']) {
+        $st['day_full'] += $secs;
+        $st['day_wh_full'] += $wh;
+    } else {
+        $st['day_wh_part'] += $wh;
+    }
 }
 
 /**
  * Fold the time since the previous call into the counters and store them.
  *
  * $fullCover says whether, at this instant, the battery is covering the house
- * on its own; $charging is what opens the next cycle when it turns true after
- * being false. Returns the updated state: `day_*` is the open cycle, `prev_*`
- * the one before it, `total_*` every cycle already closed.
+ * on its own; $battW is the power it is delivering (AC, W). Returns the
+ * updated state: `day_*` is today, `prev_*` the last day closed (`prev_day`
+ * says which), `total_*` every day already closed.
  */
 function batt_runtime_accumulate(
     bool $discharging,
     bool $fullCover,
-    bool $charging,
+    float $battW,
     int $now
 ): array {
     $st = batt_runtime_read();
-
-    if ($st['cycle_start'] <= 0) {
-        // First run, or a file from the version that counted calendar days:
-        // the open cycle starts at midnight of the day it was labelled with,
-        // which is exactly what those seconds were counted against.
-        $midnight = ($st['day'] !== '') ? strtotime($st['day'] . ' 00:00:00') : false;
-        $st['cycle_start'] = ($midnight === false) ? $now : (int) $midnight;
-    }
+    $today = date('Y-m-d', $now);
     if ($st['day'] === '') {
-        $st['day'] = date('Y-m-d', $st['cycle_start']);
-    }
-
-    // The new morning: a charge that begins inside the morning window, on a
-    // later day than the one the open cycle started on.
-    $hour = (int) date('G', $now);
-    $chargeStart = ($charging && !$st['charging']);
-    $rollover = $chargeStart
-        && $hour >= BATT_CHARGE_HOUR_FROM
-        && $hour < BATT_CHARGE_HOUR_TO
-        && date('Y-m-d', $now) > $st['day'];
-
-    if ($rollover) {
-        $st['prev_day'] = $st['day'];
-        $st['prev_start'] = $st['cycle_start'];
-        $st['prev_secs'] = $st['day_secs'];
-        $st['prev_full'] = $st['day_full'];
-        $st['total_secs'] += $st['day_secs'];
-        $st['total_full'] += $st['day_full'];
-        $st['day_secs'] = 0;
-        $st['day_full'] = 0;
-        $st['cycle_start'] = $now;
-        $st['day'] = date('Y-m-d', $now);
+        $st['day'] = $today;
     }
 
     $delta = $now - $st['last_ts'];
-    if ($st['last_ts'] > 0 && $delta > 0 && $delta <= BATT_RUNTIME_MAX_GAP && $st['disch']) {
-        // A sample straddling the rollover is credited to the cycle that is now
-        // open; splitting it would buy a couple of seconds of precision on a
-        // counter that already loses whole gaps.
-        $st['day_secs'] += $delta;
-        if ($st['full']) {
-            $st['day_full'] += $delta;
+    $valid = ($st['last_ts'] > 0 && $delta > 0 && $delta <= BATT_RUNTIME_MAX_GAP);
+
+    $rollover = ($today > $st['day']);
+    if ($rollover) {
+        // The slice of the last sample that still belongs to the day being
+        // closed: from the previous sample up to midnight.
+        $midnight = (int) strtotime($today . ' 00:00:00');
+        if ($valid && $st['last_ts'] < $midnight) {
+            batt_runtime_credit($st, $midnight - $st['last_ts']);
+            $delta = $now - $midnight;
         }
+        $st['prev_day'] = $st['day'];
+        foreach (['secs', 'full', 'wh_full', 'wh_part'] as $k) {
+            $st['prev_' . $k] = $st['day_' . $k];
+            $st['total_' . $k] += $st['day_' . $k];
+            $st['day_' . $k] = 0;
+        }
+        $st['day'] = $today;
+    }
+
+    if ($valid) {
+        batt_runtime_credit($st, $delta);
     }
     $st['last_ts'] = $now;
     $st['disch'] = $discharging;
     $st['full'] = $discharging && $fullCover;
-    $st['charging'] = $charging;
+    $st['watts'] = $discharging ? max(0.0, $battW) : 0.0;
 
     $json = json_encode($st, JSON_UNESCAPED_SLASHES);
     if ($json === false) {
         return $st;
     }
     $inRam = instant_ram_ready() && instant_write_atomic(BATT_RUNTIME_RAM_FILE, $json);
-    // Disk gets the file when a cycle closes, when there is no RAM to write to,
+    // Disk gets the file when a day closes, when there is no RAM to write to,
     // and once to create it. Nothing else.
     if ($rollover || !$inRam || !is_readable(BATT_RUNTIME_DISK_FILE)) {
         instant_write_atomic(BATT_RUNTIME_DISK_FILE, $json);

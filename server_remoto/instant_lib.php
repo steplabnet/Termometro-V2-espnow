@@ -2131,10 +2131,12 @@ function meteo_build_payload(mysqli $link): array
     || ($mixGridW !== null && $mixPvW !== null
       && $mixGridW <= BATT_COVER_W && $mixPvW <= BATT_COVER_W)
   ));
+  // L'energia si conta sul lato AC, quello che il pacco consegna davvero
+  // alla casa: la stessa misura della barra di copertura.
   $rt = batt_runtime_accumulate(
     $battAvailable && $battDischarging,
     $battAvailable && $battFullCover,
-    $battAvailable && $battCharging,
+    ($safeBattAc0 !== null) ? max(0.0, -$safeBattAc0) : 0.0,
     $now
   );
 
@@ -2142,14 +2144,9 @@ function meteo_build_payload(mysqli $link): array
   $statsTotal = fmtHms((int) $rt['total_secs'] + (int) $rt['day_secs']);
   $statsTodayFull = fmtHms((int) $rt['day_full']);
   $statsTodayPart = fmtHms((int) $rt['day_secs'] - (int) $rt['day_full']);
-  /* "Ieri" e' il ciclo precedente, non il giorno di calendario: la giornata
-   * qui va da quando il pacco inizia a caricare la mattina a quando ricomincia
-   * la mattina dopo (vedi batt_runtime_accumulate). Vale solo se quel ciclo e'
-   * ancora vicino a questo -- con il sito fermo a lungo `prev_*` resta su
-   * qualcosa di molto piu' vecchio, e chiamarlo "ieri" sarebbe una bugia. */
-  $prevGap = ((int) $rt['prev_start'] > 0)
-    ? (int) $rt['cycle_start'] - (int) $rt['prev_start'] : null;
-  $hasPrev = ($prevGap !== null && $prevGap > 0 && $prevGap <= BATT_PREV_MAX);
+  /* "Ieri" e' il giorno di calendario prima di oggi. Se l'ultimo giorno chiuso
+   * e' piu' vecchio (sito fermo a lungo) chiamarlo "ieri" sarebbe una bugia. */
+  $hasPrev = ($rt['prev_day'] !== '' && $rt['prev_day'] === date('Y-m-d', strtotime('-1 day', $now)));
   $statsYestFull = $hasPrev ? fmtHms((int) $rt['prev_full']) : '--';
   $statsYestPart = $hasPrev
     ? fmtHms((int) $rt['prev_secs'] - (int) $rt['prev_full']) : '--';
@@ -2158,6 +2155,15 @@ function meteo_build_payload(mysqli $link): array
     ((int) $rt['total_secs'] + (int) $rt['day_secs'])
     - ((int) $rt['total_full'] + (int) $rt['day_full'])
   );
+  /* L'energia che il pacco ha dato nelle stesse due situazioni, in kWh: da
+   * solo (100%) e insieme alla rete o ai pannelli (parziale). */
+  $statsKwh = static fn(float $wh) => number_format($wh / 1000.0, ($wh >= 100000) ? 1 : 2) . ' kWh';
+  $statsTodayFullE = $statsKwh((float) $rt['day_wh_full']);
+  $statsTodayPartE = $statsKwh((float) $rt['day_wh_part']);
+  $statsYestFullE = $hasPrev ? $statsKwh((float) $rt['prev_wh_full']) : '--';
+  $statsYestPartE = $hasPrev ? $statsKwh((float) $rt['prev_wh_part']) : '--';
+  $statsTotFullE = $statsKwh((float) $rt['total_wh_full'] + (float) $rt['day_wh_full']);
+  $statsTotPartE = $statsKwh((float) $rt['total_wh_part'] + (float) $rt['day_wh_part']);
 
   if ($battAvailable) {
     $st = battReserveHits($link, $now, STATS_DAYS);
@@ -2729,6 +2735,13 @@ function meteo_build_payload(mysqli $link): array
       'yestPart' => $statsYestPart,
       'totFull' => $statsTotFull,
       'totPart' => $statsTotPart,
+      // kWh consegnati dal pacco in quelle stesse ore.
+      'todayFullE' => $statsTodayFullE,
+      'todayPartE' => $statsTodayPartE,
+      'yestFullE' => $statsYestFullE,
+      'yestPartE' => $statsYestPartE,
+      'totFullE' => $statsTotFullE,
+      'totPartE' => $statsTotPartE,
     ],
 
     // Energia: kWh di oggi (impianto e batteria) e i totali di sempre che il
