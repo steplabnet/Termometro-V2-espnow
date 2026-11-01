@@ -244,6 +244,17 @@
         <dd><p>La parte del consumo coperta dalla batteria mentre si scaricava.</p>
           <span class="formula">Batteria = min(scarica, Casa − Rete)</span></dd>
       </div>
+      <div class="item" id="CASA-BATT-100">
+        <span class="swatch" style="background:#ca8a04"></span>
+        <dt><a class="tag" href="#CASA-BATT-100">CASA-BATT-100</a> Batt. 100%</dt>
+        <dd><p>La parte di Batteria in cui il pacco reggeva la casa da solo: FV spento (&lt; 10 W), oppure né rete né FV davano alla casa più di 30 W. Stessa regola della card Statistiche.</p>
+          <span class="formula">Batt. 100% + Batt. parz. = Batteria</span></dd>
+      </div>
+      <div class="item" id="CASA-BATT-PARZ">
+        <span class="swatch" style="background:#fcd34d"></span>
+        <dt><a class="tag" href="#CASA-BATT-PARZ">CASA-BATT-PARZ</a> Batt. parz.</dt>
+        <dd><p>La parte di Batteria in cui rete o FV davano una mano. Le ore prima del 01/11/2026 sono divise in proporzione alle letture a 10 minuti di <code>dati_meteo</code>.</p></dd>
+      </div>
       <div class="item" id="CASA-RETE">
         <span class="swatch" style="background:var(--c-grid-in)"></span>
         <dt><a class="tag" href="#CASA-RETE">CASA-RETE</a> Rete <span class="num">2,32 kWh · 31%</span></dt>
@@ -296,9 +307,11 @@
           <tr><td><a class="tag" href="#FV-IMM">FV-IMM</a></td><td>FV · Immessa</td><td><code>pv_grid</code> in <code>energyTotals()</code></td></tr>
           <tr><td><a class="tag" href="#FV-CAR">FV-CAR</a></td><td>FV · Caricata</td><td>calcolata: Usata − <code>pv_casa</code></td></tr>
           <tr><td><a class="tag" href="#FV-SCA">FV-SCA</a></td><td>FV · Scaricata</td><td><code>batt</code> in <code>energyTotals()</code></td></tr>
-          <tr><td><a class="tag" href="#CASA-TOT">CASA-TOT</a></td><td>Casa · Totale</td><td rowspan="4"><code>index.php</code> → <code>renderTotals()</code>, <code>CASA_PARTS</code><br><code>energia_giorni.php</code></td><td><code>casa</code></td></tr>
+          <tr><td><a class="tag" href="#CASA-TOT">CASA-TOT</a></td><td>Casa · Totale</td><td rowspan="6"><code>index.php</code> → <code>renderTotals()</code>, <code>CASA_PARTS</code><br><code>energia_giorni.php</code></td><td><code>casa</code></td></tr>
           <tr><td><a class="tag" href="#CASA-FV">CASA-FV</a></td><td>Casa · FV</td><td><code>casa_pv</code></td></tr>
           <tr><td><a class="tag" href="#CASA-BATT">CASA-BATT</a></td><td>Casa · Batteria</td><td><code>casa_batt</code></td></tr>
+          <tr><td><a class="tag" href="#CASA-BATT-100">CASA-BATT-100</a></td><td>Casa · Batt. 100%</td><td><code>casa_batt_full</code></td></tr>
+          <tr><td><a class="tag" href="#CASA-BATT-PARZ">CASA-BATT-PARZ</a></td><td>Casa · Batt. parz.</td><td><code>casa_batt_part</code></td></tr>
           <tr><td><a class="tag" href="#CASA-RETE">CASA-RETE</a></td><td>Casa · Rete</td><td><code>casa_grid</code></td></tr>
         </tbody>
       </table>

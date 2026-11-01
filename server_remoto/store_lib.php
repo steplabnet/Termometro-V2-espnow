@@ -216,6 +216,11 @@ function store_write_minmax(mysqli $link, int $now): void
  *          like the mix bar of the Consumo Casa card (meteo_build_payload):
  *          grid first (its import), then the battery's discharge, PV the rest.
  *          The three add up to casa sample by sample, hence hour by hour;
+ *   casa_batt_full / casa_batt_part = casa_batt split by how the battery was
+ *          covering the house, with the rule of the Statistiche card
+ *          (meteo_build_payload): full when the PV is off (< BATT_PV_OFF_W) or
+ *          neither grid nor PV gives the house more than BATT_COVER_W, partial
+ *          otherwise. The two add up to casa_batt (the trapezoids are linear);
  *   export = energy fed into the grid (-gridPower when < 0).
  *
  * Integrated from every MQTT reading, not from the 10-minute history rows:
@@ -240,12 +245,18 @@ function energy_hourly_accumulate(mysqli $link, ?float $pv, ?float $grid, ?float
     'casa_grid' => null,
     'casa_batt' => null,
     'casa_pv' => null,
+    'casa_batt_full' => null,
+    'casa_batt_part' => null,
     'export' => ($grid === null) ? null : max(0.0, -$grid),       // [FV-IMM]
   ];
   if ($casa !== null) {
     $vals['casa_grid'] = min(max(0.0, $grid), $casa);                                   // [CASA-RETE]
     $vals['casa_batt'] = min(max(0.0, -($batt ?? 0.0)), $casa - $vals['casa_grid']);  // [CASA-BATT]
     $vals['casa_pv'] = max(0.0, $casa - $vals['casa_grid'] - $vals['casa_batt']);     // [CASA-FV]
+    $full = ($pv < BATT_PV_OFF_W)
+      || ($vals['casa_grid'] <= BATT_COVER_W && $vals['casa_pv'] <= BATT_COVER_W);
+    $vals['casa_batt_full'] = $full ? $vals['casa_batt'] : 0.0;                         // [CASA-BATT-100]
+    $vals['casa_batt_part'] = $full ? 0.0 : $vals['casa_batt'];                         // [CASA-BATT-PARZ]
   }
   if (!array_filter($vals, static fn($v) => $v !== null)) {
     return;   // no meter reading in this message: keep the previous samples

@@ -2323,10 +2323,16 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
           }
           var casaRows = null, pvRows = null;
           if (t && 'casa' in t) {
-            casaRows = [{ label: 'Totale', color: HOURLY_COLORS.casa, wh: t.casa }].concat(  // [CASA-TOT]
-              CASA_PARTS.filter(function (pt) { return pt.key in t; }).map(function (pt) {
-                return { label: pt.label, color: pt.color, wh: t[pt.key] };
-              }));
+            casaRows = [{ label: 'Totale', color: HOURLY_COLORS.casa, wh: t.casa }];  // [CASA-TOT]
+            CASA_PARTS.filter(function (pt) { return pt.key in t; }).forEach(function (pt) {
+              casaRows.push({ label: pt.label, color: pt.color, wh: t[pt.key] });
+              if (pt.key === 'casa_batt' && 'casa_batt_full' in t) {
+                // Under the battery total, its split like the Statistiche
+                // card: alone on the house, or alongside the grid / the panels.
+                casaRows.push({ label: 'Batt. 100%', color: '#ca8a04', wh: t.casa_batt_full },   // [CASA-BATT-100]
+                  { label: 'Batt. parz.', color: '#fcd34d', wh: t.casa_batt_part });             // [CASA-BATT-PARZ]
+              }
+            });
           }
           if (t && 'pv' in t) {
             pvRows = [{ label: 'Totale', color: HOURLY_COLORS.pv, wh: t.pv }];  // [FV-TOT]
@@ -2361,7 +2367,7 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
         if (!rows) return;
         var tot = rows[0].wh || 0;
         var W = svg.clientWidth || 600, rowH = 26, H = rows.length * rowH;
-        var L = 64, R = 108, pw = Math.max(W - L - R, 10);
+        var L = 76, R = 108, pw = Math.max(W - L - R, 10);
         var max = Math.max.apply(null, rows.map(function (r) { return r.wh; }).concat([1]));
         svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
         svg.setAttribute('height', H);

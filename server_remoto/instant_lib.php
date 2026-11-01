@@ -1088,7 +1088,8 @@ function pvClearSkyHourly(int $day0): array
   return array_map(static fn($v) => round($v, 1), $out);
 }
 
-/* Consumo casa e le sue tre sorgenti, la produzione FV con la parte
+/* Consumo casa e le sue tre sorgenti (la batteria anche divisa fra copertura
+ * 100% e parziale), la produzione FV con la parte
  * immessa in rete e l'energia scaricata dalla batteria (queste ultime non
  * prima di ENERGY_PV_FROM), in Wh, sommati su oggi, mese e anno in corso (dalle stesse
  * righe di `energia_oraria`). Le colonne nate dopo (export) si lasciano fuori
@@ -1106,7 +1107,12 @@ function energyTotals(mysqli $link, int $now): ?array
   $base = ['casa', 'casa_pv', 'casa_batt', 'casa_grid', 'pv', 'batt'];
   $pvFrom = (int) strtotime(ENERGY_PV_FROM);
   $res = null;
-  foreach ([array_merge($base, ['export']), $base] as $chans) {
+  // Dalla piu' ricca alla piu' povera: casa_batt_full/part sono le ultime nate.
+  foreach ([
+    array_merge($base, ['export', 'casa_batt_full', 'casa_batt_part']),
+    array_merge($base, ['export']),
+    $base,
+  ] as $chans) {
     $sel = [];
     foreach ($starts as $k => $t0) {
       foreach ($chans as $ch) {
