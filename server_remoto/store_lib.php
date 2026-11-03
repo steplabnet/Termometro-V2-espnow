@@ -209,8 +209,8 @@ function store_write_minmax(mysqli $link, int $now): void
  * Fold one live reading into `energia_oraria` (Wh per hour), per channel:
  *   pv   = photovoltaic production;
  *   casa = house load net of the battery, pv + grid - batt, the same figure as
- *          the Consumo Casa card and energyToday() (a reading with no battery
- *          counts it as 0, as there);
+ *          the Consumo Casa card (battery on its AC side, $battAc, DC only
+ *          when there is no AC reading; no battery counts as 0, as there);
  *   batt = energy the battery delivered (discharge only, -battPower when < 0);
  *   casa_grid / casa_batt / casa_pv = where the house load came from, split
  *          like the mix bar of the Consumo Casa card (meteo_build_payload):
@@ -234,10 +234,15 @@ function store_write_minmax(mysqli $link, int $now): void
  * while a slow ingest is still running, and two overlapping calls would
  * otherwise count the same interval twice.
  */
-function energy_hourly_accumulate(mysqli $link, ?float $pv, ?float $grid, ?float $batt, int $now): void
+function energy_hourly_accumulate(mysqli $link, ?float $pv, ?float $grid, ?float $batt, int $now,
+  ?float $battAc = null): void
 {
   // ID delle barre ([CASA-TOT], [FV-SCA], ...): vedi docs/barre-energia.html.
-  $casa = ($pv === null || $grid === null) ? null : max(0.0, $pv + $grid - ($batt ?? 0.0));  // [CASA-TOT]
+  // La casa e le sue sorgenti col lato AC della batteria, come la card Consumo
+  // Casa: in standby sulla riserva il pacco segna -10 W DC ma 0 W AC, e quei
+  // 10 W non arrivano alle prese. Senza lettura AC resta il DC.
+  $bh = $battAc ?? $batt;
+  $casa = ($pv === null || $grid === null) ? null : max(0.0, $pv + $grid - ($bh ?? 0.0));  // [CASA-TOT]
   $vals = [
     'pv' => ($pv === null) ? null : max(0.0, $pv),                // [FV-TOT]
     'casa' => $casa,
@@ -251,7 +256,7 @@ function energy_hourly_accumulate(mysqli $link, ?float $pv, ?float $grid, ?float
   ];
   if ($casa !== null) {
     $vals['casa_grid'] = min(max(0.0, $grid), $casa);                                   // [CASA-RETE]
-    $vals['casa_batt'] = min(max(0.0, -($batt ?? 0.0)), $casa - $vals['casa_grid']);  // [CASA-BATT]
+    $vals['casa_batt'] = min(max(0.0, -($bh ?? 0.0)), $casa - $vals['casa_grid']);    // [CASA-BATT]
     $vals['casa_pv'] = max(0.0, $casa - $vals['casa_grid'] - $vals['casa_batt']);     // [CASA-FV]
     $full = ($pv < BATT_PV_OFF_W)
       || ($vals['casa_grid'] <= BATT_COVER_W && $vals['casa_pv'] <= BATT_COVER_W);
@@ -421,8 +426,10 @@ function meteo_store_reading(mysqli $link, array $r): array
   }
 
   // Hourly PV, house and battery energy, integrated from every reading (see
-  // energy_hourly_accumulate). battPower is already null when undated.
-  energy_hourly_accumulate($link, $pvPower, $gridPower, $battPower, $now);
+  // energy_hourly_accumulate). battPower is already null when undated. The
+  // house split takes the AC side, like casaW above.
+  energy_hourly_accumulate($link, $pvPower, $gridPower, $battPower, $now,
+    ($battPower !== null && isset($battLive['battAcW'])) ? -$battLive['battAcW'] : null);
 
   $get = static fn(string $k) => (isset($r[$k]) && $r[$k] !== '') ? $r[$k] : null;
 

@@ -1154,6 +1154,37 @@ function energyTotals(mysqli $link, int $now): ?array
   return $out;
 }
 
+/** Da quando la card Statistiche conta i suoi "Totale": l'ora in cui i
+ * contatori sono stati azzerati (01/11/2026 21:29). */
+const STATS_ENERGY_FROM = '2026-11-01 21:00:00';
+
+/* kWh della batteria per la card Statistiche, divisi fra copertura 100% e
+ * parziale: oggi, ieri e dal STATS_ENERGY_FROM. Si leggono dalle stesse righe
+ * di `energia_oraria` delle barre orizzontali di Consumo casa, cosi' i due
+ * numeri sono lo stesso numero. Wh; null se le colonne non ci sono ancora.
+ */
+function battSplitEnergy(mysqli $link, int $now): ?array
+{
+  $t0 = (int) mktime(0, 0, 0, (int) date('n', $now), (int) date('j', $now), (int) date('Y', $now));
+  $y0 = (int) strtotime('-1 day', $t0);
+  $from = (int) strtotime(STATS_ENERGY_FROM);
+  $sel = [];
+  foreach (['oggi' => "ora >= {$t0}", 'ieri' => "ora >= {$y0} AND ora < {$t0}", 'tot' => "ora >= {$from}"] as $k => $w) {
+    $sel[] = "SUM(CASE WHEN {$w} THEN casa_batt_full_wh ELSE 0 END) AS {$k}_full";
+    $sel[] = "SUM(CASE WHEN {$w} THEN casa_batt_part_wh ELSE 0 END) AS {$k}_part";
+  }
+  try {
+    $res = $link->query('SELECT ' . implode(', ', $sel) . ' FROM energia_oraria WHERE ora >= '
+      . min($y0, $from) . " AND ora <= {$now}");
+  } catch (Throwable $e) {
+    return null;
+  }
+  if (!$res instanceof mysqli_result || !($r = $res->fetch_assoc())) {
+    return null;
+  }
+  return array_map('floatval', $r);
+}
+
 function meteo_build_payload(mysqli $link): array
 {
   $now = time();
@@ -2137,12 +2168,9 @@ function meteo_build_payload(mysqli $link): array
     || ($mixGridW !== null && $mixPvW !== null
       && $mixGridW <= BATT_COVER_W && $mixPvW <= BATT_COVER_W)
   ));
-  // L'energia si conta sul lato AC, quello che il pacco consegna davvero
-  // alla casa: la stessa misura della barra di copertura.
   $rt = batt_runtime_accumulate(
     $battAvailable && $battDischarging,
     $battAvailable && $battFullCover,
-    ($safeBattAc0 !== null) ? max(0.0, -$safeBattAc0) : 0.0,
     $now
   );
 
@@ -2161,15 +2189,19 @@ function meteo_build_payload(mysqli $link): array
     ((int) $rt['total_secs'] + (int) $rt['day_secs'])
     - ((int) $rt['total_full'] + (int) $rt['day_full'])
   );
-  /* L'energia che il pacco ha dato nelle stesse due situazioni, in kWh: da
-   * solo (100%) e insieme alla rete o ai pannelli (parziale). */
-  $statsKwh = static fn(float $wh) => number_format($wh / 1000.0, ($wh >= 100000) ? 1 : 2) . ' kWh';
-  $statsTodayFullE = $statsKwh((float) $rt['day_wh_full']);
-  $statsTodayPartE = $statsKwh((float) $rt['day_wh_part']);
-  $statsYestFullE = $hasPrev ? $statsKwh((float) $rt['prev_wh_full']) : '--';
-  $statsYestPartE = $hasPrev ? $statsKwh((float) $rt['prev_wh_part']) : '--';
-  $statsTotFullE = $statsKwh((float) $rt['total_wh_full'] + (float) $rt['day_wh_full']);
-  $statsTotPartE = $statsKwh((float) $rt['total_wh_part'] + (float) $rt['day_wh_part']);
+  /* L'energia che il pacco ha dato alla casa nelle stesse due situazioni, in
+   * kWh: da solo (100%) e insieme alla rete o ai pannelli (parziale). Viene
+   * dalle barre orarie (battSplitEnergy), non da un contatore suo: due
+   * integrazioni diverse della stessa cosa non tornerebbero mai uguali. */
+  $statsKwh = static fn(?float $wh) => ($wh === null) ? '--'
+    : number_format($wh / 1000.0, ($wh >= 100000) ? 1 : 2) . ' kWh';
+  $se = battSplitEnergy($link, $now);
+  $statsTodayFullE = $statsKwh($se['oggi_full'] ?? null);
+  $statsTodayPartE = $statsKwh($se['oggi_part'] ?? null);
+  $statsYestFullE = $statsKwh($se['ieri_full'] ?? null);
+  $statsYestPartE = $statsKwh($se['ieri_part'] ?? null);
+  $statsTotFullE = $statsKwh($se['tot_full'] ?? null);
+  $statsTotPartE = $statsKwh($se['tot_part'] ?? null);
 
   if ($battAvailable) {
     $st = battReserveHits($link, $now, STATS_DAYS);

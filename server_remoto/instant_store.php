@@ -173,11 +173,9 @@ function instant_is_fresh(?array $payload): bool
  *   *_full = the subset of those with no other source in play.
  *   parziale = secs - full, computed where it is shown.
  *
- * Next to the time, the energy the pack delivered (AC side, Wh) in the same
- * two buckets:
- *
- *   *_wh_full = delivered while it covered the house alone;
- *   *_wh_part = delivered while other sources were in play too.
+ * Only time is counted here. The kWh shown beside it on the Statistiche card
+ * come from `energia_oraria` (battSplitEnergy in instant_lib.php), the same
+ * rows as the Consumo casa bars, so the two always agree.
  *
  * The day is the calendar day: the counter rolls over at local midnight, and
  * the sample that straddles it is split, the part before 00:00 going to the
@@ -210,51 +208,38 @@ function batt_runtime_read(): array
         ?? instant_decode(BATT_RUNTIME_DISK_FILE)
         ?? [];
     $int = static fn($v): int => max(0, (int) ($v ?? 0));
-    $wh = static fn($v): float => max(0.0, (float) ($v ?? 0));
     return [
         // Calendar date (Y-m-d) the open `day_*` counters belong to.
-        'day'           => (string) ($st['day'] ?? ''),
-        'day_secs'      => $int($st['day_secs'] ?? 0),
+        'day'        => (string) ($st['day'] ?? ''),
+        'day_secs'   => $int($st['day_secs'] ?? 0),
         // The _full fields arrived after the plain ones: a file written by the
         // previous version has none, and its seconds stay where they are --
         // counted as discharge, attributed to "parziale" for want of a better
-        // answer, rather than thrown away. The _wh_ fields came later still
-        // and simply start from zero.
-        'day_full'      => $int($st['day_full'] ?? 0),
-        'day_wh_full'   => $wh($st['day_wh_full'] ?? 0),
-        'day_wh_part'   => $wh($st['day_wh_part'] ?? 0),
-        'prev_day'      => (string) ($st['prev_day'] ?? ''),
-        'prev_secs'     => $int($st['prev_secs'] ?? 0),
-        'prev_full'     => $int($st['prev_full'] ?? 0),
-        'prev_wh_full'  => $wh($st['prev_wh_full'] ?? 0),
-        'prev_wh_part'  => $wh($st['prev_wh_part'] ?? 0),
-        'total_secs'    => $int($st['total_secs'] ?? 0),
-        'total_full'    => $int($st['total_full'] ?? 0),
-        'total_wh_full' => $wh($st['total_wh_full'] ?? 0),
-        'total_wh_part' => $wh($st['total_wh_part'] ?? 0),
-        'last_ts'       => $int($st['last_ts'] ?? 0),
+        // answer, rather than thrown away.
+        'day_full'   => $int($st['day_full'] ?? 0),
+        'prev_day'   => (string) ($st['prev_day'] ?? ''),
+        'prev_secs'  => $int($st['prev_secs'] ?? 0),
+        'prev_full'  => $int($st['prev_full'] ?? 0),
+        'total_secs' => $int($st['total_secs'] ?? 0),
+        'total_full' => $int($st['total_full'] ?? 0),
+        'last_ts'    => $int($st['last_ts'] ?? 0),
         // State the battery was in at last_ts: the interval between two samples
         // is credited to the state that held at its start (sample and hold),
         // not to the one that happens to hold now.
-        'disch'         => !empty($st['disch']),
-        'full'          => !empty($st['full']),
-        'watts'         => $wh($st['watts'] ?? 0),
+        'disch'      => !empty($st['disch']),
+        'full'       => !empty($st['full']),
     ];
 }
 
-/** Credit $secs of the held state (disch/full/watts) to the open day. */
+/** Credit $secs of the held state (disch/full) to the open day. */
 function batt_runtime_credit(array &$st, int $secs): void
 {
     if ($secs <= 0 || !$st['disch']) {
         return;
     }
-    $wh = $st['watts'] * $secs / 3600.0;
     $st['day_secs'] += $secs;
     if ($st['full']) {
         $st['day_full'] += $secs;
-        $st['day_wh_full'] += $wh;
-    } else {
-        $st['day_wh_part'] += $wh;
     }
 }
 
@@ -262,16 +247,11 @@ function batt_runtime_credit(array &$st, int $secs): void
  * Fold the time since the previous call into the counters and store them.
  *
  * $fullCover says whether, at this instant, the battery is covering the house
- * on its own; $battW is the power it is delivering (AC, W). Returns the
- * updated state: `day_*` is today, `prev_*` the last day closed (`prev_day`
- * says which), `total_*` every day already closed.
+ * on its own. Returns the updated state: `day_*` is today, `prev_*` the last
+ * day closed (`prev_day` says which), `total_*` every day already closed.
  */
-function batt_runtime_accumulate(
-    bool $discharging,
-    bool $fullCover,
-    float $battW,
-    int $now
-): array {
+function batt_runtime_accumulate(bool $discharging, bool $fullCover, int $now): array
+{
     $st = batt_runtime_read();
     $today = date('Y-m-d', $now);
     if ($st['day'] === '') {
@@ -291,7 +271,7 @@ function batt_runtime_accumulate(
             $delta = $now - $midnight;
         }
         $st['prev_day'] = $st['day'];
-        foreach (['secs', 'full', 'wh_full', 'wh_part'] as $k) {
+        foreach (['secs', 'full'] as $k) {
             $st['prev_' . $k] = $st['day_' . $k];
             $st['total_' . $k] += $st['day_' . $k];
             $st['day_' . $k] = 0;
@@ -305,7 +285,6 @@ function batt_runtime_accumulate(
     $st['last_ts'] = $now;
     $st['disch'] = $discharging;
     $st['full'] = $discharging && $fullCover;
-    $st['watts'] = $discharging ? max(0.0, $battW) : 0.0;
 
     $json = json_encode($st, JSON_UNESCAPED_SLASHES);
     if ($json === false) {

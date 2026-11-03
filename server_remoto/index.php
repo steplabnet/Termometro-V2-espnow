@@ -2132,8 +2132,9 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
                dava comunque una mano. Le due colonne sommate fanno il tempo di
                scarica: e' la stessa ora, letta in due modi, e per questo
                stanno affiancate invece che su righe diverse.
-               Sotto ogni durata, i kWh che il pacco ha consegnato in quelle
-               stesse ore.
+               Sotto ogni durata, i kWh che il pacco ha dato alla casa in
+               quelle stesse situazioni: sono le barre Batt. 100% / Batt. parz.
+               di Consumo casa (energia_oraria), non un contatore a parte.
                "Oggi" e "Ieri" sono giorni di calendario: "Oggi" riparte a
                mezzanotte e vive in RAM; "Ieri" e "Totale" vengono dal file su
                disco. -->
