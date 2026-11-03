@@ -1910,39 +1910,6 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       </div>
     <?php endif; ?>
 
-    <?php if (!empty($p['battAvailable']) && !empty($p['battEff'])): ?>
-      <!-- 13 ter. Rendimento dell'inverter dalle ultime 10 letture istantanee
-           della batteria (non dalle righe ogni 10 minuti), nella direzione in
-           cui il pacco si muove ora; a riposo, l'ultima usata. Rapporto fra le
-           potenze medie: in carica DC / AC, in scarica AC / DC. -->
-      <?php $eff = $p['battEff']; ?>
-      <div class="card border-casabatt" data-card="battEff">
-        <a href="grafico.php?var=battAcDcRatio">
-          <svg xmlns="http://www.w3.org/2000/svg" class="card-icon" viewBox="0 0 24 24" style="color:<?php echo $eff['color']; ?>;"
-            data-live-color="battEff.color"
-            fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" />
-          </svg>
-          <div class="card-label" data-live="battEff.label"><?php echo $eff['label']; ?></div>
-          <div class="card-value"><span data-live="battEff.val"><?php echo $eff['val']; ?></span><span
-              class="card-unit">%</span></div>
-          <div class="flow-state" style="color:<?php echo $eff['color']; ?>;" data-live="battEff.detail"
-            data-live-color="battEff.color">
-            <?php echo $eff['detail']; ?>
-          </div>
-          <!-- Le ultime 10 misure istantanee, la piu' vecchia a sinistra; scala
-               fissa 50-100 %. Passa il dito su una barra per ora e valore. -->
-          <div class="eff-bars" data-live-html="battEff.bars"><?php echo $eff['bars'] ?? ''; ?></div>
-          <div class="minmax-row">
-            <div class="minmax-item"><span class="minmax-label">Ultima misura</span><span class="minmax-val"
-                data-live="battEff.inst"><?php echo $eff['inst'] ?? '--'; ?></span></div>
-            <div class="minmax-item"><span class="minmax-label">Letture</span><span class="minmax-val"
-                data-live="battEff.when"><?php echo $eff['when']; ?></span></div>
-          </div>
-        </a>
-      </div>
-    <?php endif; ?>
-
     <?php if (!empty($p['battAvailable'])): ?>
       <!-- 13 quater. Rendimento per classe di potenza AC: in scarica AC / DC
            per AC erogata (18 classi da 50 W, 0-900 W), in carica DC / AC per
