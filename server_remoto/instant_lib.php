@@ -1109,6 +1109,7 @@ function energyTotals(mysqli $link, int $now): ?array
   $res = null;
   // Dalla piu' ricca alla piu' povera: casa_batt_full/part sono le ultime nate.
   foreach ([
+    array_merge($base, ['export', 'casa_batt_full', 'casa_batt_part', 'batt_loss']),
     array_merge($base, ['export', 'casa_batt_full', 'casa_batt_part']),
     array_merge($base, ['export']),
     $base,
@@ -1116,7 +1117,7 @@ function energyTotals(mysqli $link, int $now): ?array
     $sel = [];
     foreach ($starts as $k => $t0) {
       foreach ($chans as $ch) {
-        $from = in_array($ch, ['pv', 'export', 'batt'], true) ? max($t0, $pvFrom) : $t0;
+        $from = in_array($ch, ['pv', 'export', 'batt', 'batt_loss'], true) ? max($t0, $pvFrom) : $t0;
         $sel[] = "SUM(CASE WHEN ora >= {$from} THEN {$ch}_wh ELSE 0 END) AS {$k}_{$ch}";
       }
       // [FV-CAR] L'FV usato in casa sullo stesso periodo dei contatori FV, per la

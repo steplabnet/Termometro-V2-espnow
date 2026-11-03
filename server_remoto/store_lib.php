@@ -221,6 +221,8 @@ function store_write_minmax(mysqli $link, int $now): void
  *          (meteo_build_payload): full when the PV is off (< BATT_PV_OFF_W) or
  *          neither grid nor PV gives the house more than BATT_COVER_W, partial
  *          otherwise. The two add up to casa_batt (the trapezoids are linear);
+ *   batt_loss = battery conversion loss, the gap between its DC and AC sides
+ *          (needs the AC reading);
  *   export = energy fed into the grid (-gridPower when < 0).
  *
  * Integrated from every MQTT reading, not from the 10-minute history rows:
@@ -252,6 +254,11 @@ function energy_hourly_accumulate(mysqli $link, ?float $pv, ?float $grid, ?float
     'casa_pv' => null,
     'casa_batt_full' => null,
     'casa_batt_part' => null,
+    // [FV-DISP] What the battery's inverter loses converting, input minus
+    // output: AC - DC charging, DC - AC discharging. At rest on the reserve
+    // the pack still drains ~10 W DC with 0 W AC: that lands here too.
+    'batt_loss' => ($batt === null || $battAc === null) ? null
+      : max(0.0, ($batt > 0) ? abs($battAc) - abs($batt) : abs($batt) - abs($battAc)),
     'export' => ($grid === null) ? null : max(0.0, -$grid),       // [FV-IMM]
   ];
   if ($casa !== null) {

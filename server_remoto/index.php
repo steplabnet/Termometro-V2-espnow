@@ -2356,6 +2356,11 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
             if ('batt' in t) {
               pvRows.push({ label: 'Scaricata', color: '#f59e0b', wh: t.batt, noPct: true });  // [FV-SCA]
             }
+            // What the battery's inverter lost between its DC and AC sides,
+            // charging and discharging: not a share of the PV either.
+            if ('batt_loss' in t) {
+              pvRows.push({ label: 'Dispersione', color: '#64748b', wh: t.batt_loss, noPct: true });  // [FV-DISP]
+            }
           }
           renderTotalsChart(document.getElementById('hourly-casa-totals-' + per), casaRows);
           renderTotalsChart(document.getElementById('hourly-pv-totals-' + per), pvRows);

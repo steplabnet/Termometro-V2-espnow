@@ -208,6 +208,13 @@
           Non è una parte della produzione, quindi non ha la percentuale: può includere energia caricata il giorno prima.</p>
           <span class="formula">Σ potenza in uscita dalla batteria × tempo</span></dd>
       </div>
+      <div class="item" id="FV-DISP">
+        <span class="swatch" style="background:#64748b"></span>
+        <dt><a class="tag" href="#FV-DISP">FV-DISP</a> Dispersione <span class="num">senza %</span></dt>
+        <dd><p>Quello che l'inverter della batteria perde fra il lato DC (il pacco) e il lato AC (la casa), in carica e in scarica.
+          Comprende anche i ~10 W che il pacco consuma in standby sulla riserva (DC −10 W, AC 0 W). Le ore prima del 03/11/2026 17:00 sono stimate dalle letture a 10 minuti di <code>dati_meteo</code>.</p>
+          <span class="formula">carica: AC − DC · scarica: DC − AC</span></dd>
+      </div>
     </dl>
   </section>
 
@@ -307,6 +314,7 @@
           <tr><td><a class="tag" href="#FV-IMM">FV-IMM</a></td><td>FV · Immessa</td><td><code>pv_grid</code> in <code>energyTotals()</code></td></tr>
           <tr><td><a class="tag" href="#FV-CAR">FV-CAR</a></td><td>FV · Caricata</td><td>calcolata: Usata − <code>pv_casa</code></td></tr>
           <tr><td><a class="tag" href="#FV-SCA">FV-SCA</a></td><td>FV · Scaricata</td><td><code>batt</code> in <code>energyTotals()</code></td></tr>
+          <tr><td><a class="tag" href="#FV-DISP">FV-DISP</a></td><td>FV · Dispersione</td><td><code>batt_loss</code> in <code>energyTotals()</code></td></tr>
           <tr><td><a class="tag" href="#CASA-TOT">CASA-TOT</a></td><td>Casa · Totale</td><td rowspan="6"><code>index.php</code> → <code>renderTotals()</code>, <code>CASA_PARTS</code><br><code>energia_giorni.php</code></td><td><code>casa</code></td></tr>
           <tr><td><a class="tag" href="#CASA-FV">CASA-FV</a></td><td>Casa · FV</td><td><code>casa_pv</code></td></tr>
           <tr><td><a class="tag" href="#CASA-BATT">CASA-BATT</a></td><td>Casa · Batteria</td><td><code>casa_batt</code></td></tr>
