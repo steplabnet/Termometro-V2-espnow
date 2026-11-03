@@ -1643,38 +1643,40 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       </div>
     <?php endif; ?>
 
-    <?php if (!empty($p['battAvailable']) && $emAvailable): ?>
-      <!-- 9c. Autonomia / Fine carica: in scarica l'ora in cui il pacco
-           arriverebbe al 12% (riserva) se il ritmo dell'ultima mezz'ora restasse quello;
-           in carica l'ora del pieno allo stesso modo. Pura retta, senza sole:
-           a pacco fermo la card non si vede. -->
-      <div class="card border-inizio" data-card="inizioCarica"
-        style="<?php echo showStyle($p['inizioCarica']['show']); ?>"
-        data-live-show="inizioCarica.show">
-        <a href="grafico.php?var=battSoc">
+    <?php if (!empty($p['battAvailable'])): ?>
+      <!-- 9c. Potenza batteria: quella che entra nell'inverter del pacco (DC
+           in scarica, AC in carica) e la barra che la divide fra usata --
+           arrivata alla casa o accumulata nelle celle -- e dispersa nella
+           conversione. Al posto della vecchia card Autonomia. -->
+      <?php $bf = $p['battFlow'] ?? ['show' => false]; ?>
+      <div class="card border-inizio" data-card="battFlow"
+        style="<?php echo showStyle($bf['show']); ?>" data-live-show="battFlow.show">
+        <a href="grafico.php?var=battPower">
           <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-inizio" viewBox="0 0 24 24"
             fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 3v2M5.6 7.6 4.2 6.2M18.4 7.6l1.4-1.4M3 14h2M19 14h2" />
-            <path d="M8 14a4 4 0 0 1 8 0" />
-            <path d="M2 18h20M6 21h12" />
+            <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" />
           </svg>
-          <div class="card-label" data-live="inizioCarica.label"><?php echo $p['inizioCarica']['label']; ?></div>
-          <div class="card-value" style="text-align:center;"><span data-live-html="inizioCarica.val"><?php echo $p['inizioCarica']['val']; ?></span></div>
-
-          <!-- Icona di stato (solo in scarica): spunta verde se il sole arriva
-               prima che il pacco tocchi la riserva, triangolo giallo se quel giorno dopo il
-               sorpasso e' ricaduto o se arriva in ritardo di meno di due ore,
-               ottagono rosso oltre. Il markup arriva gia' fatto dal payload. -->
-          <div class="state-row" style="color:<?php echo $p['inizioCarica']['iconColor']; ?>;"
-            data-live-html="inizioCarica.icon" data-live-color="inizioCarica.iconColor">
-            <?php echo $p['inizioCarica']['icon']; ?>
+          <div class="card-label">Potenza batteria</div>
+          <div class="card-value"><span data-live="battFlow.val"><?php echo $bf['val'] ?? '--'; ?></span><span
+              class="card-unit">W</span></div>
+          <div class="flow-state" data-live="battFlow.state"><?php echo $bf['state'] ?? ''; ?></div>
+          <!-- Verde quello che arriva a destinazione, ardesia quello che si
+               perde: lo stesso colore della barra Dispersione della Produzione FV. -->
+          <div class="mix-bar">
+            <div class="mix-seg" title="Usata" data-live-width="battFlow.used"
+              style="width:<?php echo $bf['used'] ?? '0%'; ?>; background:var(--accent-green);"></div>
+            <div class="mix-seg" title="Dispersa" data-live-width="battFlow.loss"
+              style="width:<?php echo $bf['loss'] ?? '0%'; ?>; background:#64748b;"></div>
           </div>
-
+          <div class="mix-legend">
+            <span style="color:var(--accent-green);">&#9679; <span data-live="battFlow.usedLabel"><?php echo $bf['usedLabel'] ?? 'Usata'; ?></span>
+              <span data-live="battFlow.usedW"><?php echo $bf['usedW'] ?? '--'; ?></span></span>
+            <span style="color:#64748b;">&#9679; Dispersa <span
+                data-live="battFlow.lossW"><?php echo $bf['lossW'] ?? '--'; ?></span></span>
+          </div>
           <div class="minmax-row">
-            <div class="minmax-item"><span class="minmax-label">Tra</span><span
-                class="minmax-val" data-live="inizioCarica.in"><?php echo $p['inizioCarica']['in']; ?></span></div>
-            <div class="minmax-item"><span class="minmax-label">Ritmo</span><span
-                class="minmax-val" data-live-html="inizioCarica.rate"><?php echo $p['inizioCarica']['rate']; ?></span></div>
+            <div class="minmax-item"><span class="minmax-label">Rendimento</span><span class="minmax-val"
+                data-live="battFlow.eff"><?php echo $bf['eff'] ?? '--'; ?></span></div>
           </div>
         </a>
       </div>

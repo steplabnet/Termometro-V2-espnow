@@ -2531,6 +2531,45 @@ function meteo_build_payload(mysqli $link): array
     ];
   }
 
+  /* Card "Potenza batteria": la potenza che entra nell'inverter del pacco e
+   * come si divide fra quello che arriva a destinazione e quello che si
+   * disperde. In scarica entra il DC del pacco ed esce l'AC verso la casa; in
+   * carica entra l'AC ed esce il DC che finisce nelle celle. In standby sulla
+   * riserva il pacco tira ~10 W DC e non da' niente in AC: tutto disperso.
+   * Stessa differenza della barra Dispersione della Produzione FV. */
+  $bf = [
+    'show' => false,
+    'val' => '--',
+    'state' => '',
+    'used' => '0%',
+    'loss' => '0%',
+    'usedW' => '--',
+    'lossW' => '--',
+    'usedLabel' => 'Usata',
+    'eff' => '--',
+  ];
+  if ($battAvailable && $safeBattPower0 !== null && isset($battDiag['battAcW'])) {
+    $bfDc = abs($safeBattPower0);
+    $bfAc = abs((float) $battDiag['battAcW']);
+    $bfCharging = ($safeBattPower0 > 0);
+    $bfIn = $bfCharging ? $bfAc : $bfDc;
+    $bfUsed = min($bfIn, $bfCharging ? $bfDc : $bfAc);
+    $bfLoss = max(0.0, $bfIn - $bfUsed);
+    $bf['show'] = true;
+    $bf['val'] = (string) round($bfIn);
+    $bf['state'] = $battCharging ? 'In carica' : ($battDischarging ? 'In scarica' : 'Standby');
+    $bf['usedLabel'] = $bfCharging ? 'Accumulata' : 'Alla casa';
+    $bf['usedW'] = fmtW($bfUsed);
+    $bf['lossW'] = fmtW($bfLoss);
+    if ($bfIn >= 1) {
+      $pctUsed = (int) round($bfUsed / $bfIn * 100);
+      $bf['used'] = $pctUsed . '%';
+      // La dispersione prende il resto: due larghezze che fanno esattamente 100%.
+      $bf['loss'] = max(0, 100 - $pctUsed) . '%';
+      $bf['eff'] = $pctUsed . '%';
+    }
+  }
+
   /* Carichi consigliati: quali elettrodomestici accendere adesso. Il requisito
    * e' lo stesso per tutti -- il fotovoltaico supera il consumo casa e nel
    * pacco e' almeno al CARICHI_MIN_BATT_SOC -- e la soglia di ogni carico
@@ -2847,6 +2886,10 @@ function meteo_build_payload(mysqli $link): array
       'pAc' => $fmtNum($d('battAcW'), 0, 'W'),
       'acDc' => $fmtNum($acDcRatio, 1, '%') . $acDcDir,
     ],
+
+    // Potenza in ingresso all'inverter della batteria, divisa fra usata e
+    // dispersa: la card che in pagina ha preso il posto di Autonomia.
+    'battFlow' => $bf,
 
     // Autonomia in scarica (ora in cui si arriva a BATT_AUTONOMY_SOC), fine
     // carica in carica (ora del 100%): entrambe al ritmo dell'ultima mezz'ora.
