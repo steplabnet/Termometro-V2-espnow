@@ -30,6 +30,13 @@ from zbot import BOT_TOKEN, CHAT_ID
 GROUP_CHAT_ID = -5102046824
 ALLOWED_CHATS = {CHAT_ID, GROUP_CHAT_ID}
 
+# Per-chat authorization managed on telegram_chats.php; ALLOWED_CHATS stays
+# the default for chats not decided there, and the fallback if it's missing.
+try:
+    from bot_access import BotAccess
+except ImportError:
+    BotAccess = None
+
 # ── Paths ───────────────────────────────────────────────────────────────────
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Pinned to the same absolute path used by alarms.php so the two processes
@@ -1461,7 +1468,38 @@ def format_forecast():
     return "\n".join(lines)
 
 
+def rule_label(rule):
+    msg = (rule.get("message") or "").strip()
+    return _with_icon(rule.get("icon"), msg if msg else f"regola #{rule['id']}")
+
+
+def rule_overview(rule, bots, state, today_str):
+    """(label, descr, status tail, active?) of one rule, as /alarms shows it."""
+    rid = str(rule["id"])
+    label = rule_label(rule)
+    descr = rule_describe(rule)
+    bot = bots.get(rule.get("bot_id")) if rule.get("bot_id") else None
+    if bot:
+        descr += f" → bot {bot.get('name') or ('#' + str(rule.get('bot_id')))}"
+
+    if not rule["enabled"]:
+        return label, descr, " — disattiva", False
+    entry = state.get(rid) if isinstance(state.get(rid), dict) else {}
+    if is_scheduled_rule(rule):
+        last = entry.get("last_fired")
+        if last == today_str:
+            return label, descr, "  [INVIATO OGGI]", True
+        if last:
+            return label, descr, f" (ultimo invio: {last})", False
+        return label, descr, "", False
+    if entry.get("fired"):
+        fired_at = entry.get("fired_at", "")
+        return label, descr, f"  [FIRED {fired_at}]" if fired_at else "  [FIRED]", True
+    return label, descr, "", False
+
+
 def format_alarms_summary():
+    """The rule list, with the alarm submenu keyboard (one button per rule)."""
     rules = load_rules()
     bots = load_bots()
     state = load_state()
@@ -1472,39 +1510,52 @@ def format_alarms_summary():
     active = []
     today_str = datetime.now().strftime("%Y-%m-%d")
     for rule in rules:
-        rid = str(rule["id"])
-        msg = (rule.get("message") or "").strip()
-        label = _with_icon(rule.get("icon"), msg if msg else f"regola #{rid}")
-        descr = rule_describe(rule)
-        bot = bots.get(rule.get("bot_id")) if rule.get("bot_id") else None
-        if bot:
-            descr += f" → bot {bot.get('name') or ('#' + str(rule.get('bot_id')))}"
-
-        if not rule["enabled"]:
-            lines.append(f"  • #{rid} \"{label}\" [{descr}] — disattiva")
-            continue
-
-        entry = state.get(rid) if isinstance(state.get(rid), dict) else {}
-        if is_scheduled_rule(rule):
-            last = entry.get("last_fired")
-            if last == today_str:
-                lines.append(f"  • #{rid} \"{label}\" [{descr}]  [INVIATO OGGI]")
-                active.append(label)
-            elif last:
-                lines.append(f"  • #{rid} \"{label}\" [{descr}] (ultimo invio: {last})")
-            else:
-                lines.append(f"  • #{rid} \"{label}\" [{descr}]")
-        else:
-            if entry.get("fired"):
-                fired_at = entry.get("fired_at", "")
-                tail = f"  [FIRED {fired_at}]" if fired_at else "  [FIRED]"
-                lines.append(f"  • #{rid} \"{label}\" [{descr}]{tail}")
-                active.append(label)
-            else:
-                lines.append(f"  • #{rid} \"{label}\" [{descr}]")
+        label, descr, tail, is_active = rule_overview(rule, bots, state, today_str)
+        lines.append(f"  • #{rule['id']} \"{label}\" [{descr}]{tail}")
+        if is_active:
+            active.append(label)
 
     lines.append("")
     lines.append("Allarmi attivi: " + (", ".join(active) if active else "nessuno"))
+    lines.append("Tocca un allarme qui sotto per i dettagli.")
+    return Reply("\n".join(lines), markup=alarms_keyboard(rules))
+
+
+ALARM_BUTTON_MAX = 40  # long rule messages would make huge buttons
+
+
+def alarms_keyboard(rules):
+    """Reply keyboard replacing the main menu: one "#<id> <label>" button per
+    rule, two per row, plus the back button. The "#<id>" prefix is how
+    handle_command() recognises a press, whatever the label became."""
+    buttons = []
+    for rule in rules:
+        text = f"#{rule['id']} {rule_label(rule)}"
+        if len(text) > ALARM_BUTTON_MAX:
+            text = text[:ALARM_BUTTON_MAX - 1] + "…"
+        buttons.append({"text": text})
+    rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+    rows.append([{"text": BACK_BUTTON}])
+    return {"keyboard": rows, "resize_keyboard": True, "is_persistent": True}
+
+
+def format_alarm_detail(rid):
+    """One rule in full, for a press on its submenu button."""
+    rule = next((r for r in load_rules() if str(r["id"]) == rid), None)
+    if not rule:
+        return f"Allarme #{rid} non trovato (forse è stato eliminato da alarms.php)."
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    label, descr, tail, is_active = rule_overview(rule, load_bots(), load_state(), today_str)
+    if not rule["enabled"]:
+        status = "⏸️ disattivato"
+    elif is_active:
+        status = "🔴 " + tail.strip(" []")
+    else:
+        status = "🟢 a riposo" + (f" —{tail.strip()}" if tail else "")
+    lines = [f"Allarme #{rule['id']}", label, "", f"Condizione: {descr}", f"Stato: {status}"]
+    restore = (rule.get("restore_message") or "").strip()
+    if restore:
+        lines.append(f"Rientro: {_with_icon(rule.get('restore_icon'), restore)}")
     return "\n".join(lines)
 
 
@@ -1520,6 +1571,26 @@ HELP_TEXT = (
     "/reboot — riavvia il Raspberry\n"
     "/help — questo messaggio"
 )
+
+# Persistent keyboard under the chat input: each button sends its label,
+# which MENU_BUTTONS maps back to a command
+MENU_BUTTONS = {
+    "🌡️ Temperature": "/temperature",
+    "⚡ Energia": "/energia",
+    "🔋 Batteria": "/batteria",
+    "🔔 Allarmi": "/alarms",
+}
+# Last row of the submenus: brings the main keyboard back
+BACK_BUTTON = "⬅️ Indietro"
+# Match without U+FE0F: Telegram clients may drop the variation selector
+MENU_LOOKUP = {k.replace("️", ""): v
+               for k, v in {**MENU_BUTTONS, BACK_BUTTON: "/menu"}.items()}
+MENU_KEYBOARD = {
+    "keyboard": [[{"text": "🌡️ Temperature"}, {"text": "⚡ Energia"}],
+                 [{"text": "🔋 Batteria"}, {"text": "🔔 Allarmi"}]],
+    "resize_keyboard": True,
+    "is_persistent": True,
+}
 
 
 def do_reboot():
@@ -1555,7 +1626,12 @@ def handle_command(text, chat_id=CHAT_ID):
         cmd = cmd.split("@", 1)[0]
 
     if cmd in ("/start", "/help"):
-        return HELP_TEXT
+        return Reply(HELP_TEXT, markup=MENU_KEYBOARD)
+    if cmd == "/menu":
+        return Reply("Menu principale", markup=MENU_KEYBOARD)
+    if cmd.startswith("#") and len(cmd) > 1:
+        # A button of the alarm submenu: "#<rule id> <label>"
+        return format_alarm_detail(parts[0][1:])
     if cmd == "/status":
         # Bare /status opens the chooser; an argument (or one of the shortcut
         # commands below) goes straight to that report.
@@ -1605,6 +1681,14 @@ def send_reply(reply, chat_id):
 
 # ── Telegram long polling ───────────────────────────────────────────────────
 _offset = 0
+_access = None  # BotAccess, set in main()
+
+
+def chat_allowed(update, chat_id):
+    """Record the chat on telegram_chats.php and say whether to answer it."""
+    if _access is None:
+        return chat_id in ALLOWED_CHATS
+    return _access.check(update)
 
 
 def telegram_poll_once():
@@ -1638,7 +1722,7 @@ def telegram_poll_once():
         if cb:
             cb_chat = (cb.get("message") or {}).get("chat", {}).get("id")
             answer_callback_query(cb.get("id"))
-            if cb_chat not in ALLOWED_CHATS:
+            if not chat_allowed(update, cb_chat):
                 log(f"[poll] ignoring callback from chat_id={cb_chat}")
                 continue
             data_str = cb.get("data") or ""
@@ -1656,10 +1740,11 @@ def telegram_poll_once():
             continue
         chat = msg.get("chat", {})
         chat_id = chat.get("id")
-        if chat_id not in ALLOWED_CHATS:
+        if not chat_allowed(update, chat_id):
             log(f"[poll] ignoring message from chat_id={chat_id}")
             continue
         text = msg.get("text", "")
+        text = MENU_LOOKUP.get(text.replace("️", "").strip(), text)
         try:
             reply = handle_command(text, chat_id)
         except Exception as e:
@@ -1684,13 +1769,18 @@ def drain_pending_updates():
 
 
 def main():
+    global _access
     log("Alarm watcher starting…")
+    if BotAccess is not None:
+        _access = BotAccess(BOT_TOKEN, "meteo-alarms", ALLOWED_CHATS, log=log)
     set_bot_commands()
     drain_pending_updates()
     # Announce startup. The watcher is launched at boot (systemd/rc), so this
     # doubles as a "Raspberry acceso" notification. Sent after draining pending
     # updates so it isn't lost among queued messages.
-    send_message("🔌 Raspberry avviato — stazione meteo online.")
+    # Carries the menu keyboard so the owner's chat gets it without /start.
+    send_message("🔌 Raspberry avviato — stazione meteo online.",
+                 reply_markup=MENU_KEYBOARD)
     last_alarm_check = 0.0
     while True:
         telegram_poll_once()

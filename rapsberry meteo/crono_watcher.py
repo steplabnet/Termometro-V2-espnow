@@ -49,6 +49,13 @@ from datetime import datetime, time as dt_time, timedelta
 import requests
 import paho.mqtt.client as mqtt
 
+# Per-chat authorization managed on telegram_chats.php; the bot's configured
+# chat stays the default, and the only allowed chat if this is missing.
+try:
+    from bot_access import BotAccess
+except ImportError:
+    BotAccess = None
+
 # ── Paths ───────────────────────────────────────────────────────────────────
 CRONO_DB_PATH = "/var/www/html/crono.db"     # schedule + override + learning (read-write)
 ALARMS_DB_PATH = "/var/www/html/alarms.db"   # bots table (read-only)
@@ -900,15 +907,35 @@ def telegram_poll_once(con, settings, bot, offset, client, ctl):
     return offset
 
 
+_access = {}  # token -> BotAccess; the bot can be switched on the web page
+
+
+def bot_access(bot):
+    """The bot's BotAccess, created (and listed on telegram_chats.php) on first use."""
+    if BotAccess is None:
+        return None
+    access = _access.get(bot["token"])
+    if access is None:
+        access = _access[bot["token"]] = BotAccess(bot["token"], "meteo-crono", [bot["chat_id"]], log=log)
+    return access
+
+
+def chat_allowed(bot, upd, chat):
+    """Record the chat on telegram_chats.php and say whether to answer it."""
+    access = bot_access(bot)
+    if access is None:
+        return chat == str(bot["chat_id"])
+    return access.check(upd)
+
+
 def handle_update(con, settings, bot, upd, client, ctl):
     token = bot["token"]
-    chat_ok = str(bot["chat_id"])
 
     # Inline-keyboard taps.
     cq = upd.get("callback_query")
     if cq:
         chat = str((cq.get("message") or {}).get("chat", {}).get("id"))
-        if chat != chat_ok:
+        if not chat_allowed(bot, upd, chat):
             tg(token, "answerCallbackQuery", callback_query_id=cq["id"])
             return
         handle_callback(con, settings, bot, cq, client, ctl)
@@ -917,25 +944,27 @@ def handle_update(con, settings, bot, upd, client, ctl):
     msg = upd.get("message")
     if not msg:
         return
-    if str(msg.get("chat", {}).get("id")) != chat_ok:
+    # Reply to the chat that wrote: more than one chat can be authorized
+    chat = str(msg.get("chat", {}).get("id"))
+    if not chat_allowed(bot, upd, chat):
         return
     kind, value = parse_command_text(msg.get("text", ""))
     if kind == "help":
-        tg(token, "sendMessage", chat_id=chat_ok, text=HELP_TEXT)
+        tg(token, "sendMessage", chat_id=chat, text=HELP_TEXT)
     elif kind == "status":
-        tg(token, "sendMessage", chat_id=chat_ok, text=status_text(con, settings))
+        tg(token, "sendMessage", chat_id=chat, text=status_text(con, settings))
     elif kind == "on":
-        tg(token, "sendMessage", chat_id=chat_ok,
+        tg(token, "sendMessage", chat_id=chat,
            text="A che temperatura accendo?", reply_markup=temp_keyboard())
     elif kind == "off":
-        tg(token, "sendMessage", chat_id=chat_ok,
+        tg(token, "sendMessage", chat_id=chat,
            text="Spengo. Per quanto tempo?", reply_markup=duration_keyboard("off", None))
     elif kind == "set":
-        tg(token, "sendMessage", chat_id=chat_ok,
+        tg(token, "sendMessage", chat_id=chat,
            text=f"Imposto {_fmt_num(value)}°C. Per quanto tempo?",
            reply_markup=duration_keyboard("set", value))
     else:
-        tg(token, "sendMessage", chat_id=chat_ok,
+        tg(token, "sendMessage", chat_id=chat,
            text="Non ho capito. " + HELP_TEXT)
 
 
@@ -1175,6 +1204,7 @@ def main():
                     tg_token = bot["token"]
                     tg_offset = drain_pending(tg_token)
                     log(f"[tg] polling bot '{bot.get('name')}'")
+                    bot_access(bot)
                 tg_offset = telegram_poll_once(con, settings, bot, tg_offset, client, ctl)
             else:
                 tg_token = None

@@ -31,6 +31,8 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 
 # file | destination directory | systemd unit to restart (empty = none)
 TARGETS=(
+  "bot_access.py|/var/www/html|"
+  "telegram_chats.php|/var/www/html|"
   "mqtt_receiver.py|/var/www/html|meteo-receiver.service"
   "meteo.py|/home/admin/Desktop/meteo|meteo.service"
   "alarm_watcher.py|/var/www/html|meteo-alarms.service"

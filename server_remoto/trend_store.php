@@ -374,11 +374,13 @@ function batt_eff_samples(): array
  *   eff_chg   charge efficiency DC / AC,    class by AC drawn from the house,
  *             20 classes of 100 W, 0..2000 W
  *
- * Only the current value of each class is kept: a new reading replaces it
- * with (stored + latest) / 2, field by field, so the latest reading weighs
- * half and older ones fade. An empty class takes the first reading as it is.
- * A reading at or above the table's max in the class power is not kept.
- * A stored table with a different class count is dropped and starts again.
+ * Each class keeps a histogram of the efficiencies measured in it, at 1 %
+ * resolution: ['h' => [percent => count, ...], 't' => last reading],
+ * percent rounded to the
+ * nearest integer. The value of the class is the mean of its histogram
+ * (batt_curve_mean). A reading at or above the table's max in the class
+ * power is not kept. A stored table with a different class count, and
+ * classes in the old single-value format, are dropped and start again.
  *
  * RAM only, in the same tmpfs as the rest: a reboot starts the tables again.
  */
@@ -396,24 +398,48 @@ function batt_curves_add(float $dc, float $ac): void
         return;
     }
     if ($dc > 0) {
-        batt_curve_update('eff_chg', $ac0, ['eff' => $dc0 / $ac0 * 100]);
+        batt_curve_update('eff_chg', $ac0, $dc0 / $ac0 * 100);
     } else {
-        batt_curve_update('eff_dis', $ac0, ['eff' => $ac0 / $dc0 * 100]);
+        batt_curve_update('eff_dis', $ac0, $ac0 / $dc0 * 100);
     }
 }
 
-/** One stored class as an array of fields. The first discharge efficiency
- * table stored bare numbers; read them as ['eff' => n]. */
+/** One stored class as ['h' => [int percent => int count]], or null when
+ * empty. Earlier tables kept one value per class (a bare number or
+ * ['eff' => n]): no counts behind it, so it is dropped. */
 function batt_curve_bin($v): ?array
 {
-    if (is_numeric($v)) {
-        return ['eff' => (float) $v];
+    if (!is_array($v) || !is_array($v['h'] ?? null)) {
+        return null;
     }
-    return is_array($v) ? $v : null;
+    $h = [];
+    foreach ($v['h'] as $pct => $cnt) {
+        if (is_numeric($pct) && is_numeric($cnt) && (int) $cnt > 0) {
+            $h[(int) $pct] = (int) $cnt;
+        }
+    }
+    if ($h === []) {
+        return null;
+    }
+    ksort($h);
+    // 't': when the class last got a reading (rendimento_classi.php marks it).
+    return ['h' => $h, 't' => (int) ($v['t'] ?? 0)];
 }
 
-/** Fold one reading into the class of $classW in table $name. */
-function batt_curve_update(string $name, float $classW, array $vals): bool
+/** Mean of a class histogram, null when empty. */
+function batt_curve_mean(?array $bin): ?float
+{
+    $n = 0;
+    $sum = 0;
+    foreach (($bin['h'] ?? []) as $pct => $cnt) {
+        $n += $cnt;
+        $sum += $pct * $cnt;
+    }
+    return $n > 0 ? $sum / $n : null;
+}
+
+/** Add one efficiency reading ($eff, %) to the class of $classW in table $name. */
+function batt_curve_update(string $name, float $classW, float $eff): bool
 {
     $cfg = BATT_CURVES[$name] ?? null;
     if ($cfg === null || $classW <= 0 || $classW >= $cfg['max'] || !instant_ram_ready()) {
@@ -435,13 +461,11 @@ function batt_curve_update(string $name, float $classW, array $vals): bool
         ? array_map('batt_curve_bin', $data['bins']) : array_fill(0, $n, null);
 
     $i = (int) floor($classW / $cfg['step']);
-    $old = $bins[$i];
-    $new = [];
-    foreach ($vals as $k => $v) {
-        $new[$k] = round(is_array($old) && is_numeric($old[$k] ?? null)
-            ? ((float) $old[$k] + $v) / 2 : $v, 2);
-    }
-    $bins[$i] = $new;
+    $h = $bins[$i]['h'] ?? [];
+    $pct = (int) round($eff);
+    $h[$pct] = ($h[$pct] ?? 0) + 1;
+    ksort($h);
+    $bins[$i] = ['h' => $h, 't' => time()];
 
     $json = json_encode(['t' => time(), 'bins' => $bins]);
     if ($json !== false) {
@@ -453,6 +477,49 @@ function batt_curve_update(string $name, float $classW, array $vals): bool
     flock($fh, LOCK_UN);
     fclose($fh);
     return $json !== false;
+}
+
+/** Reset one histogram column: class $i, percent $pct of table $name back to
+ * 0 (rendimento_classi.php, a click on the column). A class left with no
+ * column is empty again. False when nothing was there or the file failed. */
+function batt_curve_clear(string $name, int $i, int $pct): bool
+{
+    $cfg = BATT_CURVES[$name] ?? null;
+    if ($cfg === null || !instant_ram_ready() || !is_file($cfg['file'])) {
+        return false;
+    }
+    $fh = @fopen($cfg['file'], 'c+');
+    if ($fh === false) {
+        return false;
+    }
+    if (!flock($fh, LOCK_EX)) {
+        fclose($fh);
+        return false;
+    }
+    $raw = stream_get_contents($fh);
+    $data = ($raw === false || $raw === '') ? [] : json_decode($raw, true);
+    $n = intdiv($cfg['max'], $cfg['step']);
+    $ok = false;
+    if (is_array($data) && is_array($data['bins'] ?? null) && count($data['bins']) === $n && $i >= 0 && $i < $n) {
+        $bins = array_map('batt_curve_bin', $data['bins']);
+        if (isset($bins[$i]['h'][$pct])) {
+            unset($bins[$i]['h'][$pct]);
+            if ($bins[$i]['h'] === []) {
+                $bins[$i] = null;
+            }
+            $json = json_encode(['t' => (int) ($data['t'] ?? time()), 'bins' => $bins]);
+            if ($json !== false) {
+                ftruncate($fh, 0);
+                rewind($fh);
+                fwrite($fh, $json);
+                fflush($fh);
+                $ok = true;
+            }
+        }
+    }
+    flock($fh, LOCK_UN);
+    fclose($fh);
+    return $ok;
 }
 
 /** The classes of table $name (null where empty), lowest first. */

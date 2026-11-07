@@ -1,0 +1,6 @@
+# Rendimento FV appreso dall'irraggiamento (pv_learn.php): ogni ora a :17,
+# dopo che energia_oraria ha chiuso l'ora precedente. Installato in
+# /etc/cron.d/meteo-pv-learn da deploy.sh.
+SHELL=/bin/sh
+MAILTO=""
+17 * * * * steplab /opt/plesk/php/8.3/bin/php /var/www/vhosts/steplab.net/public_html/meteo/pv_learn.php >> /var/www/vhosts/steplab.net/var/meteo/pv_learn.log 2>&1

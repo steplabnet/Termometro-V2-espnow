@@ -2436,7 +2436,8 @@ function meteo_build_payload(mysqli $link): array
   unset($battEff['last']);
 
   /* The two efficiency-by-power charts (trend_store.php): bars of AC power
-   * classes (discharge 0..900 W, charge 0..2000 W), scale 0-100 %. HTML built
+   * classes (discharge 0..900 W, charge 0..2000 W), scale 0-100 %, each bar
+   * the mean of its class histogram (batt_curve_mean). HTML built
    * here because the poller swaps it in whole (data-live-html). The class the
    * pack is in right now is drawn full, the others faded. */
   $curveNote = static function (array $bins): string {
@@ -2458,12 +2459,14 @@ function meteo_build_payload(mysqli $link): array
     foreach ($bins as $i => $b) {
       $lo = $i * $step;
       $range = $lo . '-' . ($lo + $step) . ' W ' . $unit;
-      if (!is_array($b) || !is_numeric($b['eff'] ?? null)) {
+      $v = batt_curve_mean($b);
+      if ($v === null) {
         $html .= $emptyCol($range);
         continue;
       }
-      $v = (float) $b['eff'];
-      $html .= '<div class="curve-col" title="' . $range . ' · ' . number_format($v, 1) . ' %">'
+      // One value per class, the histogram mean; the histograms themselves
+      // are on rendimento_classi.php (the chart links there).
+      $html .= '<div class="curve-col" title="' . $range . ' · media ' . number_format($v, 1) . ' %">'
         . '<span class="curve-val">' . round($v) . '</span>'
         . '<span class="curve-bar" style="height:' . round(max(2, min(100, $v))) . '%; background:' . $color . ';'
         . ($i === $now ? '' : ' opacity:0.55;') . '"></span></div>';
@@ -2599,6 +2602,26 @@ function meteo_build_payload(mysqli $link): array
       : (!$carichiPvOk ? 'FV sotto il consumo casa'
         : 'Batteria sotto il ' . round(CARICHI_MIN_BATT_SOC) . '%'));
 
+  /* Senza avanzo FV la cella "Avanzo FV" dice chi copre il resto della casa:
+   * la rete (prelievo) e/o la batteria (lato AC, in scarica). Sotto
+   * BATT_COVER_W una sorgente conta come spenta. */
+  $carichiSurplusLabel = 'Avanzo FV';
+  $carichiSurplusVal = ($carichiSurplus === null) ? '--' : fmtW($carichiSurplus);
+  if ($carichiSurplus !== null && $carichiSurplus < 0) {
+    $daRete = ($safeGrid0 !== null && $safeGrid0 > BATT_COVER_W) ? $safeGrid0 : 0.0;
+    $daBatt = ($safeBattAc0 !== null && -$safeBattAc0 > BATT_COVER_W) ? -$safeBattAc0 : 0.0;
+    if ($daRete > 0 && $daBatt > 0) {
+      $carichiSurplusLabel = 'Rete + batteria';
+      $carichiSurplusVal = fmtW($daRete) . ' + ' . fmtW($daBatt);
+    } elseif ($daBatt > 0) {
+      $carichiSurplusLabel = 'Da batteria';
+      $carichiSurplusVal = fmtW($daBatt);
+    } elseif ($daRete > 0) {
+      $carichiSurplusLabel = 'Da rete';
+      $carichiSurplusVal = fmtW($daRete);
+    }
+  }
+
   // How much of the load is NOT bought from the grid -- covered by the panels
   // directly or by the battery giving back. Computed from the import rather
   // than from pvPower, because with a battery in the middle the PV figure on
@@ -2690,7 +2713,8 @@ function meteo_build_payload(mysqli $link): array
       'state' => $carichiOk ? 'Puoi accendere' : 'Non ora',
       'stateColor' => $carichiOk ? 'var(--accent-green)' : 'var(--accent-red)',
       'why' => $carichiWhy,
-      'surplus' => ($carichiSurplus === null) ? '--' : fmtW($carichiSurplus),
+      'surplus' => $carichiSurplusVal,
+      'surplusLabel' => $carichiSurplusLabel,
       'residuo' => ($carichiResiduo === null) ? '--'
         : round($safeBattSoc0) . '% · ' . number_format($carichiResiduo, 2) . ' kWh',
       'list' => $carichiList,

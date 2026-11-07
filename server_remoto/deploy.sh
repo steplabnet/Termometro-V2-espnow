@@ -36,8 +36,11 @@ PHP_FILES=(
   previsioni.php
   grafico.php
   energia_giorni.php
+  rendimento_classi.php
   live.php
   instant_lib.php
+  pv_learn_lib.php
+  pv_learn.php
   instant_store.php
   trend_store.php
   store_lib.php
@@ -95,6 +98,13 @@ ssh "$TARGET" "cd '$DOCROOT' && for f in ${PHP_FILES[*]}; do /opt/plesk/php/8.3/
 # rather than as a silently stale dashboard.
 echo "==> checking the RAM snapshot directory"
 ssh "$TARGET" 'mkdir -p /dev/shm/thermo_data && chmod 775 /dev/shm/thermo_data && ls -ld /dev/shm/thermo_data'
+
+# Rendimento FV appreso: SQLite fuori dalla docroot, di steplab come le pagine
+# che lo leggono, riempito ogni ora da pv_learn.php.
+echo "==> installing the PV learning cron"
+ssh "$TARGET" 'install -d -o steplab -g psacln -m 750 /var/www/vhosts/steplab.net/var/meteo'
+push "$HERE/meteo-pv-learn.cron" "/etc/cron.d/meteo-pv-learn"
+ssh "$TARGET" 'chown root:root /etc/cron.d/meteo-pv-learn && chmod 644 /etc/cron.d/meteo-pv-learn'
 
 if [ "$INSTALL_SERVICE" -eq 0 ]; then
   echo "==> skipping the service (--no-service)"

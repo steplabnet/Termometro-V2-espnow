@@ -250,6 +250,7 @@ $tpl_bot = bot_card_html('__I__');
     </h1>
     <div style="display:flex;gap:1rem;align-items:center">
       <a class="back-link" href="alarms.php">← Allarmi</a>
+      <a class="back-link" href="telegram_chats.php">Chat autorizzate →</a>
       <a class="back-link" href="index.php">Dashboard</a>
     </div>
   </header>
@@ -279,6 +280,7 @@ $tpl_bot = bot_card_html('__I__');
         Usa <em>Test</em> per inviare un messaggio di prova con i valori correnti, anche prima di salvare.
         Associa poi un bot a ciascuna regola dalla pagina <a href="alarms.php">Allarmi</a>.
         Il bot di <code>zbot.py</code> resta il predefinito e gestisce i comandi in arrivo (/status, /alarms…).
+        Quali chat possono inviare comandi a ciascun bot si decide in <a href="telegram_chats.php">Chat autorizzate</a>.
       </p>
     </div>
 

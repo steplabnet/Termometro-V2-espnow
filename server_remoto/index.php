@@ -14,6 +14,7 @@ ob_start();
 require_once 'funzioni.php';
 require_once 'connessione.php'; // Defines $link
 require_once __DIR__ . '/instant_lib.php';
+require_once __DIR__ . '/pv_learn_lib.php';
 
 /**
  * Every number on this page comes from ONE render-ready snapshot kept in RAM
@@ -456,6 +457,38 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       border-top-color: var(--accent-teal);
     }
 
+    .border-sky {
+      border-top-color: var(--accent-blue);
+    }
+
+    /* Emoji instead of an SVG: same pastille, glyph centred in it. */
+    .sky-icon {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.5rem;
+      line-height: 1;
+      color: var(--accent-blue);
+    }
+
+    .sky-value {
+      font-size: 1.5rem;
+      letter-spacing: -0.01em;
+      text-align: center;
+    }
+
+    /* Humidity sharing the pressure card's big number. */
+    .pres-humi-sep {
+      margin: 0 8px;
+      color: var(--text-faint);
+      font-weight: 400;
+    }
+
+    .pres-humi {
+      color: var(--accent-teal);
+      cursor: pointer;
+    }
+
     .border-water {
       border-top-color: var(--accent-blue);
     }
@@ -850,6 +883,32 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       flex-shrink: 0;
     }
 
+    /* Ora consigliata per carico, dalla previsione di irraggiamento. */
+    .load-best {
+      margin-top: 8px;
+      padding-top: 6px;
+      border-top: 1px dashed var(--text-muted);
+      font-size: 0.72rem;
+      color: var(--text-muted);
+    }
+
+    .load-best-head {
+      font-weight: 800;
+      text-transform: uppercase;
+      font-size: 0.65rem;
+      margin-bottom: 2px;
+    }
+
+    .load-best-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .load-best-row b {
+      color: var(--text-main);
+    }
+
     /* Card Rendimento: le ultime 10 misure come barrette. */
     .eff-bars {
       display: flex;
@@ -908,6 +967,15 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       height: 2px;
       background: var(--text-muted);
       opacity: 0.3;
+    }
+
+    /* Il grafico porta alla pagina degli istogrammi per classe. */
+    .curve-link {
+      display: block;
+      width: 100%;
+      color: inherit;
+      text-decoration: none;
+      cursor: pointer;
     }
 
     .curve-axis {
@@ -1101,7 +1169,7 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       }
 
       .card[data-card="tempSole"], .card[data-card="tempOmbra"],
-      .card[data-card="tempInterno"], .card[data-card="humi"],
+      .card[data-card="tempInterno"], .card[data-card="sky"],
       .card[data-card="piave"], .card[data-card="pv"],
       .card[data-card="grid"], .card[data-card="prelievo"],
       .card.border-feedback, .card.border-multi {
@@ -1120,7 +1188,9 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       .card-value { font-size: 2rem; }
 
       .card[data-card="tempSole"] .card-value, .card[data-card="tempOmbra"] .card-value,
-      .card[data-card="tempInterno"] .card-value, .card[data-card="humi"] .card-value,
+      .card[data-card="sky"] .card-value.sky-value { font-size: 1.15rem; }
+
+      .card[data-card="tempInterno"] .card-value,
       .card[data-card="piave"] .card-value, .card[data-card="pv"] .card-value,
       .card[data-card="grid"] .card-value, .card[data-card="prelievo"] .card-value {
         font-size: 1.65rem;
@@ -1208,6 +1278,40 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
           <div class="minmax-item"><span class="minmax-label">Max</span><span class="minmax-val val-max"
               data-live="tempOmbra.max" data-suffix="°"><?php echo $p['tempOmbra']['max']; ?>°</span></div>
         </div>
+      </a>
+    </div>
+
+    <!-- 5. Cielo adesso (Open-Meteo `current`, lato browser come la pioggia):
+         weather code + nuvolosità. Riempita dallo script del nowcast. -->
+    <div class="card border-sky" data-card="sky">
+      <a href="previsioni.php">
+        <span class="card-icon sky-icon" id="sky-icon">&#9729;&#65039;</span>
+        <div class="card-label">Cielo</div>
+        <div class="card-value sky-value" id="sky-text">&mdash;</div>
+        <div id="sky-sub"
+          style="font-weight:800; font-size:0.75rem; color:var(--text-muted); margin-top:5px; text-transform:uppercase;">
+          Caricamento&hellip;
+        </div>
+        <div id="sky-layers" style="margin-top:3px; font-size:0.68rem; color:var(--text-muted);"></div>
+        <div class="minmax-row">
+          <div class="minmax-item"><span class="minmax-label">Nuvole</span><span class="minmax-val"
+              id="sky-cloud">&mdash;</span></div>
+          <div class="minmax-item"><span class="minmax-label">Prossime 12h</span><span class="minmax-val"
+              id="sky-cloud12">&mdash;</span></div>
+          <div class="minmax-item"><span class="minmax-label">Visibilità</span><span class="minmax-val"
+              id="sky-vis">&mdash;</span></div>
+        </div>
+        <!-- Irraggiamento previsto sul piano dei moduli (Open-Meteo
+             global_tilted_irradiance, 40° verso 30° est) e il FV che ne viene. -->
+        <div class="minmax-row">
+          <div class="minmax-item"><span class="minmax-label">Sole ora</span><span class="minmax-val"
+              id="sky-irr">&mdash;</span></div>
+          <div class="minmax-item"><span class="minmax-label" id="sky-irr-peak-label">Picco</span><span class="minmax-val"
+              id="sky-irr-peak">&mdash;</span></div>
+          <div class="minmax-item"><span class="minmax-label" id="sky-pv-label">FV previsto</span><span class="minmax-val"
+              id="sky-pv">&mdash;</span></div>
+        </div>
+        <div id="sky-pr" style="margin-top:3px; font-size:0.65rem; color:var(--text-muted);"></div>
       </a>
     </div>
 
@@ -1340,6 +1444,9 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
           <div style="font-size:0.7rem; color:var(--text-muted); margin-top:2px;"
             data-live="carichi.why"><?php echo $p['carichi']['why']; ?></div>
           <div class="load-list" data-live-html="carichi.list"><?php echo $p['carichi']['list']; ?></div>
+          <!-- Ora migliore per ogni carico, dall'irraggiamento previsto:
+               riempita dallo script del nowcast, non dal payload live. -->
+          <div id="carichi-best" class="load-best" style="display:none;"></div>
           <div class="mix-legend">
             <span style="color:var(--accent-green);">&#9679; FV + batteria</span>
             <span style="color:var(--accent-yellow);">&#9679; poco FV</span>
@@ -1347,7 +1454,8 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
             <span style="color:var(--text-muted);">&#9679; batteria bassa</span>
           </div>
           <div class="minmax-row">
-            <div class="minmax-item"><span class="minmax-label">Avanzo FV</span><span class="minmax-val"
+            <div class="minmax-item"><span class="minmax-label"
+                data-live="carichi.surplusLabel"><?php echo $p['carichi']['surplusLabel'] ?? 'Avanzo FV'; ?></span><span class="minmax-val"
                 data-live="carichi.surplus"><?php echo $p['carichi']['surplus']; ?></span></div>
             <div class="minmax-item"><span class="minmax-label">Batteria</span><span class="minmax-val"
                 data-live="carichi.residuo"><?php echo $p['carichi']['residuo']; ?></span></div>
@@ -1457,9 +1565,12 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
             d="M17.5 19c-3 0-5.5-2.5-5.5-5.5 0-3 2.5-5.5 5.5-5.5.4 0 .7 0 1.1.1C17.7 5.8 15 4 12 4 8.1 4 5 7.1 5 11c0 .1 0 .3 0 .4C3.3 12.3 2 14 2 16c0 2.8 2.2 5 5 5h10.5c2.5 0 4.5-2 4.5-4.5s-2-4.5-4.5-4.5" />
         </svg>
 
-        <div class="card-label">Pressione</div>
+        <div class="card-label">Pressione &middot; Umidità</div>
         <div class="card-value"><span data-live="pres.val"><?php echo $p['pres']['val']; ?></span><span
-            class="card-unit">hPa</span></div>
+            class="card-unit">hPa</span><span class="pres-humi-sep">&middot;</span><span
+            class="pres-humi" title="Umidità (ombra) &mdash; tocca per il grafico"
+            onclick="event.preventDefault(); event.stopPropagation(); location.href='grafico.php?var=hombra';"><span
+              data-live="humi.val"><?php echo $p['humi']['val']; ?></span><span class="card-unit">%</span></span></div>
 
         <div style="font-weight:800; font-size: 0.75rem; color:<?php echo $p['pres']['color']; ?>; margin-top:5px; text-transform:uppercase;"
           data-live="pres.text" data-live-color="pres.color">
@@ -1483,22 +1594,7 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
               class="minmax-val <?php echo $p['pres']['trendClass']; ?>" data-live="pres.trendText"
               data-live-trendclass="pres.trendClass"><?php echo $p['pres']['trendText']; ?></span>
           </div>
-        </div>
-      </a>
-    </div>
-
-    <!-- 5. Umidità -->
-    <div class="card border-humi" data-card="humi">
-      <a href="grafico.php?var=hombra">
-        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-humi" viewBox="0 0 24 24" fill="currentColor">
-          <path
-            d="M12 2.25c0 7.039 4.343 11.233 4.343 14.5a5.093 5.093 0 0 1-10.186 0c0-3.267 4.343-7.461 4.343-14.5a.75.75 0 0 1 .75-.75Z" />
-        </svg>
-        <div class="card-label">Umidità</div>
-        <div class="card-value"><span data-live="humi.val"><?php echo $p['humi']['val']; ?></span><span
-            class="card-unit">%</span></div>
-        <div class="minmax-row">
-          <div class="minmax-item"><span class="minmax-label">Range 24h</span><span class="minmax-val"
+          <div class="minmax-item"><span class="minmax-label">Umid. 24h</span><span class="minmax-val"
               data-live="humi.range"><?php echo $p['humi']['range']; ?></span></div>
         </div>
       </a>
@@ -1913,9 +2009,11 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
     <?php if (!empty($p['battAvailable'])): ?>
       <!-- 13 quater. Rendimento per classe di potenza AC: in scarica AC / DC
            per AC erogata (18 classi da 50 W, 0-900 W), in carica DC / AC per
-           AC prelevata (20 classi da 100 W, 0-2000 W). Ogni classe tiene solo il suo valore attuale,
-           aggiornato a ogni misura come media fra il valore memorizzato e
-           l'ultimo (tabelle in /dev/shm, vedi trend_store.php). Piena la
+           AC prelevata (20 classi da 100 W, 0-2000 W). Ogni classe tiene
+           l'istogramma dei rendimenti misurati, a passo 1 %; la barra e' la
+           media dell'istogramma (tabelle in /dev/shm, vedi trend_store.php).
+           Un clic sul grafico apre rendimento_classi.php, con l'istogramma
+           di ogni classe. Piena la
            classe in cui si trova ora il pacco. -->
       <?php
       $curveCards = [
@@ -1934,12 +2032,15 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
         <div class="card border-casabatt card-wide" data-card="<?php echo $ck; ?>"
           style="display:flex; flex-direction:column; align-items:center;">
           <div class="card-label"><?php echo $cLabel; ?></div>
-          <div class="curve-chart" data-live-html="<?php echo $ck; ?>.bars"><?php echo $p[$ck]['bars']; ?></div>
-          <div class="curve-axis">
-            <?php for ($w = 0; $w <= $cMax; $w += $cTick): ?>
-              <span style="left:<?php echo round($w / $cMax * 100, 2); ?>%;"><?php echo $w; ?></span>
-            <?php endfor; ?>
-          </div>
+          <a class="curve-link" href="rendimento_classi.php?t=<?php echo $ck === 'battCurveChg' ? 'chg' : 'dis'; ?>"
+            title="Istogramma di ogni classe">
+            <div class="curve-chart" data-live-html="<?php echo $ck; ?>.bars"><?php echo $p[$ck]['bars']; ?></div>
+            <div class="curve-axis">
+              <?php for ($w = 0; $w <= $cMax; $w += $cTick): ?>
+                <span style="left:<?php echo round($w / $cMax * 100, 2); ?>%;"><?php echo $w; ?></span>
+              <?php endfor; ?>
+            </div>
+          </a>
           <div style="font-size:0.7rem; color:var(--text-muted); margin-top:6px;">
             <?php echo $cNote; ?> ·
             <span data-live="<?php echo $ck; ?>.note"><?php echo $p[$ck]['note']; ?></span>
@@ -2669,6 +2770,37 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       var SLOTS = 6;                      // current bucket + the next 90 minutes
       var REFRESH_MS = 10 * 60 * 1000;
 
+      /* Impianto (PV_* in instant_lib.php): Open-Meteo vuole l'azimut con
+       * 0 = sud, -90 = est, come PV_AZIMUTH. `loads` sono i carichi della
+       * card Carichi consigliati con l'avanzo FV che serve per il verde;
+       * `baseW` e' il consumo casa di fondo che la previsione sottrae al FV:
+       * la mediana delle ore 8-18 di ieri (le ore con un elettrodomestico
+       * acceso non la spostano), 250 W se manca. `learn` e' il rendimento
+       * imparato per ora locale (pv_learn_lib.php), null finche' il cron non
+       * ha girato: allora vale PV_PR per tutte le ore. */
+      <?php
+        $pvBase = 250;
+        $yCasa = array_slice($p['oraria']['casa']['yest'] ?? [], 8, 11);
+        $yCasa = array_values(array_filter($yCasa, static fn($v) => $v > 0));
+        if (count($yCasa) >= 5) {
+          sort($yCasa);
+          $pvBase = (int) round($yCasa[intdiv(count($yCasa), 2)]);
+        }
+      ?>
+      var PV = <?php echo json_encode([
+        'kwp' => PV_KWP, 'tilt' => PV_TILT, 'azimuth' => PV_AZIMUTH, 'pr' => PV_PR,
+        'baseW' => $pvBase, 'loads' => CARICHI, 'learn' => pvLearnModel(),
+      ]); ?>;
+
+      /** Rendimento per l'ora che inizia a `ms`: quello imparato per
+       * quell'ora locale, poi quello di tutte le ore, poi PV_PR. */
+      function prAt(ms) {
+        var L = PV.learn;
+        if (!L) return PV.pr;
+        var v = L.prHour[new Date(ms).getHours()];
+        return (typeof v === 'number') ? v : L.prAll;
+      }
+
       var URL = 'https://api.open-meteo.com/v1/forecast'
         + '?latitude=' + LAT + '&longitude=' + LON
         + '&minutely_15=precipitation'
@@ -2678,7 +2810,9 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       // Same model selection as previsioni.php: no minutely_15 in this one.
       var URL_H = 'https://api.open-meteo.com/v1/forecast'
         + '?latitude=' + LAT + '&longitude=' + LON
-        + '&hourly=precipitation,precipitation_probability'
+        + '&hourly=precipitation,precipitation_probability,cloud_cover,global_tilted_irradiance'
+        + '&tilt=' + PV.tilt + '&azimuth=' + PV.azimuth
+        + '&current=weather_code,is_day,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility'
         + '&forecast_days=2&timezone=UTC';
 
       var rowEl = document.getElementById('rain-row');
@@ -2896,6 +3030,174 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
         }
       }
 
+      /** WMO weather codes -> glyph + wording, same table as previsioni.php. */
+      var WMO = {
+        0: ['☀️', 'Sereno'], 1: ['🌤️', 'Poco nuvoloso'], 2: ['⛅', 'Parz. nuvoloso'],
+        3: ['☁️', 'Coperto'], 45: ['🌫️', 'Nebbia'], 48: ['🌫️', 'Nebbia gelata'],
+        51: ['🌧️', 'Pioviggine'], 53: ['🌧️', 'Pioviggine'], 55: ['🌧️', 'Pioviggine forte'],
+        56: ['🌨️', 'Pioviggine gelata'], 57: ['🌨️', 'Pioviggine gelata'],
+        61: ['🌧️', 'Pioggia debole'], 63: ['🌧️', 'Pioggia'], 65: ['🌧️', 'Pioggia forte'],
+        66: ['🌨️', 'Pioggia gelata'], 67: ['🌨️', 'Pioggia gelata'],
+        71: ['❄️', 'Neve debole'], 73: ['❄️', 'Neve'], 75: ['❄️', 'Neve forte'],
+        77: ['❄️', 'Granuli di neve'], 80: ['🌦️', 'Rovesci'], 81: ['🌦️', 'Rovesci'],
+        82: ['⛈️', 'Rovesci forti'], 85: ['🌨️', 'Rovesci di neve'], 86: ['🌨️', 'Rovesci di neve'],
+        95: ['⛈️', 'Temporale'], 96: ['⛈️', 'Temporale e grandine'], 99: ['⛈️', 'Temporale e grandine']
+      };
+      // After dark the sun glyphs would be wrong: clear / mostly clear get the moon.
+      var WMO_NIGHT = { 0: '🌙', 1: '🌙', 2: '☁️' };
+
+      /** Cloud cover % -> wording (okta-style bands). */
+      function describeCloud(pct) {
+        if (pct < 13) return 'sereno';
+        if (pct < 38) return 'poco nuvoloso';
+        if (pct < 63) return 'parz. nuvoloso';
+        if (pct < 88) return 'nuvoloso';
+        return 'coperto';
+      }
+
+      function setText(id, s) { var e = document.getElementById(id); if (e) e.textContent = s; }
+
+      /**
+       * "Cielo" card, from the hourly-only request (same blend as
+       * previsioni.php): the model's `current` weather code and cloud cover,
+       * split by altitude, plus the mean hourly cover of the next 12 hours
+       * (hourly cloud_cover is an instant, read from the next hour onward).
+       * This is the model's sky, not an observation: there is no sky sensor.
+       */
+      function renderSky(hourly) {
+        var cur = hourly && hourly.current;
+        var code = cur ? num(cur.weather_code) : null;
+        var cover = cur ? num(cur.cloud_cover) : null;
+        if (code === null && cover === null) {
+          setText('sky-text', '—');
+          setText('sky-sub', 'Dati non disponibili');
+          return;
+        }
+
+        var w = code !== null && WMO[code] ? WMO[code] : ['❓', '—'];
+        var glyph = (cur.is_day === 0 && WMO_NIGHT[code]) ? WMO_NIGHT[code] : w[0];
+        setText('sky-icon', glyph);
+        setText('sky-text', w[1]);
+        setText('sky-sub', cur.is_day === 0 ? 'Notte' : 'Giorno');
+
+        setText('sky-cloud', cover === null ? '—' : Math.round(cover) + '%');
+
+        var parts = [];
+        [['basse', 'cloud_cover_low'], ['medie', 'cloud_cover_mid'], ['alte', 'cloud_cover_high']]
+          .forEach(function (p) {
+            var v = num(cur[p[1]]);
+            if (v !== null) parts.push(p[0] + ' ' + Math.round(v) + '%');
+          });
+        setText('sky-layers', parts.length ? 'Nuvole ' + parts.join(' · ') : '');
+
+        var avg = null;
+        var hTimes = hourly.hourly && hourly.hourly.time;
+        var hCloud = hourly.hourly && hourly.hourly.cloud_cover;
+        if (hTimes && hCloud) {
+          var c = slotIndex(hTimes, Date.now(), 60), sum = 0, n = 0;
+          for (var h = 1; c >= 0 && h <= CHART_HOURS && c + h < hTimes.length; h++) {
+            var v = num(hCloud[c + h]);
+            if (v !== null) { sum += v; n++; }
+          }
+          if (n) avg = sum / n;
+        }
+        setText('sky-cloud12', avg === null ? '—' : Math.round(avg) + '% ' + describeCloud(avg));
+
+        var vis = num(cur.visibility);   // metres
+        setText('sky-vis', vis === null ? '—' :
+          (vis >= 10000 ? Math.round(vis / 1000) + ' km' : (vis / 1000).toFixed(1) + ' km'));
+      }
+
+      function hh(ms) { var d = new Date(ms); return (d.getHours() < 10 ? '0' : '') + d.getHours(); }
+
+      function fmtPvW(w) { return w >= 1000 ? (w / 1000).toFixed(1) + ' kW' : Math.round(w) + ' W'; }
+
+      /**
+       * Irraggiamento previsto (global_tilted_irradiance: W/m² sul piano dei
+       * moduli, media dell'ora PRECEDENTE il timestamp, come la pioggia) e il
+       * FV che ne viene, GTI x kWp x PR. Orizzonte: le ore che restano oggi;
+       * se il sole utile di oggi e' finito, domani. Da qui anche l'ora
+       * migliore per ogni carico: la prima finestra in cui FV previsto meno il
+       * consumo di fondo arriva alla soglia del verde della card Carichi.
+       */
+      function renderSolar(hourly) {
+        var h = hourly && hourly.hourly;
+        var times = h && h.time, gti = h && h.global_tilted_irradiance;
+        var bestEl = document.getElementById('carichi-best');
+        if (!times || !gti) {
+          setText('sky-irr', '—'); setText('sky-irr-peak', '—'); setText('sky-pv', '—');
+          if (bestEl) bestEl.style.display = 'none';
+          return;
+        }
+        var now = Date.now();
+        var slots = [];
+        for (var i = 0; i < times.length; i++) {
+          var g = num(gti[i]);
+          var end = ts(times[i]);
+          if (g === null || end <= now) continue;   // ore gia' finite
+          var start = end - 3600000;
+          slots.push({ start: start, gti: g, pvW: g * PV.kwp * prAt(start),
+                       // dell'ora in corso conta solo il pezzo che manca
+                       frac: start < now ? (end - now) / 3600000 : 1 });
+        }
+        var cur = (slots.length && slots[0].start <= now) ? slots[0] : null;
+        setText('sky-irr', cur ? Math.round(cur.gti) + ' W/m²' : '—');
+
+        // Oggi, oppure domani se oggi non resta un'ora con almeno 100 W di FV.
+        var today = new Date(now).toDateString();
+        var tomorrow = new Date(now + 86400000).toDateString();
+        function onDay(d) {
+          return slots.filter(function (s) { return new Date(s.start).toDateString() === d; });
+        }
+        var day = 'oggi', hz = onDay(today);
+        if (!hz.some(function (s) { return s.pvW >= 100; })) { day = 'domani'; hz = onDay(tomorrow); }
+
+        var peak = null, wh = 0;
+        hz.forEach(function (s) {
+          if (!peak || s.gti > peak.gti) peak = s;
+          wh += s.pvW * s.frac;
+        });
+        setText('sky-irr-peak-label', 'Picco ' + day);
+        setText('sky-irr-peak', peak && peak.gti >= 1 ? Math.round(peak.gti) + ' W/m² · ' + hh(peak.start) : '—');
+        setText('sky-pv-label', day === 'oggi' ? 'FV resto oggi' : 'FV domani');
+        setText('sky-pv', hz.length ? (wh / 1000).toFixed(1) + ' kWh' : '—');
+        var L = PV.learn;
+        setText('sky-pr', L && L.giorni
+          ? 'Rendimento appreso ' + Math.round(L.prAll * 100) + '% (' + L.giorni + ' gg)'
+            + (L.err !== null && L.giorniErr ? ' · errore medio ±' + Math.round(L.err * 100) + '% su ' + L.giorniErr + ' gg' : '')
+          : 'Rendimento ' + Math.round(PV.pr * 100) + '% (fisso, ancora da imparare)');
+
+        if (!bestEl) return;   // card Carichi solo con la batteria in linea
+        var names = Object.keys(PV.loads).sort(function (a, b) { return PV.loads[a] - PV.loads[b]; });
+        var rows = names.map(function (name) {
+          var need = PV.loads[name], from = -1, to = -1, best = null;
+          for (var k = 0; k < hz.length; k++) {
+            var surplus = hz[k].pvW - PV.baseW;
+            if (!best || surplus > best.surplus) best = { s: hz[k], surplus: surplus };
+            if (surplus >= need) { if (from < 0) from = k; to = k; }
+            else if (from >= 0) break;   // solo la prima finestra
+          }
+          var when, color;
+          if (from >= 0) {
+            var a = hz[from].start, b = hz[to].start + 3600000;
+            when = (a <= now ? 'adesso' : 'dalle ' + hh(a)) + ' alle ' + hh(b);
+            color = 'var(--accent-green)';
+          } else if (best && best.surplus > 0) {
+            when = 'meglio alle ' + hh(best.s.start) + ' (+' + fmtPvW(best.surplus) + ')';
+            color = 'var(--accent-yellow)';
+          } else {
+            when = 'poco sole ' + day;
+            color = 'var(--text-muted)';
+          }
+          return '<div class="load-best-row"><span>' + name + '</span><b style="color:' + color + ';">'
+            + when + '</b></div>';
+        });
+        bestEl.innerHTML = '<div class="load-best-head">Ora migliore ' + day
+          + (peak && peak.pvW >= 50 ? ' · FV max ~' + fmtPvW(peak.pvW) + ' alle ' + hh(peak.start) : '')
+          + '</div>' + rows.join('');
+        bestEl.style.display = '';
+      }
+
       /** A failed request resolves to null, so one series can still render. */
       function get(url) {
         return fetch(url, { cache: 'no-store' })
@@ -2908,7 +3210,7 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
 
       function load() {
         Promise.all([get(URL), get(URL_H)])
-          .then(function (res) { render(res[0], res[1]); })
+          .then(function (res) { renderSky(res[1]); renderSolar(res[1]); render(res[0], res[1]); })
           .catch(function () { fail('Previsione non disponibile'); });
       }
 
