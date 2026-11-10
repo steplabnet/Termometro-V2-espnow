@@ -370,7 +370,7 @@ function batt_eff_samples(): array
  * Two tables of power classes, one JSON file each in tmpfs:
  *
  *   eff_dis   discharge efficiency AC / DC, class by AC delivered,
- *             18 classes of 50 W, 0..900 W
+ *             16 classes of 50 W, 0..800 W
  *   eff_chg   charge efficiency DC / AC,    class by AC drawn from the house,
  *             20 classes of 100 W, 0..2000 W
  *
@@ -379,13 +379,14 @@ function batt_eff_samples(): array
  * percent rounded to the
  * nearest integer. The value of the class is the mean of its histogram
  * (batt_curve_mean). A reading at or above the table's max in the class
- * power is not kept. A stored table with a different class count, and
- * classes in the old single-value format, are dropped and start again.
+ * power is not kept. A stored table with too few classes, and classes in the
+ * old single-value format, are dropped and start again; one with more classes
+ * only loses the ones above the new max.
  *
  * RAM only, in the same tmpfs as the rest: a reboot starts the tables again.
  */
 const BATT_CURVES = [
-    'eff_dis' => ['file' => INSTANT_RAM_DIR . '/batt_eff_curve.json', 'step' => 50, 'max' => 900],
+    'eff_dis' => ['file' => INSTANT_RAM_DIR . '/batt_eff_curve.json', 'step' => 50, 'max' => 800],
     'eff_chg' => ['file' => INSTANT_RAM_DIR . '/batt_eff_curve_chg.json', 'step' => 100, 'max' => 2000],
 ];
 
@@ -402,6 +403,15 @@ function batt_curves_add(float $dc, float $ac): void
     } else {
         batt_curve_update('eff_dis', $ac0, $ac0 / $dc0 * 100);
     }
+}
+
+/** The $n classes of a decoded table file, or null if it holds fewer. */
+function batt_curve_fit($data, int $n): ?array
+{
+    if (!is_array($data) || !is_array($data['bins'] ?? null) || count($data['bins']) < $n) {
+        return null;
+    }
+    return array_map('batt_curve_bin', array_slice($data['bins'], 0, $n));
 }
 
 /** One stored class as ['h' => [int percent => int count]], or null when
@@ -438,7 +448,62 @@ function batt_curve_mean(?array $bin): ?float
     return $n > 0 ? $sum / $n : null;
 }
 
-/** Add one efficiency reading ($eff, %) to the class of $classW in table $name. */
+/** Population standard deviation of a class histogram, null when empty. */
+function batt_curve_sigma(?array $bin): ?float
+{
+    $mean = batt_curve_mean($bin);
+    if ($mean === null) {
+        return null;
+    }
+    $n = 0;
+    $var = 0.0;
+    foreach ($bin['h'] as $pct => $cnt) {
+        $n += $cnt;
+        $var += $cnt * ($pct - $mean) ** 2;
+    }
+    return sqrt($var / $n);
+}
+
+/* 3-sigma filter of the class histograms. A reading farther than
+ * BATT_CURVE_CLIP_K sigma from the mean of its class is not stored, and on
+ * every write the columns of every class beyond that distance are dropped
+ * (this also cleans readings stored before the filter existed). Only for
+ * classes with at least BATT_CURVE_CLIP_MIN readings (with fewer, sigma
+ * means little), and sigma never below BATT_CURVE_CLIP_SIGMA_MIN % (the
+ * 1 % resolution): a class whose readings all sit in one column would
+ * otherwise refuse everything else forever. */
+const BATT_CURVE_CLIP_K = 3.0;
+const BATT_CURVE_CLIP_MIN = 20;
+const BATT_CURVE_CLIP_SIGMA_MIN = 1.0;
+
+/** [lo, hi] accepted percent range of a class, null when not filtered yet. */
+function batt_curve_limits(?array $bin): ?array
+{
+    if ($bin === null || array_sum($bin['h']) < BATT_CURVE_CLIP_MIN) {
+        return null;
+    }
+    $mean = batt_curve_mean($bin);
+    $d = BATT_CURVE_CLIP_K * max(BATT_CURVE_CLIP_SIGMA_MIN, batt_curve_sigma($bin));
+    return [$mean - $d, $mean + $d];
+}
+
+/** The class without its columns beyond 3 sigma (null if nothing is left). */
+function batt_curve_clip(?array $bin): ?array
+{
+    $lim = batt_curve_limits($bin);
+    if ($lim === null) {
+        return $bin;
+    }
+    foreach ($bin['h'] as $pct => $cnt) {
+        if ($pct < $lim[0] || $pct > $lim[1]) {
+            unset($bin['h'][$pct]);
+        }
+    }
+    return $bin['h'] === [] ? null : $bin;
+}
+
+/** Add one efficiency reading ($eff, %) to the class of $classW in table $name.
+ * A reading beyond 3 sigma of its class is discarded (see batt_curve_clip). */
 function batt_curve_update(string $name, float $classW, float $eff): bool
 {
     $cfg = BATT_CURVES[$name] ?? null;
@@ -457,15 +522,19 @@ function batt_curve_update(string $name, float $classW, float $eff): bool
     $raw = stream_get_contents($fh);
     $data = ($raw === false || $raw === '') ? [] : json_decode($raw, true);
     $n = intdiv($cfg['max'], $cfg['step']);
-    $bins = (is_array($data) && is_array($data['bins'] ?? null) && count($data['bins']) === $n)
-        ? array_map('batt_curve_bin', $data['bins']) : array_fill(0, $n, null);
+    $bins = batt_curve_fit($data, $n) ?? array_fill(0, $n, null);
 
     $i = (int) floor($classW / $cfg['step']);
-    $h = $bins[$i]['h'] ?? [];
     $pct = (int) round($eff);
-    $h[$pct] = ($h[$pct] ?? 0) + 1;
-    ksort($h);
-    $bins[$i] = ['h' => $h, 't' => time()];
+    $lim = batt_curve_limits($bins[$i]);
+    $keep = $lim === null || ($pct >= $lim[0] && $pct <= $lim[1]);
+    if ($keep) {
+        $h = $bins[$i]['h'] ?? [];
+        $h[$pct] = ($h[$pct] ?? 0) + 1;
+        ksort($h);
+        $bins[$i] = ['h' => $h, 't' => time()];
+    }
+    $bins = array_map('batt_curve_clip', $bins);
 
     $json = json_encode(['t' => time(), 'bins' => $bins]);
     if ($json !== false) {
@@ -500,8 +569,8 @@ function batt_curve_clear(string $name, int $i, int $pct): bool
     $data = ($raw === false || $raw === '') ? [] : json_decode($raw, true);
     $n = intdiv($cfg['max'], $cfg['step']);
     $ok = false;
-    if (is_array($data) && is_array($data['bins'] ?? null) && count($data['bins']) === $n && $i >= 0 && $i < $n) {
-        $bins = array_map('batt_curve_bin', $data['bins']);
+    $bins = batt_curve_fit($data, $n);
+    if ($bins !== null && $i >= 0 && $i < $n) {
         if (isset($bins[$i]['h'][$pct])) {
             unset($bins[$i]['h'][$pct]);
             if ($bins[$i]['h'] === []) {
@@ -547,6 +616,5 @@ function batt_curve(string $name): array
     flock($fh, LOCK_UN);
     fclose($fh);
     $data = ($raw === false || $raw === '') ? null : json_decode($raw, true);
-    return (is_array($data) && is_array($data['bins'] ?? null) && count($data['bins']) === $n)
-        ? array_map('batt_curve_bin', $data['bins']) : $empty;
+    return batt_curve_fit($data, $n) ?? $empty;
 }

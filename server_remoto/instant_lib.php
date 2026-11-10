@@ -506,6 +506,10 @@ defined('PV_COVER_SUSTAIN') || define('PV_COVER_SUSTAIN', 600);
 defined('PV_COVER_GAP') || define('PV_COVER_GAP', 1800);
 /** Ritardo del sole sulla riserva oltre il quale il pallino diventa rosso (s). */
 defined('ANA_LATE_RED') || define('ANA_LATE_RED', 7200);
+/** Ricariche forzate e chi comanda il pacco (battCtrl: 1 = Raspberry), dal Pi:
+ *  solo in dati_instant. */
+const BATT_TOPUP_FIELDS = ['battTopDay', 'battTopTot', 'battTopTs', 'battCtrl'];
+
 /** Finestra su cui la card Statistiche conta, in giorni. */
 defined('STATS_DAYS') || define('STATS_DAYS', 30);
 
@@ -876,6 +880,59 @@ function battReserveHits(mysqli $link, int $now, int $days): array
   return $out;
 }
 
+/* Ricariche forzate: oggi, totale e ultima. Il conteggio di oggi vale solo se
+ * l'ultima ricarica e' di oggi. Colonne assenti o vuote = nessuna ricarica.
+ */
+function battTopups(mysqli $link): array
+{
+  $out = ['today' => 0, 'total' => 0, 'last' => 'mai'];
+  try {
+    $res = $link->query("SELECT `battTopDay`,`battTopTot`,`battTopTs` FROM `dati_instant` WHERE `id` = 1");
+    if ($res instanceof mysqli_result && ($row = $res->fetch_assoc()) && is_numeric($row['battTopTs'])) {
+      $ts = (int) $row['battTopTs'];
+      $out['total'] = (int) $row['battTopTot'];
+      $out['last'] = date('d/m H:i', $ts);
+      if (date('Y-m-d', $ts) === date('Y-m-d')) {
+        $out['today'] = (int) $row['battTopDay'];
+      }
+    }
+  } catch (Throwable $e) {
+    // Colonne non ancora create: arrivano con la prima ricarica.
+  }
+  return $out;
+}
+
+/* Chi comanda il pacco, o null se il dato non e' ancora arrivato. */
+function battControl(mysqli $link): ?int
+{
+  try {
+    $res = $link->query("SELECT `battCtrl` FROM `dati_instant` WHERE `id` = 1");
+    if ($res instanceof mysqli_result && ($row = $res->fetch_assoc()) && is_numeric($row['battCtrl'])) {
+      return (int) $row['battCtrl'];
+    }
+  } catch (Throwable $e) {
+    // Colonna non ancora creata.
+  }
+  return null;
+}
+
+/* Ultima volta al 100%: la lettura di adesso, poi le righe storiche. */
+function battLastFull(mysqli $link, ?float $soc): string
+{
+  if ($soc !== null && $soc >= 100) {
+    return 'adesso';
+  }
+  try {
+    $res = $link->query("SELECT `data` FROM dati_meteo WHERE battSoc + 0 >= 100 ORDER BY id DESC LIMIT 1");
+    if ($res instanceof mysqli_result && ($row = $res->fetch_assoc())) {
+      return date('d/m H:i', (int) $row['data']);
+    }
+    return 'mai';
+  } catch (Throwable $e) {
+    return '--';
+  }
+}
+
 /* Energia di oggi, in kWh, integrata sulle righe di `dati_meteo` da $since.
  *
  * Stessa regola dei riquadri kWh di grafico.php: trapezi sui timestamp veri,
@@ -1030,11 +1087,11 @@ function energyHourly(mysqli $link, int $now): ?array
   return $out;
 }
 
-/* Impianto per la curva teorica del grafico FV: Lentiai (BL), 30° verso est, 40°. */
+/* Impianto per la curva teorica del grafico FV: Lentiai (BL), 30° verso est, 28°. */
 defined('PV_SITE_LAT') || define('PV_SITE_LAT', 46.0186);   // Cesana di Lentiai, come LAT/LON in index.php
 defined('PV_SITE_LON') || define('PV_SITE_LON', 11.9931);
 defined('PV_KWP') || define('PV_KWP', 3.0);
-defined('PV_TILT') || define('PV_TILT', 40.0);
+defined('PV_TILT') || define('PV_TILT', 28.0);
 defined('PV_AZIMUTH') || define('PV_AZIMUTH', -30.0);  // 0 = sud, + verso ovest, - verso est
 defined('PV_PR') || define('PV_PR', 0.85);              // perdite: inverter, cavi, temperatura
 
@@ -1109,6 +1166,7 @@ function energyTotals(mysqli $link, int $now): ?array
   $res = null;
   // Dalla piu' ricca alla piu' povera: casa_batt_full/part sono le ultime nate.
   foreach ([
+    array_merge($base, ['export', 'casa_batt_full', 'casa_batt_part', 'batt_loss', 'batt_grid']),
     array_merge($base, ['export', 'casa_batt_full', 'casa_batt_part', 'batt_loss']),
     array_merge($base, ['export', 'casa_batt_full', 'casa_batt_part']),
     array_merge($base, ['export']),
@@ -1117,7 +1175,7 @@ function energyTotals(mysqli $link, int $now): ?array
     $sel = [];
     foreach ($starts as $k => $t0) {
       foreach ($chans as $ch) {
-        $from = in_array($ch, ['pv', 'export', 'batt', 'batt_loss'], true) ? max($t0, $pvFrom) : $t0;
+        $from = in_array($ch, ['pv', 'export', 'batt', 'batt_loss', 'batt_grid'], true) ? max($t0, $pvFrom) : $t0;
         $sel[] = "SUM(CASE WHEN ora >= {$from} THEN {$ch}_wh ELSE 0 END) AS {$k}_{$ch}";
       }
       // [FV-CAR] L'FV usato in casa sullo stesso periodo dei contatori FV, per la
@@ -2140,6 +2198,10 @@ function meteo_build_payload(mysqli $link): array
   $statsHits = '--';
   $statsLast = '--';
   $statsWindow = STATS_DAYS . ' giorni';
+  $statsTop = ['today' => 0, 'total' => 0, 'last' => '--'];
+  $statsLastFull = '--';
+  $battCtrlText = '--';
+  $battCtrlColor = 'var(--text-muted)';
 
   /* Quanto la batteria ha davvero retto la casa. Il contatore avanza qui
    * perche' qui si sa se il pacco sta scaricando, e questa funzione gira a
@@ -2205,6 +2267,13 @@ function meteo_build_payload(mysqli $link): array
   $statsTotPartE = $statsKwh($se['tot_part'] ?? null);
 
   if ($battAvailable) {
+    $statsTop = battTopups($link);
+    $statsLastFull = battLastFull($link, $safeBattSoc0);
+    $ctrl = ($safeBattSoc0 !== null) ? battControl($link) : null;
+    if ($ctrl !== null) {
+      $battCtrlText = $ctrl ? 'Controllo Raspberry' : 'Automatico';
+      $battCtrlColor = $ctrl ? 'var(--accent-orange)' : 'var(--text-muted)';
+    }
     $st = battReserveHits($link, $now, STATS_DAYS);
     if ($st['hits'] !== null) {
       $statsHits = (string) $st['hits'];
@@ -2436,7 +2505,7 @@ function meteo_build_payload(mysqli $link): array
   unset($battEff['last']);
 
   /* The two efficiency-by-power charts (trend_store.php): bars of AC power
-   * classes (discharge 0..900 W, charge 0..2000 W), scale 0-100 %, each bar
+   * classes (discharge 0..800 W, charge 0..2000 W), scale 0-100 %, each bar
    * the mean of its class histogram (batt_curve_mean). HTML built
    * here because the poller swaps it in whole (data-live-html). The class the
    * pack is in right now is drawn full, the others faded. */
@@ -2550,6 +2619,10 @@ function meteo_build_payload(mysqli $link): array
     'lossW' => '--',
     'usedLabel' => 'Usata',
     'eff' => '--',
+    // In carica, la parte accumulata pagata dalla rete (rosso).
+    'grid' => '0%',
+    'gridW' => '--',
+    'gridShow' => false,
   ];
   if ($battAvailable && $safeBattPower0 !== null && isset($battDiag['battAcW'])) {
     $bfDc = abs($safeBattPower0);
@@ -2564,9 +2637,30 @@ function meteo_build_payload(mysqli $link): array
     $bf['usedLabel'] = $bfCharging ? 'Accumulata' : 'Alla casa';
     $bf['usedW'] = fmtW($bfUsed);
     $bf['lossW'] = fmtW($bfLoss);
+    // [CASA-BATT-CHG] In carica, quanto dell'AC che entra viene dalla rete:
+    // il prelievo che avanza dopo la casa (la rete va prima alla casa, come
+    // nelle barre orizzontali), al piu' l'AC di carica. La stessa quota
+    // dell'accumulata va in rosso.
+    $bfGridShare = 0.0;
+    if ($bfCharging && $bfAc > 0 && $safeGrid0 !== null && $safeCasa0 !== null) {
+      $gridIn = max(0.0, $safeGrid0);
+      $bfGridW = min($bfAc, max(0.0, $gridIn - min($gridIn, max(0.0, $safeCasa0))));
+      $bfGridShare = $bfGridW / $bfAc;
+      // La card Batteria lo dice a parole; sotto i 50 W e' rumore delle pinze.
+      if ($battCharging && $bfGridW >= 50) {
+        $battFlow = '&#8595; In carica da rete';
+        $battColor = 'var(--accent-red)';
+      }
+    }
+    $bfUsedGrid = $bfUsed * $bfGridShare;
+    $bf['gridShow'] = $bfCharging;
+    $bf['gridW'] = fmtW($bfUsedGrid);
+    $bf['usedW'] = fmtW($bfUsed - $bfUsedGrid);
     if ($bfIn >= 1) {
       $pctUsed = (int) round($bfUsed / $bfIn * 100);
-      $bf['used'] = $pctUsed . '%';
+      $pctGrid = min($pctUsed, (int) round($bfUsedGrid / $bfIn * 100));
+      $bf['used'] = ($pctUsed - $pctGrid) . '%';
+      $bf['grid'] = $pctGrid . '%';
       // La dispersione prende il resto: due larghezze che fanno esattamente 100%.
       $bf['loss'] = max(0, 100 - $pctUsed) . '%';
       $bf['eff'] = $pctUsed . '%';
@@ -2825,6 +2919,10 @@ function meteo_build_payload(mysqli $link): array
       'hits' => $statsHits,
       'last' => $statsLast,
       'window' => $statsWindow,
+      'topToday' => (string) $statsTop['today'],
+      'topTotal' => (string) $statsTop['total'],
+      'topLast' => $statsTop['last'],
+      'lastFull' => $statsLastFull,
       // Ore di scarica in hh:mm:ss. `today`/`total` sono il tempo di scarica
       // comunque sia andata; le sei voci sotto lo dividono fra le ore in cui
       // il pacco ha retto la casa da solo e quelle in cui la rete dava una
@@ -2942,6 +3040,8 @@ function meteo_build_payload(mysqli $link): array
       'discharging' => $battDischarging,
       'flow' => $battFlow,
       'flowColor' => $battColor,
+      'ctrl' => $battCtrlText,
+      'ctrlColor' => $battCtrlColor,
       // Signed watts as the battery reports them, so the card says how hard it
       // is working as well as which way.
       'power' => ($safeBattPower0 === null ? '--' : fmtW(abs($safeBattPower0))),

@@ -221,6 +221,8 @@ function store_write_minmax(mysqli $link, int $now): void
  *          (meteo_build_payload): full when the PV is off (< BATT_PV_OFF_W) or
  *          neither grid nor PV gives the house more than BATT_COVER_W, partial
  *          otherwise. The two add up to casa_batt (the trapezoids are linear);
+ *   batt_grid = battery charge (AC side) covered by grid import, i.e. the
+ *          import beyond what the house took;
  *   batt_loss = battery conversion loss, the gap between its DC and AC sides
  *          (needs the AC reading);
  *   export = energy fed into the grid (-gridPower when < 0).
@@ -254,6 +256,7 @@ function energy_hourly_accumulate(mysqli $link, ?float $pv, ?float $grid, ?float
     'casa_pv' => null,
     'casa_batt_full' => null,
     'casa_batt_part' => null,
+    'batt_grid' => null,
     // [FV-DISP] What the battery's inverter loses converting, input minus
     // output: AC - DC charging, DC - AC discharging. At rest on the reserve
     // the pack still drains ~10 W DC with 0 W AC: that lands here too.
@@ -269,6 +272,11 @@ function energy_hourly_accumulate(mysqli $link, ?float $pv, ?float $grid, ?float
       || ($vals['casa_grid'] <= BATT_COVER_W && $vals['casa_pv'] <= BATT_COVER_W);
     $vals['casa_batt_full'] = $full ? $vals['casa_batt'] : 0.0;                         // [CASA-BATT-100]
     $vals['casa_batt_part'] = $full ? 0.0 : $vals['casa_batt'];                         // [CASA-BATT-PARZ]
+    // [CASA-BATT-CHG] Battery charge the grid paid for: the import left after the
+    // house (which takes the grid first, as casa_grid), up to the AC charge.
+    // With the PV at 0 a charging battery can only be fed this way.
+    $vals['batt_grid'] = (($bh ?? 0.0) > 0)
+      ? min($bh, max(0.0, $grid - $vals['casa_grid'])) : 0.0;
   }
   if (!array_filter($vals, static fn($v) => $v !== null)) {
     return;   // no meter reading in this message: keep the previous samples
@@ -563,6 +571,12 @@ function meteo_store_reading(mysqli $link, array $r): array
     $instant['battTs'] = $battTs;
   }
 
+  foreach (BATT_TOPUP_FIELDS as $f) {
+    if (isset($r[$f]) && is_numeric($r[$f])) {
+      $instant[$f] = (int) $r[$f];
+    }
+  }
+
   $sets = [];
   foreach ($instant as $col => $val) {
     if ($val === null) {
@@ -589,6 +603,9 @@ function meteo_store_reading(mysqli $link, array $r): array
         ensure_column($link, 'dati_instant', $c, 'DOUBLE NULL');
       }
       ensure_column($link, 'dati_instant', 'battTs', 'INT NULL');
+      foreach (BATT_TOPUP_FIELDS as $c) {
+        ensure_column($link, 'dati_instant', $c, 'INT NULL');
+      }
       $link->query($sql);
     }
   }

@@ -196,10 +196,18 @@
       </div>
       <div class="item" id="FV-CAR">
         <span class="swatch" style="background:var(--c-chg)"></span>
-        <dt><a class="tag" href="#FV-CAR">FV-CAR</a> Caricata <span class="num">4,53 kWh · 37%</span></dt>
+        <dt><a class="tag" href="#FV-CAR">FV-CAR</a> Carica FV <span class="num">4,53 kWh · 37%</span></dt>
         <dd><p>La parte della produzione andata in batteria: quella che non ha preso né la casa né la rete.
-          Conta solo la ricarica fatta dai pannelli; un'eventuale ricarica dalla rete non c'è.</p>
-          <span class="formula">Caricata = Usata − FV usato in casa</span></dd>
+          Conta solo la ricarica fatta dai pannelli; quella dalla rete è la barra sotto, <a href="#FV-CAR-RETE">FV-CAR-RETE</a>.</p>
+          <span class="formula">Carica FV = Usata − FV usato in casa</span></dd>
+      </div>
+      <div class="item" id="FV-CAR-RETE">
+        <span class="swatch" style="background:#fca5a5"></span>
+        <dt><a class="tag" href="#FV-CAR-RETE">FV-CAR-RETE</a> Carica rete <span class="num">senza %</span></dt>
+        <dd><p>La ricarica della batteria pagata con l'energia di rete (FV scarso o a zero), lato AC.
+          Non è una parte della produzione, quindi non ha la percentuale. È lo stesso valore di
+          <a href="#CASA-BATT-CHG">CASA-BATT-CHG</a> nel consumo casa.</p>
+          <span class="formula">batt_grid in energyTotals()</span></dd>
       </div>
       <div class="item" id="FV-SCA">
         <span class="swatch" style="background:var(--c-dis)"></span>
@@ -268,6 +276,13 @@
         <dd><p>La parte del consumo prelevata dalla rete. Viene contata per prima: tutto quello che arriva dal contatore va alla casa.</p>
           <span class="formula">Rete = min(prelievo, Casa)</span></dd>
       </div>
+      <div class="item" id="CASA-BATT-CHG">
+        <span class="swatch" style="background:#fca5a5"></span>
+        <dt><a class="tag" href="#CASA-BATT-CHG">CASA-BATT-CHG</a> Batt Chg</dt>
+        <dd><p>L'energia presa dalla rete per caricare la batteria (lato AC): il prelievo che avanza dopo la casa, mentre il pacco carica. Con l'FV a 0 la batteria può caricarsi solo così.
+          Non è nel Rete qui sopra (che è solo la casa); nel Totale sì, quindi qui il Totale è FV + Batteria + Rete + Batt Chg. Conta dal 07/11/2026: prima la colonna non esisteva.</p>
+          <span class="formula">in carica: min(carica AC, max(0, prelievo − Rete))</span></dd>
+      </div>
     </dl>
     <p>Le tre sorgenti si calcolano lettura per lettura, nell'ordine rete, batteria, FV, e sommano sempre al Totale: 3,04 + 2,16 + 2,32 = 7,52 kWh.</p>
   </section>
@@ -309,18 +324,20 @@
       <table class="ids">
         <thead><tr><th>ID</th><th>Barra</th><th>Disegnata in</th><th>Dati da</th></tr></thead>
         <tbody>
-          <tr><td><a class="tag" href="#FV-TOT">FV-TOT</a></td><td>FV · Totale</td><td rowspan="5"><code>index.php</code> → <code>renderTotals()</code><br><code>energia_giorni.php</code></td><td><code>pv</code> in <code>energyTotals()</code></td></tr>
+          <tr><td><a class="tag" href="#FV-TOT">FV-TOT</a></td><td>FV · Totale</td><td rowspan="7"><code>index.php</code> → <code>renderTotals()</code><br><code>energia_giorni.php</code></td><td><code>pv</code> in <code>energyTotals()</code></td></tr>
           <tr><td><a class="tag" href="#FV-USATA">FV-USATA</a></td><td>FV · Usata</td><td>calcolata: <code>pv − pv_grid</code></td></tr>
           <tr><td><a class="tag" href="#FV-IMM">FV-IMM</a></td><td>FV · Immessa</td><td><code>pv_grid</code> in <code>energyTotals()</code></td></tr>
-          <tr><td><a class="tag" href="#FV-CAR">FV-CAR</a></td><td>FV · Caricata</td><td>calcolata: Usata − <code>pv_casa</code></td></tr>
+          <tr><td><a class="tag" href="#FV-CAR">FV-CAR</a></td><td>FV · Carica FV</td><td>calcolata: Usata − <code>pv_casa</code></td></tr>
+          <tr><td><a class="tag" href="#FV-CAR-RETE">FV-CAR-RETE</a></td><td>FV · Carica rete</td><td><code>batt_grid</code> in <code>energyTotals()</code></td></tr>
           <tr><td><a class="tag" href="#FV-SCA">FV-SCA</a></td><td>FV · Scaricata</td><td><code>batt</code> in <code>energyTotals()</code></td></tr>
           <tr><td><a class="tag" href="#FV-DISP">FV-DISP</a></td><td>FV · Dispersione</td><td><code>batt_loss</code> in <code>energyTotals()</code></td></tr>
-          <tr><td><a class="tag" href="#CASA-TOT">CASA-TOT</a></td><td>Casa · Totale</td><td rowspan="6"><code>index.php</code> → <code>renderTotals()</code>, <code>CASA_PARTS</code><br><code>energia_giorni.php</code></td><td><code>casa</code></td></tr>
+          <tr><td><a class="tag" href="#CASA-TOT">CASA-TOT</a></td><td>Casa · Totale</td><td rowspan="7"><code>index.php</code> → <code>renderTotals()</code>, <code>CASA_PARTS</code><br><code>energia_giorni.php</code></td><td><code>casa</code></td></tr>
           <tr><td><a class="tag" href="#CASA-FV">CASA-FV</a></td><td>Casa · FV</td><td><code>casa_pv</code></td></tr>
           <tr><td><a class="tag" href="#CASA-BATT">CASA-BATT</a></td><td>Casa · Batteria</td><td><code>casa_batt</code></td></tr>
           <tr><td><a class="tag" href="#CASA-BATT-100">CASA-BATT-100</a></td><td>Casa · Batt. 100%</td><td><code>casa_batt_full</code></td></tr>
           <tr><td><a class="tag" href="#CASA-BATT-PARZ">CASA-BATT-PARZ</a></td><td>Casa · Batt. parz.</td><td><code>casa_batt_part</code></td></tr>
           <tr><td><a class="tag" href="#CASA-RETE">CASA-RETE</a></td><td>Casa · Rete</td><td><code>casa_grid</code></td></tr>
+          <tr><td><a class="tag" href="#CASA-BATT-CHG">CASA-BATT-CHG</a></td><td>Casa · Batt Chg</td><td><code>batt_grid</code> in <code>energyTotals()</code></td></tr>
         </tbody>
       </table>
     </div>

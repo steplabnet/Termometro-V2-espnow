@@ -34,18 +34,25 @@ try {
 } catch (Throwable $e) {
 }
 
-$chans = ['pv', 'casa', 'batt', 'casa_pv', 'casa_batt', 'casa_grid', 'export'];
+$base = ['pv', 'casa', 'batt', 'casa_pv', 'casa_batt', 'casa_grid', 'export'];
 $t = null;
-try {
-  $sel = implode(', ', array_map(static fn($c) => "SUM({$c}_wh) AS {$c}", $chans))
-    // L'FV finito in rete, come in energyTotals(): non l'immessa della batteria.
-    . ', SUM(LEAST(export_wh, GREATEST(0, pv_wh - casa_pv_wh))) AS pv_grid';
-  $r = $link->query("SELECT COUNT(*) AS n, {$sel} FROM energia_oraria WHERE ora >= {$t0} AND ora < {$t1}");
-  $row = ($r instanceof mysqli_result) ? $r->fetch_assoc() : null;
-  if ($row && (int) $row['n'] > 0) {
-    $t = array_map('floatval', array_intersect_key($row, array_flip(array_merge($chans, ['pv_grid']))));
+// batt_grid ([CASA-BATT-CHG]) e' l'ultima colonna nata: senza, si riprova senza.
+foreach ([array_merge($base, ['batt_grid']), $base] as $chans) {
+  try {
+    $sel = implode(', ', array_map(static fn($c) => "SUM({$c}_wh) AS {$c}", $chans))
+      // L'FV finito in rete, come in energyTotals(): non l'immessa della batteria.
+      . ', SUM(LEAST(export_wh, GREATEST(0, pv_wh - casa_pv_wh))) AS pv_grid';
+    $r = $link->query("SELECT COUNT(*) AS n, {$sel} FROM energia_oraria WHERE ora >= {$t0} AND ora < {$t1}");
+    if (!$r instanceof mysqli_result) {
+      continue;
+    }
+    $row = $r->fetch_assoc();
+    if ($row && (int) $row['n'] > 0) {
+      $t = array_map('floatval', array_intersect_key($row, array_flip(array_merge($chans, ['pv_grid']))));
+    }
+    break;
+  } catch (Throwable $e) {
   }
-} catch (Throwable $e) {
 }
 
 function fmtWh(float $wh): string
@@ -278,23 +285,36 @@ $titolo = $giorni[(int) date('w', $t0)] . ' ' . $g . ' ' . $mesi[$m] . ' ' . $y;
         <h2>Produzione FV</h2>
         <?php if ($t0 < $pvFrom): ?>
           <div class="empty">Contatori FV dal <?php echo date('d/m/Y', $pvFrom); ?>.</div>
-        <?php else: echo bars([
-          ['Totale', '#eab308', $t['pv']],                              // [FV-TOT]
-          ['Usata', '#16a34a', $used],                                  // [FV-USATA]
-          ['Immessa', '#3b82f6', $t['pv_grid']],                        // [FV-IMM]
-          ['Caricata', '#14b8a6', max(0.0, $used - $t['casa_pv'])],     // [FV-CAR]
-          ['Scaricata', '#f59e0b', $t['batt'], true],   // [FV-SCA] non e' una quota del FV
-        ], "Produzione FV del {$titolo}"); endif; ?>
+        <?php else:
+          $pvRows = [
+            ['Totale', '#eab308', $t['pv']],                              // [FV-TOT]
+            ['Usata', '#16a34a', $used],                                  // [FV-USATA]
+            ['Immessa', '#3b82f6', $t['pv_grid']],                        // [FV-IMM]
+            ['Carica FV', '#14b8a6', max(0.0, $used - $t['casa_pv'])],    // [FV-CAR]
+          ];
+          if (isset($t['batt_grid'])) {
+            $pvRows[] = ['Carica rete', '#fca5a5', $t['batt_grid'], true];  // [FV-CAR-RETE] non e' una quota del FV
+          }
+          $pvRows[] = ['Scaricata', '#f59e0b', $t['batt'], true];         // [FV-SCA] non e' una quota del FV
+          echo bars($pvRows, "Produzione FV del {$titolo}"); endif; ?>
       </div>
 
       <div class="card casa">
         <h2>Consumo casa</h2>
-        <?php echo bars([
+        <?php
+        $casaRows = [
           ['Totale', '#8b5cf6', $t['casa']],         // [CASA-TOT]
           ['FV', '#16a34a', $t['casa_pv']],          // [CASA-FV]
           ['Batteria', '#eab308', $t['casa_batt']],  // [CASA-BATT]
           ['Rete', '#ef4444', $t['casa_grid']],      // [CASA-RETE]
-        ], "Consumo casa del {$titolo}"); ?>
+        ];
+        if (isset($t['batt_grid'])) {
+          // Il prelievo finito in batteria invece che in casa, contato nel
+          // Totale: FV + Batteria + Rete + Batt Chg.
+          $casaRows[0][2] += $t['batt_grid'];
+          $casaRows[] = ['Batt Chg', '#fca5a5', $t['batt_grid']];  // [CASA-BATT-CHG]
+        }
+        echo bars($casaRows, "Consumo casa del {$titolo}"); ?>
       </div>
 
       <?php if ($t0 < mktime(14, 0, 0, 10, 18, 2026)): ?>

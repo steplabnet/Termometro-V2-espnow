@@ -103,6 +103,14 @@ BATTERY_STALE_S = 600
 # report and the web page can never disagree.
 REMOTE_LIVE_URL = "https://cesana.steplab.net/live.php?wait=0"
 
+# Charge to 100 %: asked here, carried out by battery_bridge.py.
+FULL_LAST_PATH = "/var/www/html/battery_last_full.json"
+FULL_REQUEST_PATH = "/var/www/html/battery_full_request.json"
+FULL_ASKED_PATH = "/var/www/html/battery_full_asked.json"
+FULL_ASK_DAYS = 14
+FULL_ASK_FROM = dt_time(18, 0)
+FULL_ASK_UNTIL = dt_time(20, 0)   # back up later than this: wait for tomorrow
+
 # Grid voltage below this means the inverter has no AC line (blackout, breaker
 # open, plug pulled). The Venus reads ~230 V when connected and drops to 0 —
 # the threshold only has to sit clear of both.
@@ -1206,6 +1214,7 @@ def fmt_wh(wh):
 BAR_PV, BAR_USED, BAR_EXPORT = "🟡", "🟢", "🔵"
 BAR_CHARGE, BAR_DISCHARGE = "🟤", "🟠"
 BAR_CASA, BAR_BATT, BAR_GRID = "🟣", "🟡", "🔴"
+BAR_GRID_CHG = "⭕"   # no light-red circle: hollow red for the grid into the battery
 
 
 def emoji_bar(value, vmax, square, width=10):
@@ -1258,6 +1267,11 @@ def format_energy_bars():
                                             ("casa_batt", "Batteria", BAR_BATT),  # [CASA-BATT]
                                             ("casa_grid", "Rete", BAR_GRID))      # [CASA-RETE]
                  if key in t]
+        if "batt_grid" in t:
+            # Grid import that went into the battery, counted in the Totale:
+            # FV + Batteria + Rete + Batt Chg.
+            rows[0] = ("Totale", t["casa"] + t["batt_grid"], False, BAR_CASA)
+            rows.append(("Batt Chg", t["batt_grid"], False, BAR_GRID_CHG))       # [CASA-BATT-CHG]
         blocks.append(bar_block("🏠 Consumo casa oggi", rows))
     return "\n\n".join(blocks) or None
 
@@ -1679,6 +1693,70 @@ def send_reply(reply, chat_id):
         send_message(reply, chat_id=chat_id)
 
 
+# ── Charge to 100 % ─────────────────────────────────────────────────────────
+def _read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_json(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    os.replace(tmp, path)
+
+
+def check_full_charge():
+    """Once a day from 18:00: offer a charge if 100 % is two weeks old."""
+    now = datetime.now()
+    if not FULL_ASK_FROM <= now.time() < FULL_ASK_UNTIL:
+        return
+    today = now.strftime("%Y-%m-%d")
+    if _read_json(FULL_ASKED_PATH).get("date") == today:
+        return
+    last = _read_json(FULL_LAST_PATH).get("ts")
+    if not isinstance(last, (int, float)):
+        return
+    days = int((now.timestamp() - last) // 86400)
+    if days < FULL_ASK_DAYS:
+        return
+    text = (f"🔋 La batteria non arriva al 100% da {days} giorni "
+            f"(ultima volta {datetime.fromtimestamp(last).strftime('%d/%m %H:%M')}).\n"
+            "Avvio una ricarica a 500 W alle 20:00, fino al 100%?")
+    markup = {"inline_keyboard": [[
+        {"text": "Sì", "callback_data": f"fc:y:{today}"},
+        {"text": "No", "callback_data": f"fc:n:{today}"},
+    ]]}
+    if send_message(text, reply_markup=markup):
+        _write_json(FULL_ASKED_PATH, {"date": today})
+        log(f"[full] asked, {days} days since 100%")
+
+
+def handle_full_answer(data, chat_id):
+    """A tap on the Sì / No of check_full_charge(); returns the reply."""
+    # Starts a grid charge, so like /reboot it is the owner's call only.
+    if chat_id != CHAT_ID:
+        return "Disponibile solo nella chat privata."
+    parts = data.split(":")
+    if len(parts) != 3 or parts[1] not in ("y", "n"):
+        return None
+    if parts[2] != datetime.now().strftime("%Y-%m-%d"):
+        return "Domanda scaduta: se serve te la richiedo alle 18:00."
+    log(f"[full] answer {parts[1]}")
+    if parts[1] == "y":
+        _write_json(FULL_REQUEST_PATH, {"date": parts[2]})
+        return ("Ok, ricarica a 500 W fino al 100% dalle 20:00, "
+                "appena il consumo casa è sotto i 500 W.")
+    try:
+        os.remove(FULL_REQUEST_PATH)
+    except OSError:
+        pass
+    return "Va bene, te lo richiedo domani alle 18:00."
+
+
 # ── Telegram long polling ───────────────────────────────────────────────────
 _offset = 0
 _access = None  # BotAccess, set in main()
@@ -1726,6 +1804,14 @@ def telegram_poll_once():
                 log(f"[poll] ignoring callback from chat_id={cb_chat}")
                 continue
             data_str = cb.get("data") or ""
+            if data_str.startswith("fc:"):
+                try:
+                    reply = handle_full_answer(data_str, cb_chat)
+                except Exception as e:
+                    log(f"[full] answer error: {e}")
+                    reply = "Errore: risposta non registrata, riprova."
+                send_reply(reply, cb_chat)
+                continue
             key = data_str[3:] if data_str.startswith("st:") else ""
             try:
                 reply = format_status_report(key)
@@ -1790,6 +1876,10 @@ def main():
                 check_alarms()
             except Exception as e:
                 log(f"[alarm] error: {e}")
+            try:
+                check_full_charge()
+            except Exception as e:
+                log(f"[full] check error: {e}")
             last_alarm_check = now
 
 

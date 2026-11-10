@@ -497,14 +497,6 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       border-top-color: var(--accent-dry);
     }
 
-    .border-feedback {
-      border-top-color: var(--accent-purple);
-    }
-
-    .icon-feedback {
-      color: var(--accent-purple);
-    }
-
     .border-multi {
       border-top-color: var(--accent-teal);
     }
@@ -605,17 +597,6 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
 
     .border-batt.discharging .icon-batt {
       color: var(--accent-orange);
-    }
-
-    /* Card diagnostica: una griglia etichetta/valore, tre famiglie separate da
-       un titoletto. Non e' una card da un solo numero grande, quindi non usa
-       .card-value: qui contano quattordici numeri piccoli e leggibili. */
-    .border-diag {
-      border-top-color: var(--accent-ice);
-    }
-
-    .icon-diag {
-      color: var(--accent-ice);
     }
 
     /* Dati Venus E: i valori grezzi del pacco, stessa griglia della
@@ -909,6 +890,58 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       color: var(--text-main);
     }
 
+    /* FV previsto: una riga per giorno, oggi + 6. */
+    .fc-rows {
+      margin-top: 10px;
+      display: grid;
+      gap: 5px;
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .fc-row {
+      display: grid;
+      grid-template-columns: 3.4em 1fr 3em;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .fc-row.fc-today {
+      font-weight: 800;
+      color: var(--text-main);
+    }
+
+    .fc-day {
+      text-align: left;
+      white-space: nowrap;
+    }
+
+    .fc-track {
+      height: 10px;
+      display: flex;
+      gap: 2px;
+    }
+
+    .fc-bar {
+      background: var(--accent-orange);
+      border-radius: 0 4px 4px 0;
+    }
+
+    .fc-bar:not(:last-child) {
+      border-radius: 0;
+    }
+
+    /* Oggi: la parte ancora da produrre, solo prevista. */
+    .fc-bar-rest {
+      opacity: 0.4;
+    }
+
+    .fc-val {
+      text-align: right;
+      color: var(--text-main);
+    }
+
     /* Card Rendimento: le ultime 10 misure come barrette. */
     .eff-bars {
       display: flex;
@@ -1172,7 +1205,7 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       .card[data-card="tempInterno"], .card[data-card="sky"],
       .card[data-card="piave"], .card[data-card="pv"],
       .card[data-card="grid"], .card[data-card="prelievo"],
-      .card.border-feedback, .card.border-multi {
+      .card.border-multi {
         grid-column: auto;
         padding: 14px 10px 12px;
       }
@@ -1196,7 +1229,7 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
         font-size: 1.65rem;
       }
 
-      .card.border-feedback .card-value, .card.border-multi .card-value {
+      .card.border-multi .card-value {
         font-size: 1rem !important;
       }
 
@@ -1302,7 +1335,7 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
               id="sky-vis">&mdash;</span></div>
         </div>
         <!-- Irraggiamento previsto sul piano dei moduli (Open-Meteo
-             global_tilted_irradiance, 40° verso 30° est) e il FV che ne viene. -->
+             global_tilted_irradiance, 28° verso 30° est) e il FV che ne viene. -->
         <div class="minmax-row">
           <div class="minmax-item"><span class="minmax-label">Sole ora</span><span class="minmax-val"
               id="sky-irr">&mdash;</span></div>
@@ -1710,6 +1743,10 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
             <?php echo $p['batteria']['flow']; ?>
           </div>
 
+          <!-- Registro 42000 riletto dal pacco: chi lo sta comandando adesso. -->
+          <div style="margin-top:4px; font-size:0.7rem; font-weight:700; color:<?php echo $p['batteria']['ctrlColor']; ?>;"
+            data-live="batteria.ctrl" data-live-color="batteria.ctrlColor"><?php echo $p['batteria']['ctrl']; ?></div>
+
           <!-- Quanto manca, a che potenza media, a che ritmo e fino a che
                ora: in scarica fino al 12% di riserva, in carica fino al 100%.
                Sempre sul ritmo dell'ultima mezz'ora. -->
@@ -1758,13 +1795,20 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
           <div class="flow-state" data-live="battFlow.state"><?php echo $bf['state'] ?? ''; ?></div>
           <!-- Verde quello che arriva a destinazione, ardesia quello che si
                perde: lo stesso colore della barra Dispersione della Produzione FV. -->
+          <!-- In carica il rosso e' la parte accumulata presa dalla rete,
+               come la barra Batt Chg del Consumo casa. -->
           <div class="mix-bar">
+            <div class="mix-seg" title="Dalla rete" data-live-width="battFlow.grid"
+              style="width:<?php echo $bf['grid'] ?? '0%'; ?>; background:var(--accent-red);"></div>
             <div class="mix-seg" title="Usata" data-live-width="battFlow.used"
               style="width:<?php echo $bf['used'] ?? '0%'; ?>; background:var(--accent-green);"></div>
             <div class="mix-seg" title="Dispersa" data-live-width="battFlow.loss"
               style="width:<?php echo $bf['loss'] ?? '0%'; ?>; background:#64748b;"></div>
           </div>
           <div class="mix-legend">
+            <span data-live-show="battFlow.gridShow"
+              style="color:var(--accent-red);<?php echo showStyle(!empty($bf['gridShow'])); ?>">&#9679; Da rete <span
+                data-live="battFlow.gridW"><?php echo $bf['gridW'] ?? '--'; ?></span></span>
             <span style="color:var(--accent-green);">&#9679; <span data-live="battFlow.usedLabel"><?php echo $bf['usedLabel'] ?? 'Usata'; ?></span>
               <span data-live="battFlow.usedW"><?php echo $bf['usedW'] ?? '--'; ?></span></span>
             <span style="color:#64748b;">&#9679; Dispersa <span
@@ -1953,62 +1997,9 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       </div>
     <?php endif; ?>
 
-    <?php if (!empty($p['battAvailable']) && !empty($p['battDiag']['show'])): ?>
-      <!-- 13. Tutto quello che il pacco dice di se'. La corrente AC e' ricavata
-           da |W| / V: il registro che la mappa chiama ac_current, su questo
-           firmware, restituisce la potenza. -->
-      <!-- Questa card NON e' avvolta in un <a> come le altre: ogni valore
-           porta al proprio grafico, e un link dentro un link non e' HTML
-           valido. Da qui il markup a mano e la regola CSS .diag-rows a. -->
-      <div class="card border-diag" data-card="battDiag"
-        style="display:flex; flex-direction:column; align-items:center;">
-        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-diag" viewBox="0 0 24 24"
-          fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M14 4v10.5a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0z" />
-          <line x1="14" y1="8" x2="17.5" y2="8" />
-          <line x1="14" y1="12" x2="17.5" y2="12" />
-        </svg>
-        <div class="card-label">Diagnostica Batteria</div>
-        <div style="font-size:0.6rem; color:var(--text-muted); margin-bottom:2px;">tocca un valore per il grafico</div>
-
-        <div class="diag-group">Temperature</div>
-        <div class="diag-rows">
-            <span class="k">Cella max</span><span class="v"><a href="grafico.php?var=battTemp" data-live="battDiag.tCellMax"><?php echo $p['battDiag']['tCellMax']; ?></a></span>
-            <span class="k">Cella min</span><span class="v"><a href="grafico.php?var=battTempMin" data-live="battDiag.tCellMin"><?php echo $p['battDiag']['tCellMin']; ?></a></span>
-            <span class="k">&Delta; celle</span><span class="v <?php echo $p['battDiag']['tSpreadWarn'] ? 'warn' : ''; ?>" data-live-warn="battDiag.tSpreadWarn"><a href="grafico.php?var=battTempSpread" data-live="battDiag.tSpread"><?php echo $p['battDiag']['tSpread']; ?></a></span>
-            <span class="k">Interna</span><span class="v"><a href="grafico.php?var=battTempInt" data-live="battDiag.tInt"><?php echo $p['battDiag']['tInt']; ?></a></span>
-            <span class="k">MOS 1</span><span class="v"><a href="grafico.php?var=battTempMos1" data-live="battDiag.tMos1"><?php echo $p['battDiag']['tMos1']; ?></a></span>
-            <span class="k">MOS 2</span><span class="v"><a href="grafico.php?var=battTempMos2" data-live="battDiag.tMos2"><?php echo $p['battDiag']['tMos2']; ?></a></span>
-        </div>
-
-        <div class="diag-group">Tensioni</div>
-        <div class="diag-rows">
-            <span class="k">Pacco</span><span class="v"><a href="grafico.php?var=battVolt" data-live="battDiag.vPack"><?php echo $p['battDiag']['vPack']; ?></a></span>
-            <span class="k">Cella max</span><span class="v"><a href="grafico.php?var=battCellVMax" data-live="battDiag.vCellMax"><?php echo $p['battDiag']['vCellMax']; ?></a></span>
-            <span class="k">Cella min</span><span class="v"><a href="grafico.php?var=battCellVMin" data-live="battDiag.vCellMin"><?php echo $p['battDiag']['vCellMin']; ?></a></span>
-            <span class="k">&Delta; celle</span><span class="v <?php echo $p['battDiag']['vSpreadWarn'] ? 'warn' : ''; ?>" data-live-warn="battDiag.vSpreadWarn"><a href="grafico.php?var=battCellVSpread" data-live="battDiag.vSpread"><?php echo $p['battDiag']['vSpread']; ?></a></span>
-            <span class="k">Rete AC</span><span class="v"><a href="grafico.php?var=battAcV" data-live="battDiag.vAc"><?php echo $p['battDiag']['vAc']; ?></a></span>
-            <span class="k">Frequenza</span><span class="v"><a href="grafico.php?var=battAcHz" data-live="battDiag.hz"><?php echo $p['battDiag']['hz']; ?></a></span>
-        </div>
-
-        <div class="diag-group">Correnti</div>
-        <div class="diag-rows">
-            <span class="k">Pacco</span><span class="v"><a href="grafico.php?var=battCurr" data-live="battDiag.iPack"><?php echo $p['battDiag']['iPack']; ?></a></span>
-            <span class="k">Rete AC (da W/V)</span><span class="v"><a href="grafico.php?var=battAcCurr" data-live="battDiag.iAc"><?php echo $p['battDiag']['iAc']; ?></a></span>
-        </div>
-
-        <div class="diag-group">Potenze</div>
-        <div class="diag-rows">
-            <span class="k">Pacco DC</span><span class="v"><a href="grafico.php?var=battPower" data-live="battDiag.pDc"><?php echo $p['battDiag']['pDc']; ?></a></span>
-            <span class="k">Rete AC</span><span class="v"><a href="grafico.php?var=battAcW" data-live="battDiag.pAc"><?php echo $p['battDiag']['pAc']; ?></a></span>
-            <span class="k">Rendimento</span><span class="v"><a href="grafico.php?var=battAcDcRatio" data-live="battDiag.acDc"><?php echo $p['battDiag']['acDc']; ?></a></span>
-        </div>
-      </div>
-    <?php endif; ?>
-
     <?php if (!empty($p['battAvailable'])): ?>
       <!-- 13 quater. Rendimento per classe di potenza AC: in scarica AC / DC
-           per AC erogata (18 classi da 50 W, 0-900 W), in carica DC / AC per
+           per AC erogata (16 classi da 50 W, 0-800 W), in carica DC / AC per
            AC prelevata (20 classi da 100 W, 0-2000 W). Ogni classe tiene
            l'istogramma dei rendimenti misurati, a passo 1 %; la barra e' la
            media dell'istogramma (tabelle in /dev/shm, vedi trend_store.php).
@@ -2149,7 +2140,7 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
               <?php endif; ?>
               <span><i style="background:#d1d5db"></i>Ieri <b id="hourly-<?php echo $ch; ?>-yest"></b></span>
               <?php if ($ch === 'pv'): ?>
-                <!-- Cielo sereno per la data di oggi: 3 kWp, 30° verso est, 40°, Lentiai. -->
+                <!-- Cielo sereno per la data di oggi: 3 kWp, 30° verso est, 28°, Lentiai. -->
                 <span><i style="background:none; border-top:2px dashed #f97316; height:0; width:14px;"></i>Teorica sereno <b id="hourly-pv-teo"></b></span>
               <?php endif; ?>
             </div>
@@ -2230,29 +2221,21 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
             <div class="minmax-item"><span class="minmax-label">Periodo</span><span class="minmax-val"
                 data-live="stats.window"><?php echo $p['stats']['window']; ?></span></div>
           </div>
+          <div class="minmax-row">
+            <div class="minmax-item"><span class="minmax-label">Top-up oggi</span><span class="minmax-val"><span
+                  data-live="stats.topToday"><?php echo $p['stats']['topToday']; ?></span> volte</span></div>
+            <div class="minmax-item"><span class="minmax-label">Top-up totale</span><span class="minmax-val"><span
+                  data-live="stats.topTotal"><?php echo $p['stats']['topTotal']; ?></span> volte</span></div>
+            <div class="minmax-item"><span class="minmax-label">Ultimo top-up</span><span class="minmax-val"
+                data-live="stats.topLast"><?php echo $p['stats']['topLast']; ?></span></div>
+          </div>
+          <div class="minmax-row">
+            <div class="minmax-item"><span class="minmax-label">Ultimo 100%</span><span class="minmax-val"
+                data-live="stats.lastFull"><?php echo $p['stats']['lastFull']; ?></span></div>
+          </div>
         </a>
       </div>
     <?php endif; ?>
-
-    <!-- 10. Feedback Previsioni -->
-    <div class="card border-feedback">
-      <a href="feedback.php">
-        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-feedback" viewBox="0 0 24 24" fill="currentColor">
-          <path
-            d="M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zM9.5 12.5l-2.5-3 1.4-1.1 1 1.3 3.2-3.9 1.4 1.2-4.5 5.5z" />
-        </svg>
-        <div class="card-label">Feedback Previsioni</div>
-        <div class="card-value" style="font-size:1.3rem; margin-top:6px;">Com'è il cielo?</div>
-        <div style="font-weight:600; font-size:0.78rem; color:var(--text-muted); margin-top:8px; text-align:center;">
-          Segnala il meteo reale<br>per tarare l'algoritmo
-        </div>
-        <div class="minmax-row">
-          <div class="minmax-item"><span class="minmax-label">Previsto ora</span><span class="minmax-val"
-              style="color:<?php echo $p['pres']['color']; ?>" data-live="pres.text"
-              data-live-color="pres.color"><?php echo $p['pres']['text']; ?></span></div>
-        </div>
-      </a>
-    </div>
 
     <!-- 11. Multi Plot -->
     <div class="card border-multi">
@@ -2271,6 +2254,29 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
           <div class="minmax-item"><span class="minmax-label">Grafico</span><span class="minmax-val"
               style="color:var(--accent-teal)">Comparativo</span></div>
         </div>
+      </a>
+    </div>
+
+    <!-- FV previsto, oggi e i prossimi 6 giorni: kWh della giornata
+         intera, righe costruite dallo script del nowcast. -->
+    <div class="card border-power" data-card="pvWeek">
+      <a href="previsioni.php">
+        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-power" viewBox="0 0 24 24" fill="currentColor">
+          <circle cx="12" cy="12" r="5" />
+          <g stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="12" y1="2" x2="12" y2="4" />
+            <line x1="12" y1="20" x2="12" y2="22" />
+            <line x1="2" y1="12" x2="4" y2="12" />
+            <line x1="20" y1="12" x2="22" y2="12" />
+            <line x1="4.9" y1="4.9" x2="6.3" y2="6.3" />
+            <line x1="17.7" y1="17.7" x2="19.1" y2="19.1" />
+            <line x1="4.9" y1="19.1" x2="6.3" y2="17.7" />
+            <line x1="17.7" y1="6.3" x2="19.1" y2="4.9" />
+          </g>
+        </svg>
+        <div class="card-label">FV previsto 7 giorni</div>
+        <div class="fc-rows" id="pv-week"></div>
+        <div class="rain-chart-caption" id="pv-week-caption">Caricamento&hellip;</div>
       </a>
     </div>
   </div>
@@ -2404,6 +2410,13 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
                   { label: 'Batt. parz.', color: '#fcd34d', wh: t.casa_batt_part });             // [CASA-BATT-PARZ]
               }
             });
+            // Under Rete, the grid import that went into the battery instead
+            // of the house (PV short or at 0). Counted in the Totale, so the
+            // total is FV + Batteria + Rete + Batt Chg.
+            if ('batt_grid' in t) {
+              casaRows[0].wh += t.batt_grid;
+              casaRows.push({ label: 'Batt Chg', color: '#fca5a5', wh: t.batt_grid });  // [CASA-BATT-CHG]
+            }
           }
           if (t && 'pv' in t) {
             pvRows = [{ label: 'Totale', color: HOURLY_COLORS.pv, wh: t.pv }];  // [FV-TOT]
@@ -2419,8 +2432,13 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
               // pv_casa: the house's PV over the PV counters' own period.
               var pvCasa = ('pv_casa' in t) ? t.pv_casa : t.casa_pv;
               if (pvCasa != null) {
-                pvRows.push({ label: 'Caricata', color: '#14b8a6', wh: Math.max(0, used - pvCasa) });  // [FV-CAR]
+                pvRows.push({ label: 'Carica FV', color: '#14b8a6', wh: Math.max(0, used - pvCasa) });  // [FV-CAR]
               }
+            }
+            // The battery charge the grid paid for instead of the panels:
+            // not a share of the PV, so no %.
+            if ('batt_grid' in t) {
+              pvRows.push({ label: 'Carica rete', color: '#fca5a5', wh: t.batt_grid, noPct: true });  // [FV-CAR-RETE]
             }
             // What the battery gave back: not a share of the PV, so no %.
             if ('batt' in t) {
@@ -2558,6 +2576,7 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
         });
       }
       var hourlyData = <?php echo json_encode($p['oraria'] ?? null); ?>;
+      window.pvHourly = hourlyData;   // per la card FV previsto 7 giorni
       renderAllHourly(hourlyData);
       window.addEventListener('resize', function () { renderAllHourly(hourlyData); });
 
@@ -2565,6 +2584,7 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
         var f = flatten(p, '', {});
         if (p.oraria) {
           hourlyData = p.oraria;
+          window.pvHourly = hourlyData;
         }
 
         document.querySelectorAll('[data-live]').forEach(function (el) {
@@ -2813,7 +2833,9 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
         + '&hourly=precipitation,precipitation_probability,cloud_cover,global_tilted_irradiance'
         + '&tilt=' + PV.tilt + '&azimuth=' + PV.azimuth
         + '&current=weather_code,is_day,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility'
-        + '&forecast_days=2&timezone=UTC';
+        // 8 e non 7: sono giorni UTC, e tra mezzanotte e le 2 locali il primo
+        // e' ancora ieri (card FV previsto 7 giorni).
+        + '&forecast_days=8&timezone=UTC';
 
       var rowEl = document.getElementById('rain-row');
       var summaryEl = document.getElementById('rain-summary');
@@ -3198,6 +3220,92 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
         bestEl.style.display = '';
       }
 
+      /**
+       * kWh previsti per oggi e i 6 giorni dopo: GTI x kWp x rendimento di ogni
+       * ora, sommati per giorno locale. Oggi e' la giornata intera: il misurato
+       * delle ore passate (energia_oraria, ora in corso compresa) piu' la
+       * previsione di quello che manca, cosi' si confronta con gli altri giorni.
+       * Senza misure fresche (ora del server diversa da quella del browser di
+       * piu' di un'ora) resta la sola previsione.
+       */
+      function renderPvWeek(hourly) {
+        var box = document.getElementById('pv-week');
+        if (!box) return;
+        var h = hourly && hourly.hourly;
+        var times = h && h.time, gti = h && h.global_tilted_irradiance;
+        if (!times || !gti) {
+          box.innerHTML = '';
+          setText('pv-week-caption', 'Previsione non disponibile');
+          return;
+        }
+
+        var now = new Date(), days = [], byKey = {};
+        for (var k = 0; k < 7; k++) {
+          var d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + k);
+          days.push(byKey[d.toDateString()] = { date: d, wh: 0, done: 0, n: 0 });
+        }
+
+        var msNow = now.getTime(), hourNow = now.getHours();
+        var o = window.pvHourly, measured = !!(o && o.pv && o.pv.today
+          && (o.hour === hourNow || o.hour === hourNow - 1));
+        if (measured) {
+          for (var m = 0; m <= hourNow; m++) days[0].done += num(o.pv.today[m]) || 0;
+          days[0].n = 1;
+        }
+
+        for (var i = 0; i < times.length; i++) {
+          var g = num(gti[i]);
+          var end = ts(times[i]), start = end - 3600000;   // media dell'ora PRECEDENTE
+          var day = byKey[new Date(start).toDateString()];
+          if (g === null || !day) continue;
+          var frac = 1;
+          if (measured && day === days[0]) {
+            if (end <= msNow) continue;                    // gia' nel misurato
+            if (start < msNow) frac = (end - msNow) / 3600000;
+          }
+          day.wh += g * PV.kwp * prAt(start) * frac;
+          day.n++;
+        }
+
+        var peak = 0, total = 0, known = 0;
+        days.forEach(function (x) {
+          if (!x.n) return;
+          var sum = x.done + x.wh;
+          total += sum; known++;
+          if (sum > peak) peak = sum;
+        });
+
+        box.innerHTML = days.map(function (x, idx) {
+          var name = idx === 0 ? 'Oggi'
+            : x.date.toLocaleDateString('it-IT', { weekday: 'short' }) + ' ' + x.date.getDate();
+          var sum = x.done + x.wh;
+          var val = x.n ? (sum / 1000).toFixed(1) : '—';
+          var bars = '';
+          if (x.n && peak > 0) {
+            if (x.done > 0) {
+              bars += '<div class="fc-bar" style="width:' + (x.done / peak * 100).toFixed(1) + '%"></div>';
+              if (x.wh > 0) {
+                bars += '<div class="fc-bar fc-bar-rest" style="width:' + (x.wh / peak * 100).toFixed(1) + '%"></div>';
+              }
+            } else {
+              bars = '<div class="fc-bar' + (idx === 0 && measured ? ' fc-bar-rest' : '') + '" style="width:'
+                + Math.max(x.wh > 0 ? 2 : 0, x.wh / peak * 100).toFixed(1) + '%"></div>';
+            }
+          }
+          return '<div class="fc-row' + (idx === 0 ? ' fc-today' : '') + '" title="'
+            + x.date.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' })
+            + ': ' + val + ' kWh'
+            + (idx === 0 && measured ? ' (' + (x.done / 1000).toFixed(1) + ' prodotti, ' + (x.wh / 1000).toFixed(1) + ' previsti)' : '')
+            + '"><span class="fc-day">' + name + '</span>'
+            + '<div class="fc-track">' + bars + '</div>'
+            + '<span class="fc-val">' + val + '</span></div>';
+        }).join('');
+        setText('pv-week-caption', !known ? 'Previsione non disponibile'
+          : (measured ? 'Oggi: ' + (days[0].done / 1000).toFixed(1) + ' prodotti + '
+              + (days[0].wh / 1000).toFixed(1) + ' previsti · ' : 'kWh per giornata intera · ')
+            + 'totale ' + (total / 1000).toFixed(1) + ' kWh');
+      }
+
       /** A failed request resolves to null, so one series can still render. */
       function get(url) {
         return fetch(url, { cache: 'no-store' })
@@ -3210,7 +3318,7 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
 
       function load() {
         Promise.all([get(URL), get(URL_H)])
-          .then(function (res) { renderSky(res[1]); renderSolar(res[1]); render(res[0], res[1]); })
+          .then(function (res) { renderSky(res[1]); renderSolar(res[1]); renderPvWeek(res[1]); render(res[0], res[1]); })
           .catch(function () { fail('Previsione non disponibile'); });
       }
 

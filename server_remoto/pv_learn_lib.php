@@ -3,7 +3,7 @@
  * Rendimento FV appreso dall'irraggiamento previsto.
  *
  * Il FV previsto e' GTI x kWp x rendimento: GTI e' l'irraggiamento di
- * Open-Meteo sul piano dei moduli (global_tilted_irradiance, 40° verso 30°
+ * Open-Meteo sul piano dei moduli (global_tilted_irradiance, 28° verso 30°
  * est), lo stesso che usa il browser. Il rendimento non e' una costante: dentro
  * ci sono le montagne che coprono il sole all'alba e al tramonto, la neve, lo
  * sporco, la temperatura dei moduli e l'errore sistematico del modello meteo.

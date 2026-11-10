@@ -129,6 +129,11 @@ ENERGY_LATEST_PATH = "/dev/shm/energy_latest.json"
 # dashboard should see the battery move when it moves, not a minute later.
 BATTERY_LATEST_PATH = "/dev/shm/battery_latest.json"
 BATTERY_MAX_AGE = 300        # seconds; an older battery reading is not forwarded
+# Forced-charge counters, written by battery_bridge.py when a top-up starts.
+TOPUPS_PATH = "/var/www/html/battery_topups.json"
+CONTROL_PATH = "/dev/shm/battery_control.json"
+CONTROL_MAX_AGE = 120        # seconds; older means the bridge is not reading it
+RS485_ON = 21930
 PV_ZERO_THRESHOLD = 10.0     # PV production below this is noise -> treated as 0 W
 ROLES_PATH = "/var/www/html/sensor_roles.json"  # persisted role->id map; survives reboot
 ONLINE_THRESHOLD = 1200  # seconds; a sensor is "online" if it transmitted more recently than this
@@ -349,6 +354,29 @@ def read_latest_battery(max_age=BATTERY_MAX_AGE):
         "battCycles": row.get("cycle_count"),
         "battTs": _battery_read_ts(row),
     }
+
+
+def read_topups():
+    """Top-up counters for the remote Statistiche card; {} until the first one."""
+    try:
+        with open(TOPUPS_PATH) as f:
+            c = json.load(f)
+        return {"battTopDay": c["today"], "battTopTot": c["total"],
+                "battTopTs": c["last"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def read_control():
+    """battCtrl: 1 while the Pi controls the battery (RS485 on), 0 when automatic."""
+    try:
+        with open(CONTROL_PATH) as f:
+            c = json.load(f)
+        if time() - c["ts"] > CONTROL_MAX_AGE:
+            return {}
+        return {"battCtrl": 1 if c["rs485"] == RS485_ON else 0}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
 
 
 def db_store_payload(payload):
@@ -963,6 +991,8 @@ def main():
             # leaves the stored value alone rather than blanking it. Both keys
             # appear together or not at all.
             **battery,
+            **read_topups(),
+            **read_control(),
             "timestamp": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
 

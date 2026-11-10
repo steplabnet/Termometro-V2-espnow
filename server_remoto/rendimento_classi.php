@@ -4,7 +4,7 @@
  * /dev/shm delle due card di index.php (BATT_CURVES in trend_store.php).
  * La barra della card e' la media dell'istogramma, qui tratteggiata.
  *
- *   ?t=dis   scarica, AC / DC per AC erogata  (classi da 50 W, 0-900 W)
+ *   ?t=dis   scarica, AC / DC per AC erogata  (classi da 50 W, 0-800 W)
  *   ?t=chg   carica,  DC / AC per AC prelevata (classi da 100 W, 0-2000 W)
  *
  * Ogni istogramma ha l'asse x sulla sola zona con misure della sua classe,
@@ -13,6 +13,10 @@
  * In tempo reale: la pagina richiama se stessa con &frag=1 ogni LIVE_MS e
  * rimpiazza il blocco #live (nota + istogrammi) se e' cambiato. Con frag=1
  * il PHP manda solo quel blocco.
+ *
+ * Filtro 3 sigma (batt_curve_clip in trend_store.php): le misure oltre 3
+ * sigma dalla media della classe non vengono memorizzate, e a ogni scrittura
+ * le colonne gia' salvate oltre 3 sigma vengono tolte.
  *
  * Azzerare una colonna: clic sulla colonna, conferma, POST action=clear con
  * classe e % (batt_curve_clear in trend_store.php). Serve a togliere le
@@ -92,16 +96,7 @@ if (time() - $liveT > LIVE_CLASS_S) {
 /** Deviazione standard di un istogramma (della popolazione), null se vuoto. */
 function hist_sigma(array $h): ?float
 {
-  $n = array_sum($h);
-  if ($n <= 0) {
-    return null;
-  }
-  $mean = batt_curve_mean(['h' => $h]);
-  $var = 0.0;
-  foreach ($h as $pct => $cnt) {
-    $var += $cnt * ($pct - $mean) ** 2;
-  }
-  return sqrt($var / $n);
+  return batt_curve_sigma(['h' => $h]);
 }
 
 /** Istogramma di una classe in SVG. Asse x sulla sola zona con misure
@@ -376,6 +371,8 @@ function hist(array $h, int $cls, string $color, string $aria): string
     <?php if ($frag) { ob_end_clean(); } ?>
     <p class="note"><?php echo $cfg['note']; ?>, istogramma a passo 1 % per ogni classe di
       <?php echo $step; ?> W; la linea tratteggiata e' la media (il valore della barra in home), la curva rossa la gaussiana con la stessa media e sigma.
+      Le misure oltre <?php echo (int) BATT_CURVE_CLIP_K; ?> sigma dalla media della classe vengono scartate
+      (con almeno <?php echo BATT_CURVE_CLIP_MIN; ?> misure nella classe, sigma minima <?php echo (int) BATT_CURVE_CLIP_SIGMA_MIN; ?> %).
       <?php echo $filled; ?> classi su <?php echo count($bins); ?> con misure.
       Clic su una colonna per azzerarla (serve l'accesso di <a href="crono.php">crono</a>).</p>
 

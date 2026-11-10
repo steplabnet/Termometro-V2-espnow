@@ -79,6 +79,8 @@ $fields = [
   // BATTERY_ENERGY_FIELDS.
   'battChgTot', 'battDisTot', 'battChgDay', 'battDisDay',
   'battChgMon', 'battDisMon', 'battCycles',
+  // Top-up counters from battery_bridge.py. Live row only -- see BATT_TOPUP_FIELDS.
+  'battTopDay', 'battTopTot', 'battTopTs', 'battCtrl',
   // Shelly Pro EM-50 clamp detail: voltage, current and power factor per
   // clamp plus the mains frequency. Live row only -- see EM_DETAIL_FIELDS.
   'emPvV', 'emPvA', 'emPvPf', 'emGridV', 'emGridA', 'emGridPf', 'emHz',

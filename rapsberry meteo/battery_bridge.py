@@ -37,9 +37,14 @@ BATTERY_POWER_SIGN in mqtt_receiver.py; do not flip it here as well.
 import argparse
 import inspect
 import json
+import os
+import re
 import sys
+import threading
 import time
-from datetime import datetime
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
 
 import logging
 
@@ -91,6 +96,9 @@ BLOCKS = [
     (35100, 1),    # inverter state
     (37007, 2),    # max / min cell voltage
     (43000, 1),    # user work mode
+    (42000, 1),    # RS485 control mode (forced charge)
+    (42010, 1),    # force mode (forced charge)
+    (42020, 1),    # forced charge power (forced charge)
 ]
 
 # Register 37004 is "ac_current" in the community map and is NOT read: on this
@@ -135,6 +143,10 @@ FIELDS = {
     "cell_voltage_min": (37008, "int16", 0.001),
     "ac_voltage":      (32200, "uint16", 0.1),
     "ac_frequency":    (32204, "uint16", 0.1),
+    # Read back by ForceCharge; mqtt_receiver.py ignores unknown keys.
+    "rs485_control":   (42000, "uint16", 1),
+    "force_mode":      (42010, "uint16", 1),
+    "force_charge_w":  (42020, "uint16", 1),
 }
 
 # Enum registers, decoded to the text the dashboard shows as-is.
@@ -323,7 +335,307 @@ def make_poller():
             modbus.close()
         return payload
 
+    poll.modbus = modbus
     return poll
+
+
+# -------- Forced charge --------
+FORCE_SOC = 20.0            # % at or below which a charge starts
+FORCE_REARM_SOC = 21.0      # must be seen above this before the next charge
+FORCE_WATTS = 500
+FORCE_SECONDS = 3600
+FORCE_STATE_PATH = "/dev/shm/battery_force.json"
+# On disk, not tmpfs: the total has to survive a reboot. Read by meteo.py.
+FORCE_COUNT_PATH = "/var/www/html/battery_topups.json"
+# Register 42000 as read back from the battery, for meteo.py.
+CONTROL_PATH = "/dev/shm/battery_control.json"
+# Charge to 100 %, asked for on Telegram (see check_full_charge in alarm_watcher.py).
+FULL_LAST_PATH = "/var/www/html/battery_last_full.json"   # written here
+FULL_REQUEST_PATH = "/var/www/html/battery_full_request.json"  # written there
+FULL_START = "20:00"        # local time a requested charge may start
+FULL_MAX_SECONDS = 12 * 3600  # gives up if 100 % is never reported
+FULL_SAVE_INTERVAL = 600    # s between updates of FULL_LAST_PATH while at 100 %
+FORCE_START_W = 500         # a charge only starts with house load below this
+FORCE_BUSY_W = 2000         # above this it needs a run of quiet readings first
+FORCE_QUIET_READINGS = 10   # consecutive readings below FORCE_START_W
+ENERGY_LATEST_PATH = "/dev/shm/energy_latest.json"
+ENERGY_MAX_AGE = 60         # s; an older Shelly snapshot counts as no reading
+FORCE_WRITE_INTERVAL = 30   # s between write passes
+FORCE_MAX_WRITES_DAY = 12   # passes that start or re-apply a charge, per day
+
+REG_RS485 = 42000
+REG_FORCE = 42010
+REG_CHARGE_W = 42020
+RS485_ON = 21930
+RS485_OFF = 21947
+
+
+def read_energy(now_ts):
+    """(pv W, grid W, reading stamp) from the Shelly snapshot, or None if stale."""
+    try:
+        with open(ENERGY_LATEST_PATH) as f:
+            e = json.load(f)
+        stamp = e["timestamp"]
+        age = now_ts - datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=timezone.utc).timestamp()
+        pv, grid = e["pv_power"], e["grid_power"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if age > ENERGY_MAX_AGE or pv is None or grid is None:
+        return None
+    return pv, grid, stamp
+
+
+def notify_telegram(text):
+    """Send a message to the house chat, in the background: Telegram being slow
+    or down must not hold up the battery poll."""
+    def send():
+        try:
+            # Read, not imported: importing zbot sends its own test message.
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                   "zbot.py"), encoding="utf-8") as f:
+                source = f.read()
+            token = re.search(r'^BOT_TOKEN\s*=\s*"([^"]+)"', source, re.M).group(1)
+            chat = re.search(r"^CHAT_ID\s*=\s*(-?\d+)", source, re.M).group(1)
+            data = urllib.parse.urlencode({"chat_id": chat, "text": text}).encode()
+            url = f"https://api.telegram.org/bot{token}/sendMessage"
+            urllib.request.urlopen(url, data=data, timeout=15).read()
+            log("force charge: telegram sent")
+        except Exception as e:
+            # str(e) can carry the URL, and so the token.
+            log(f"force charge: telegram failed: {type(e).__name__}")
+    threading.Thread(target=send, daemon=True).start()
+
+
+def count_topup(now_ts):
+    """Add one to the top-up counters. A failure here must not affect the charge."""
+    day = time.strftime("%Y-%m-%d", time.localtime(now_ts))
+    try:
+        try:
+            with open(FORCE_COUNT_PATH) as f:
+                c = json.load(f)
+            total, today = int(c["total"]), int(c["today"]) if c["day"] == day else 0
+        except FileNotFoundError:
+            total, today = 0, 0
+        tmp = FORCE_COUNT_PATH + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"day": day, "today": today + 1, "total": total + 1,
+                       "last": int(now_ts)}, f)
+        os.replace(tmp, FORCE_COUNT_PATH)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        log(f"force charge: counter not updated: {e}")
+
+
+class ForceCharge:
+    """Charges at FORCE_WATTS for FORCE_SECONDS when SoC reaches FORCE_SOC.
+
+    Registers are read back on every poll and written only on a mismatch, so
+    a charge lost to a battery restart is re-applied (the RS485 enable does not
+    survive one, tested 2026-11-08). A charge found running with no record of
+    it, as after a Pi reboot, is stopped rather than left to fill the pack.
+
+    A charge adds its power to the house load, so it only starts below
+    FORCE_START_W; after a load above FORCE_BUSY_W it needs
+    FORCE_QUIET_READINGS consecutive meter readings below FORCE_START_W. With
+    no fresh meter reading it does not start.
+    """
+
+    def __init__(self):
+        self.until = 0
+        self.armed = True
+        self.owned = False
+        self.checked = False
+        self.last_write = 0
+        self.writes_day = None
+        self.writes = 0
+        self.waiting = False
+        self.quiet = 0
+        self.last_stamp = None
+        self.announce = None
+        self.full = False
+        self.full_saved = 0
+        try:
+            with open(FORCE_STATE_PATH) as f:
+                state = json.load(f)
+            self.until = float(state["until"])
+            self.full = bool(state.get("full"))
+            self.owned = True
+            self.armed = False
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+
+    def save(self):
+        tmp = FORCE_STATE_PATH + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"until": self.until, "full": self.full}, f)
+        os.replace(tmp, FORCE_STATE_PATH)
+
+    def finish(self, why):
+        log(f"force charge: stop ({why})")
+        self.until = 0
+        self.full = False
+        self.save()
+
+    def write(self, modbus, register, value):
+        rr = modbus.write_register(register, value,
+                                   **{unit_keyword(modbus): BATTERY_UNIT})
+        if rr is None or rr.isError():
+            log(f"force charge: write {register}={value} refused: {rr}")
+            return False
+        log(f"force charge: wrote {register}={value}")
+        return True
+
+    def load_allows_start(self, payload, now_ts):
+        energy = read_energy(now_ts)
+        ac = payload.get("ac_power")
+        if energy is None or ac is None:
+            self.quiet = 0
+            return False
+        pv, grid, stamp = energy
+        # pv + grid alone leaves out what the battery is feeding the house.
+        house = pv + grid + ac
+        if not self.waiting:
+            if house < FORCE_START_W:
+                return True
+            if house <= FORCE_BUSY_W:
+                return False
+            self.waiting = True
+            self.quiet = 0
+            self.last_stamp = stamp
+            log(f"force charge: waiting, house load {house:.0f} W")
+            return False
+        if stamp == self.last_stamp:
+            return False     # the bridge polls faster than the meter
+        self.last_stamp = stamp
+        self.quiet = self.quiet + 1 if house < FORCE_START_W else 0
+        if self.quiet < FORCE_QUIET_READINGS:
+            return False
+        self.waiting = False
+        log(f"force charge: house load down to {house:.0f} W")
+        return True
+
+    def publish_control(self, rs485, now_ts):
+        try:
+            tmp = CONTROL_PATH + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump({"rs485": rs485, "ts": int(now_ts)}, f)
+            os.replace(tmp, CONTROL_PATH)
+        except OSError:
+            pass    # only the dashboard label depends on it
+
+    def note_full(self, now_ts):
+        """Remember when the pack was last at 100 %, across reboots."""
+        if now_ts - self.full_saved < FULL_SAVE_INTERVAL:
+            return
+        self.full_saved = now_ts
+        try:
+            tmp = FULL_LAST_PATH + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump({"ts": int(now_ts)}, f)
+            os.replace(tmp, FULL_LAST_PATH)
+        except OSError as e:
+            log(f"force charge: last-full not saved: {e}")
+
+    def clear_full_request(self):
+        try:
+            os.remove(FULL_REQUEST_PATH)
+        except OSError:
+            pass
+
+    def full_request_due(self, soc, now_ts):
+        """True once tonight's requested charge may start. A request only lasts
+        for the day it was made: tomorrow's 18:00 question replaces it."""
+        try:
+            with open(FULL_REQUEST_PATH) as f:
+                day = json.load(f)["date"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+        local = time.localtime(now_ts)
+        if day != time.strftime("%Y-%m-%d", local) or soc >= 100:
+            self.clear_full_request()
+            return False
+        return time.strftime("%H:%M", local) >= FULL_START
+
+    def step(self, payload, modbus):
+        rs485 = payload.get("rs485_control")
+        force = payload.get("force_mode")
+        watts = payload.get("force_charge_w")
+        soc = payload.get("soc")
+        if rs485 is None or force is None or watts is None or soc is None:
+            return
+
+        now_ts = time.time()
+        self.publish_control(rs485, now_ts)
+        if not self.checked:
+            self.checked = True
+            if rs485 == RS485_ON:
+                self.owned = True
+
+        if soc >= 100:
+            self.note_full(now_ts)
+        if self.until and self.full and soc >= 100:
+            self.finish("reached 100 %")
+        if self.until and now_ts >= self.until:
+            self.finish("time elapsed")
+        if not self.until:
+            full_due = self.full_request_due(soc, now_ts)
+            if soc > FORCE_REARM_SOC:
+                self.armed = True
+                if not full_due:
+                    self.waiting = False
+            if ((full_due or (self.armed and soc <= FORCE_SOC))
+                    and self.load_allows_start(payload, now_ts)):
+                self.armed = False
+                self.owned = True
+                self.full = full_due
+                self.until = now_ts + (FULL_MAX_SECONDS if full_due else FORCE_SECONDS)
+                self.save()
+                length = ("fino al 100%" if full_due
+                          else f"per {FORCE_SECONDS // 60} minuti")
+                if full_due:
+                    self.clear_full_request()
+                log(f"force charge: start, SoC {soc:.1f} %, {FORCE_WATTS} W {length}")
+                self.announce = (f"\U0001F50B Ricarica batteria avviata: "
+                                 f"SoC {soc:.1f}%, {FORCE_WATTS} W {length}")
+
+        if not self.owned:
+            return      # never touch a setting this code did not make
+        if self.until:
+            want = ((REG_CHARGE_W, watts, FORCE_WATTS),
+                    (REG_RS485, rs485, RS485_ON), (REG_FORCE, force, 1))
+        else:
+            want = ((REG_FORCE, force, 0), (REG_CHARGE_W, watts, 0),
+                    (REG_RS485, rs485, RS485_OFF))
+        todo = [(r, v) for r, have, v in want if have != v]
+        if not todo:
+            if not self.until:
+                self.owned = False
+            self.send_announce()
+            return
+        if now_ts - self.last_write < FORCE_WRITE_INTERVAL:
+            return
+
+        if self.until:
+            day = time.strftime("%Y-%m-%d", time.localtime(now_ts))
+            if day != self.writes_day:
+                self.writes_day, self.writes = day, 0
+            if self.writes >= FORCE_MAX_WRITES_DAY:
+                self.finish(f"{FORCE_MAX_WRITES_DAY} write passes today")
+                return
+            self.writes += 1
+
+        self.last_write = now_ts
+        for register, value in todo:
+            if not self.write(modbus, register, value):
+                return
+        self.send_announce()
+
+    def send_announce(self):
+        """Tell Telegram once, only after the battery accepted the charge."""
+        if self.announce and self.until:
+            notify_telegram(self.announce)
+            count_topup(time.time())
+        self.announce = None
 
 
 def main():
@@ -347,6 +659,7 @@ def main():
     # Only transitions are logged: a battery that has been unreachable for an
     # hour must not fill the journal with one line every POLL_INTERVAL.
     online = None
+    charge = ForceCharge()
 
     while True:
         payload = None
@@ -366,6 +679,11 @@ def main():
                     f"power={payload.get('battery_power')})")
                 online = True
             mqtt_client.publish(MQTT_TOPIC, json.dumps(payload))
+            # A control fault must never cost the telemetry.
+            try:
+                charge.step(payload, poll.modbus)
+            except Exception as e:
+                log(f"force charge error: {e}")
 
         time.sleep(POLL_INTERVAL)
 
