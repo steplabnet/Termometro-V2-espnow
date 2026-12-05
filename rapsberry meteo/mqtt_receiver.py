@@ -58,7 +58,16 @@ PV_ZERO_THRESHOLD = 10.0     # PV production below this is noise -> recorded as 
 # do work the poller finds the channel fresh and does nothing.
 # By mDNS name, not IP: DHCP moved the meter from .182 to .183 (seen
 # 2026-10-30) and the poller went silent, leaving PV and house load NULL.
+#
+# But the name is not reliable either: from 2026-12 the Shelly's mDNS responder
+# stopped answering (every lookup a 5 s timeout, while the device answered by
+# IP in half a second), and PV went NULL for hours at a time, whenever the
+# meter happened not to notify em1:1. So the address is now found by MAC in the
+# Pi's ARP table -- always populated, the meter holds an MQTT connection to the
+# broker here -- with the last address that answered remembered, and mDNS only
+# as the last resort.
 SHELLY_HTTP_HOST = "shellyproem50-441d6474e384.local"
+SHELLY_HTTP_MAC = "44:1d:64:74:e3:84"
 SHELLY_HTTP_INTERVAL = 5             # seconds between checks
 SHELLY_HTTP_STALE = 15               # a channel quiet this long is polled
 SHELLY_HTTP_TIMEOUT = 3
@@ -324,14 +333,56 @@ def db_store_energy(row):
         print("DB write error (energia):", e)
 
 
+shelly_good_host = None   # last address that answered
+
+
+def shelly_arp_ip():
+    """The meter's current IPv4 address from the kernel ARP table, or None."""
+    try:
+        with open("/proc/net/arp") as f:
+            next(f, None)  # header
+            for line in f:
+                cols = line.split()
+                # cols: IP, HW type, Flags, HW address, Mask, Device.
+                # Flags 0x0 is an incomplete entry, not a live address.
+                if (len(cols) >= 4 and cols[3].lower() == SHELLY_HTTP_MAC
+                        and cols[2] != "0x0"):
+                    return cols[0]
+    except OSError:
+        pass
+    return None
+
+
+def shelly_hosts():
+    """Addresses to try, best first, without duplicates."""
+    hosts = []
+    for h in (shelly_good_host, shelly_arp_ip(), SHELLY_HTTP_HOST):
+        if h and h not in hosts:
+            hosts.append(h)
+    return hosts
+
+
 def shelly_em1_status(channel):
     """One clamp read over HTTP, in the same shape the MQTT topic carries."""
-    url = f"http://{SHELLY_HTTP_HOST}/rpc/EM1.GetStatus?id={channel}"
-    with urllib.request.urlopen(url, timeout=SHELLY_HTTP_TIMEOUT) as response:
-        payload = json.loads(response.read().decode("utf-8"))
-    if isinstance(payload, dict) and "act_power" in payload:
-        return payload
-    return None
+    global shelly_good_host
+    error = None
+    for host in shelly_hosts():
+        url = f"http://{host}/rpc/EM1.GetStatus?id={channel}"
+        try:
+            with urllib.request.urlopen(url, timeout=SHELLY_HTTP_TIMEOUT) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+        except Exception as e:
+            error = e
+            if host == shelly_good_host:
+                shelly_good_host = None
+            continue
+        if host != shelly_good_host:
+            print(f"[{now()}] Shelly HTTP address: {host}")
+            shelly_good_host = host
+        if isinstance(payload, dict) and "act_power" in payload:
+            return payload
+        return None
+    raise error if error else OSError("no address for the Shelly")
 
 
 def shelly_poll_loop():
