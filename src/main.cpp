@@ -39,6 +39,7 @@ static const char *HOSTNAME = "esp32-thermo";
 
 const uint32_t HTTP_SYNC_INTERVAL = 30000;
 const uint32_t LOGIC_INTERVAL = 10000;
+const uint32_t WIFI_REBOOT_MS = 180000; // reboot after 3 min without WiFi
 
 // MQTT Settings
 static const char *MQTT_HOST = "stazionemeteo.local";
@@ -481,15 +482,19 @@ void setup()
   while (WiFi.status() != WL_CONNECTED && millis() - start < 8000)
     delay(500);
 
-  if (WiFi.status() == WL_CONNECTED)
-  {
-    configTime(gmtOffset_sec, daylightOffset_sec, ntpServer);
-    mqtt.setServer(MQTT_HOST, MQTT_PORT);
-    mqtt.setBufferSize(512); // Shelly status payloads can exceed 256 bytes
-    mqtt.setCallback(mqttCallback);
-  }
+  // Unconditional: if WiFi was slower than the 8 s above, these used to be
+  // skipped and MQTT stayed dead until the next reboot. SNTP and the MQTT
+  // client both work fine once WiFi comes up later.
+  configTime(gmtOffset_sec, daylightOffset_sec, ntpServer);
+  mqtt.setServer(MQTT_HOST, MQTT_PORT);
+  mqtt.setBufferSize(512); // Shelly status payloads can exceed 256 bytes
+  mqtt.setCallback(mqttCallback);
+  WiFi.setAutoReconnect(true);
 
-  esp_task_wdt_init(&twdt_config);
+  // The Arduino core already starts the TWDT, so esp_task_wdt_init() fails
+  // ("TWDT already initialized") and our timeout was never applied.
+  if (esp_task_wdt_reconfigure(&twdt_config) != ESP_OK)
+    esp_task_wdt_init(&twdt_config);
   esp_task_wdt_add(NULL);
 }
 
@@ -501,6 +506,35 @@ void loop()
   esp_task_wdt_reset();
   mqtt.loop();
   uint32_t now = millis();
+
+  // 0. WIFI WATCHDOG
+  //    The task watchdog cannot catch a lost WiFi link: the loop keeps running.
+  //    On 2026-12-05 the board went silent for 8 h this way. Nudge a reconnect
+  //    after 1 min offline, reboot after WIFI_REBOOT_MS.
+  static uint32_t wifiLostAt = 0;
+  static bool wifiNudged = false;
+  if (WiFi.status() == WL_CONNECTED)
+  {
+    wifiLostAt = 0;
+    wifiNudged = false;
+  }
+  else
+  {
+    if (wifiLostAt == 0)
+      wifiLostAt = now ? now : 1;
+    if (!wifiNudged && now - wifiLostAt > 60000)
+    {
+      LOG_PRINTLN("WiFi lost for 1 min, reconnecting");
+      WiFi.reconnect();
+      wifiNudged = true;
+    }
+    if (now - wifiLostAt > WIFI_REBOOT_MS)
+    {
+      LOG_PRINTLN("WiFi lost too long, rebooting");
+      delay(100);
+      ESP.restart();
+    }
+  }
 
   // 1. SENSOR READ
   //    The heater (caldaia) is a Shelly switched via MQTT commands
