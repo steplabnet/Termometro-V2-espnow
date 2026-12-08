@@ -69,12 +69,24 @@ The only device found on 868.3 MHz was a neighbour's Fine Offset WH24/WH65B stat
 The Pi now runs on a new 64 GB card: Raspberry Pi OS 13 (Trixie) **64 bit**, Lite (no desktop), Python 3.13, PHP 8.4. It has rtl_433 **25.12** built from source in `/usr/local` (source in `/usr/local/src/rtl_433`). What was carried over from the old card:
 
 - `/var/www/html` (without `*.bak*` and the stale `meteo.py`), `Desktop/meteo`, `timbratura_bot` (with `config.json`, `tasks.json`, `settings.json`), `logs`, `/var/lib/{bot_access,meteo-health,rtl433}`.
-- The systemd units (no `brickd`), sudoers `010_pi-nopasswd` + `mqtt-bridge`, systemd watchdog 15 s, persistent journal, `config.txt` (i2c, audio off, watchdog, disable-bt, no serial console), `i2c-dev`, the 4 Wi-Fi profiles with their priorities and power save off.
+- The systemd units (no `brickd`), sudoers `010_pi-nopasswd` + `mqtt-bridge`, systemd watchdog 15 s, journal (persistent at first, in RAM since the same evening: see below), `config.txt` (i2c, audio off, watchdog, disable-bt, no serial console), `i2c-dev`, the 4 Wi-Fi profiles with their priorities and power save off.
 - mosquitto: local broker + `passwd` + persistence. **No bridge.**
 - Tailscale state, so it is the same node (100.65.64.89). It advertises `192.168.1.0/24`, so IPv4 and IPv6 forwarding are on (`/etc/sysctl.d/99-tailscale.conf`).
 - Adafruit Blinka (`board`, `busio`) installed with `pip --user --break-system-packages` for `admin`, as before.
 
 Not carried over: Tinkerforge (`brickd`, Python bindings), the desktop, CUPS, VNC, the `watchdog` daemon (it never worked: systemd holds `/dev/watchdog`).
+
+### Sparing the new card
+
+Set up the same evening; measured with `/proc/diskstats` over 2 min, from 67 writes / 556 KB down to 36 writes / 228 KB.
+
+- `devices.json` in RAM (`/run/rtl433`), copied to `/var/lib/rtl433` every 30 min and at stop.
+- journald `Storage=volatile`, `RuntimeMaxUse=32M` (`/etc/systemd/journald.conf.d/50-volatile.conf`).
+- Apache access log off: `CustomLog` commented out in `000-default.conf`, `a2disconf other-vhosts-access-log`. The error log is still on the card.
+- mosquitto `log_dest syslog` (so into the RAM journal: `journalctl -u mosquitto`).
+- tailscaled `FLAGS="--no-logs-no-support"` in `/etc/default/tailscaled`: no log buffer in `/var/lib/tailscale`, and no logs for Tailscale support.
+
+Each changed file has a `.bak-20261208` copy next to it. Still written: `systemd/timesync/clock`, `meteo-health/.rw-test` (on purpose, every 2 min), `timbratura_bot/schedule_state.json`, and the rare writes of `crono.db`, `alarms.db` and the battery JSON files.
 
 Rescue copy of the old card (home, `/etc`, Tailscale state, `/usr/local`): `backup_pi_20261208/oldsd-rescue.tar.gz`.
 
