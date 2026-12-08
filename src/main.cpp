@@ -516,7 +516,10 @@ void setup()
   // Full TX power (~20 dBm) draws current spikes the wall supply cannot
   // deliver: the board ran on PC USB but dropped off WiFi on its own adapter.
   // 8.5 dBm is the usual fix for ESP32-C3 boards; raise it if RSSI is poor.
-  WiFi.setTxPower(WIFI_POWER_8_5dBm);
+  // 2026-12-08: at 8.5 dBm the Pi lost half its pings (100-330 ms) and MQTT
+  // timed out every 1-3 min; raised to 15 dBm. If the board now drops off
+  // WiFi or reboots (brownout), go back to 11 or 8.5 dBm.
+  WiFi.setTxPower(WIFI_POWER_15dBm);
 
   unsigned long start = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - start < 8000)
