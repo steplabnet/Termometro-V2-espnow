@@ -210,7 +210,37 @@ def read_block(client, start, count, kw):
     if rr is None or rr.isError():
         last_error = f"error response for register {start}"
         return None
+    if len(rr.registers) != count:
+        # A late reply to an earlier request: the session is out of step.
+        last_error = (f"register {start}: {len(rr.registers)} words "
+                      f"for {count} asked (stale reply)")
+        return None
     return {start + i: v for i, v in enumerate(rr.registers)}
+
+
+def out_of_step(words):
+    """Why a reading looks shifted by one request, or None if it is sane.
+
+    pymodbus 3.8 goes on after a timeout ("continue with next request"), and
+    the reply that arrives late is then taken as the answer to the NEXT read,
+    so every block lands on the wrong registers. Same-sized blocks pass the
+    length check, so a few registers spread over the map are checked for
+    values that can only be right: on 2026-12-08 a shifted read gave SoC 0 %
+    and started a forced charge from the grid.
+    """
+    freq = words.get(32204)
+    if freq is not None and not 450 <= freq <= 550:
+        return f"ac_frequency raw {freq}"
+    soc = words.get(34002)
+    if soc is not None and soc > 1000:
+        return f"soc raw {soc}"
+    state = words.get(35100)
+    if state is not None and state not in INVERTER_STATES:
+        return f"inverter state {state}"
+    mode = words.get(43000)
+    if mode is not None and mode not in WORK_MODES:
+        return f"work mode {mode}"
+    return None
 
 
 def decode(words, register, data_type, scale):
@@ -246,6 +276,7 @@ def read_battery(client):
     every later read in the same poll would fail too, and each attempt extends
     the lockout. The caller reconnects on `clean` being False.
     """
+    global last_error
     kw = unit_keyword(client)
     words = {}
     ok = 0
@@ -258,6 +289,11 @@ def read_battery(client):
         words.update(block)
         ok += 1
     if ok == 0:
+        return None, False
+    bad = out_of_step(words)
+    if bad:
+        last_error = f"reading out of step ({bad}), discarded"
+        log(last_error)
         return None, False
 
     payload = {}
@@ -340,8 +376,8 @@ def make_poller():
 
 
 # -------- Forced charge --------
-FORCE_SOC = 20.0            # % at or below which a charge starts
-FORCE_REARM_SOC = 21.0      # must be seen above this before the next charge
+FORCE_SOC = 11.0            # % at or below which a charge starts (20 until 2026-12-08)
+FORCE_REARM_SOC = 12.0      # must be seen above this before the next charge
 FORCE_WATTS = 500
 FORCE_SECONDS = 3600
 FORCE_STATE_PATH = "/dev/shm/battery_force.json"
@@ -481,6 +517,13 @@ class ForceCharge:
                                    **{unit_keyword(modbus): BATTERY_UNIT})
         if rr is None or rr.isError():
             log(f"force charge: write {register}={value} refused: {rr}")
+            return False
+        # A write is echoed back; another echo means the session is out of
+        # step (see out_of_step): drop it so the next poll starts clean.
+        echo = (getattr(rr, "address", None), list(getattr(rr, "registers", []) or [])[:1])
+        if echo != (register, [value]):
+            log(f"force charge: write {register}={value} got echo {echo}, reconnecting")
+            modbus.close()
             return False
         log(f"force charge: wrote {register}={value}")
         return True
