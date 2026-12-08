@@ -4,3 +4,5 @@
 .vscode/launch.json
 .vscode/ipch
 server_remoto/crono_secret.php
+# Pi backups: databases, Wi-Fi passwords, bot tokens
+rapsberry meteo/backup_pi_*/

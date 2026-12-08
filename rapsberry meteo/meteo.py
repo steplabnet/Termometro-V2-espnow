@@ -20,8 +20,10 @@ from RPi import GPIO
 # -------- Ricevitore radio --------
 # "rtl433": chiavetta Nooelec RTL-SDR v5, letta tramite rtl433-collector.service
 #           (/var/lib/rtl433/devices.json, lo stesso file di radioscan.php).
-# "tinkerforge": vecchio Outdoor Weather Bricklet (backup in
+# "tinkerforge": vecchio Outdoor Weather Bricklet (ultima versione solo
+#           Tinkerforge: commit f4de18e; copia sul Pi in
 #           /home/admin/Desktop/meteo/backup-tinkerforge-20261208).
+# Dettagli: RADIO_RTL433.md.
 RADIO_SOURCE = "rtl433"
 RTL433_STATE = "/var/lib/rtl433/devices.json"
 

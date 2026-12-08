@@ -52,6 +52,9 @@ TARGETS=(
   "pi_health.sh|/var/www/html|"
   "meteo-health.service|/var/www/html|"
   "meteo-health.timer|/var/www/html|"
+  "radioscan.php|/var/www/html|"
+  # rtl433-collector.py / rtl433-collector.service go to /usr/local/bin and
+  # /etc/systemd/system, which need sudo: see RADIO_RTL433.md for the install.
 )
 
 sh_remote() { "$PLINK" -ssh -batch -pw "$PI_PASS" "$PI_USER@$PI_HOST" "$@"; }
