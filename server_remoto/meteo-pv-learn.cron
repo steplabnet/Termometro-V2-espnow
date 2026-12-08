@@ -3,4 +3,4 @@
 # /etc/cron.d/meteo-pv-learn da deploy.sh.
 SHELL=/bin/sh
 MAILTO=""
-17 * * * * steplab /opt/plesk/php/8.3/bin/php /var/www/vhosts/steplab.net/public_html/meteo/pv_learn.php >> /var/www/vhosts/steplab.net/var/meteo/pv_learn.log 2>&1
+17 * * * * meteo /usr/bin/php /home/meteo/public_html/pv_learn.php >> /home/meteo/var/pv_learn.log 2>&1

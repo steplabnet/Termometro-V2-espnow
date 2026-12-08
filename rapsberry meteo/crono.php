@@ -309,11 +309,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'command') {
       // Same semantics as a Telegram command: a timed command sets the override
       // (row format as crono_watcher.py writes it); "permanente" sets none and
-      // only teaches the schedule. Either way it is queued for learning.
+      // only teaches the schedule. Both are queued for learning, unless marked
+      // as an exception (see nolearn below).
       $type = ($_POST['type'] ?? '') === 'off' ? 'off' : 'set';
       $target = $type === 'set' ? clamp_target($_POST['target'] ?? '', 19.0) : null;
+      // "Eccezione" (nolearn=1): the override is set but the command is not
+      // queued — crono_watcher.py learns only from web_commands, so a one-off
+      // (leaving early, heating on a holiday) never reaches the model.
       $dur = $_POST['dur'] ?? '60';
       $perm = $dur === 'perm';
+      $nolearn = ($_POST['nolearn'] ?? '') === '1';
+      if ($perm && $nolearn) throw new RuntimeException('«Permanente» serve proprio a imparare: scegli una durata');
       if ($perm) {
         $mins = PERM_WINDOW_MIN;
       } elseif ($dur === 'morning') {
@@ -339,20 +345,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $st->bindValue(':cr', gmdate('Y-m-d\TH:i:s\Z'), SQLITE3_TEXT);
         $st->execute();
       }
-      $q = $db->prepare("INSERT INTO web_commands (ts, type, target, minutes, permanent)
-                         VALUES (:ts, :ty, :tg, :mi, :pe)");
-      $q->bindValue(':ts', date('Y-m-d H:i:s'), SQLITE3_TEXT);
-      $q->bindValue(':ty', $type, SQLITE3_TEXT);
-      $q->bindValue(':tg', $target, $target === null ? SQLITE3_NULL : SQLITE3_FLOAT);
-      $q->bindValue(':mi', $mins, SQLITE3_INTEGER);
-      $q->bindValue(':pe', $perm ? 1 : 0, SQLITE3_INTEGER);
-      $q->execute();
+      if (!$nolearn) {
+        $q = $db->prepare("INSERT INTO web_commands (ts, type, target, minutes, permanent)
+                           VALUES (:ts, :ty, :tg, :mi, :pe)");
+        $q->bindValue(':ts', date('Y-m-d H:i:s'), SQLITE3_TEXT);
+        $q->bindValue(':ty', $type, SQLITE3_TEXT);
+        $q->bindValue(':tg', $target, $target === null ? SQLITE3_NULL : SQLITE3_FLOAT);
+        $q->bindValue(':mi', $mins, SQLITE3_INTEGER);
+        $q->bindValue(':pe', $perm ? 1 : 0, SQLITE3_INTEGER);
+        $q->execute();
+      }
       $db->exec('COMMIT');
 
       $what = $type === 'off' ? 'Antigelo ' . fmt_t($settings['default_target']) . '°C' : fmt_t($target) . '°C';
       $msg = $perm
         ? "$what memorizzato nel programma di " . DAY_LABELS[(int)date('N') - 1] . ' da ' . date('H:i')
-        : "$what fino alle " . date('H:i', $end) . ($learning ? ' · lo imparo' : '');
+        : "$what fino alle " . date('H:i', $end)
+          . ($nolearn ? ' · eccezione, non lo imparo' : ($learning ? ' · lo imparo' : ''));
 
     } elseif ($action === 'learn') {
       // Correct the learned value of some hours on some weekdays: heat to a

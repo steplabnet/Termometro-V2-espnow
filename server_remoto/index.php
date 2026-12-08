@@ -1456,6 +1456,17 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
             <span class="minmax-val" data-live="pv.yesterday"><?php echo $p['pv']['yesterday']; ?></span>
           </div>
         </div>
+        <!-- [FV-TEO-W] Cielo sereno adesso (3 kWp, 30° verso est, 28°) e la resa. -->
+        <div class="minmax-row">
+          <div class="minmax-item">
+            <span class="minmax-label">Teorica sereno</span>
+            <span class="minmax-val" style="color:#f97316;" data-live="pv.teo"><?php echo $p['pv']['teo'] ?? '--'; ?></span>
+          </div>
+          <div class="minmax-item">
+            <span class="minmax-label">Resa</span>
+            <span class="minmax-val" data-live="pv.resa"><?php echo $p['pv']['resa'] ?? '--'; ?></span>
+          </div>
+        </div>
       </a>
     </div>
 
@@ -2040,81 +2051,6 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       <?php endforeach; ?>
     <?php endif; ?>
 
-    <?php if (!empty($p['battRaw']['show'])): ?>
-      <!-- 13 bis. Dati Venus E: tutto quello che il pacco manda, cosi' com'e'
-           salvato -- niente conti, soglie o colori. Serve a controllare le
-           altre card contro la fonte. Le righe vengono da BATT_RAW_ROWS. -->
-      <div class="card border-raw" data-card="battRaw"
-        style="display:flex; flex-direction:column; align-items:center;">
-        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-raw" viewBox="0 0 24 24"
-          fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3" y="3" width="18" height="18" rx="2" />
-          <path d="M3 9h18M3 15h18M9 3v18" />
-        </svg>
-        <div class="card-label">Dati Venus E</div>
-
-        <div class="diag-rows">
-            <span class="k">Letti alle</span><span class="v" data-live="battRaw.ts"><?php echo $p['battRaw']['ts']; ?></span>
-        </div>
-        <?php foreach (BATT_RAW_ROWS as $group => $rows): ?>
-          <div class="diag-group"><?php echo htmlspecialchars($group); ?></div>
-          <div class="diag-rows">
-            <?php foreach ($rows as $k => [$label]): ?>
-              <span class="k"><?php echo htmlspecialchars($label); ?></span><span class="v" data-live="battRaw.<?php echo $k; ?>"><?php echo $p['battRaw'][$k]; ?></span>
-            <?php endforeach; ?>
-          </div>
-        <?php endforeach; ?>
-      </div>
-    <?php endif; ?>
-
-    <?php if (!empty($p['energia']['show'])): ?>
-      <!-- 13a. Energia: i kWh di oggi (impianto e batteria) e i totali di
-           sempre che il Venus E conta da se'. Come la diagnostica non e'
-           avvolta in un <a>: i valori di oggi portano ciascuno al proprio
-           grafico. I totali no, perche' non hanno un grafico dietro. -->
-      <div class="card border-energy" data-card="energia"
-        style="display:flex; flex-direction:column; align-items:center;">
-        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-energy" viewBox="0 0 24 24"
-          fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" />
-        </svg>
-        <div class="card-label">Energia</div>
-
-        <div style="width:100%; <?php echo showStyle($p['energia']['emShow']); ?>"
-          data-live-show="energia.emShow">
-          <div class="diag-group">Oggi</div>
-          <div class="diag-rows">
-            <span class="k">Prodotta FV</span><span class="v"><a href="grafico.php?var=pvPower" data-live="energia.pv"><?php echo $p['energia']['pv']; ?></a></span>
-            <span class="k">Consumo casa</span><span class="v"><a href="<?php echo $casaHref; ?>" data-live="energia.casa"><?php echo $p['energia']['casa']; ?></a></span>
-            <span class="k">Prelevata</span><span class="v"><a href="grafico.php?var=gridPower" data-live="energia.import"><?php echo $p['energia']['import']; ?></a></span>
-            <span class="k">Immessa</span><span class="v"><a href="grafico.php?var=gridPower" data-live="energia.export"><?php echo $p['energia']['export']; ?></a></span>
-            <span class="k">Autoconsumo</span><span class="v" data-live="energia.selfUse"><?php echo $p['energia']['selfUse']; ?></span>
-            <span class="k">Autosufficienza</span><span class="v" data-live="energia.selfSuff"><?php echo $p['energia']['selfSuff']; ?></span>
-          </div>
-        </div>
-
-        <div style="width:100%; <?php echo showStyle($p['energia']['battShow']); ?>"
-          data-live-show="energia.battShow">
-          <div class="diag-group">Batteria oggi <span class="src" data-live="energia.battSrc"><?php echo $p['energia']['battSrc']; ?></span></div>
-          <div class="diag-rows">
-            <span class="k">Caricata</span><span class="v"><a href="grafico.php?var=battPower" data-live="energia.chg"><?php echo $p['energia']['chg']; ?></a></span>
-            <span class="k">Scaricata</span><span class="v"><a href="grafico.php?var=battPower" data-live="energia.dis"><?php echo $p['energia']['dis']; ?></a></span>
-          </div>
-        </div>
-
-        <div style="width:100%; <?php echo showStyle($p['energia']['totShow']); ?>"
-          data-live-show="energia.totShow">
-          <div class="diag-group">Totali Venus E</div>
-          <div class="diag-rows">
-            <span class="k">Caricata</span><span class="v" data-live="energia.chgTot"><?php echo $p['energia']['chgTot']; ?></span>
-            <span class="k">Scaricata</span><span class="v" data-live="energia.disTot"><?php echo $p['energia']['disTot']; ?></span>
-            <span class="k">Cicli equivalenti</span><span class="v" data-live="energia.cycles"><?php echo $p['energia']['cycles']; ?></span>
-            <span class="k">Rendimento</span><span class="v" data-live="energia.yield"><?php echo $p['energia']['yield']; ?></span>
-          </div>
-        </div>
-      </div>
-    <?php endif; ?>
-
     <?php if (!empty($p['oraria'])): ?>
       <!-- 13a-bis. Energia ora per ora: Wh integrati da ogni lettura MQTT
            (energia_oraria), oggi a colori e ieri in grigio dietro. Le barre
@@ -2161,7 +2097,11 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
               </div>
               <?php if ($ch === 'pv'): ?>
                 <div class="hourly-totals-title" style="margin-top:8px; font-weight:400;">
-                  Contatori FV dal <?php echo date('d/m/Y', strtotime(ENERGY_PV_FROM)); ?>
+                  Contatori FV dal <?php echo date('d/m/Y', strtotime(ENERGY_PV_FROM)); ?> &middot;
+                  Teorica: cielo sereno fino ad ora, <?php echo rtrim(rtrim(number_format(PV_KWP, 1), '0'), '.'); ?> kWp,
+                  inclinazione <?php echo round(PV_TILT); ?>&deg;,
+                  <?php echo round(abs(PV_AZIMUTH)) . '&deg; verso ' . (PV_AZIMUTH < 0 ? 'est' : 'ovest'); ?>,
+                  lat. <?php echo number_format(PV_SITE_LAT, 2); ?>&deg;
                 </div>
               <?php endif; ?>
               <div class="hourly-more">
@@ -2186,7 +2126,7 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
             <path d="M3 3v18h18" />
             <path d="M7 15l4-5 3 3 5-7" />
           </svg>
-          <div class="card-label">Statistiche</div>
+          <div class="card-label">Statistiche batteria</div>
           <!-- Le ore di scarica in hh:mm:ss, divise in due colonne: a
                sinistra il tempo in cui il pacco ha retto la casa DA SOLO
                (niente prelievo dalla rete), a destra quello in cui la rete
@@ -2213,6 +2153,19 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
                 data-live="stats.<?php echo $sk; ?>PartE"><?php echo $p['stats'][$sk . 'PartE'] ?? '--'; ?></span></div>
           </div>
           <?php endforeach; ?>
+          <!-- [STATS-CHG] Ore di carica, divise fra quella pagata dai pannelli
+               e quella pagata dalla rete (la rete se copre piu' di meta' della
+               carica, vedi instant_lib.php). -->
+          <?php foreach ([['today', 'Oggi'], ['yest', 'Ieri'], ['tot', 'Totale']] as [$sk, $sl]): ?>
+          <div class="minmax-row">
+            <div class="minmax-item"><span class="minmax-label"><?php echo $sl; ?> carica FV</span><span class="minmax-val"
+                style="color:var(--accent-green);"
+                data-live="stats.<?php echo $sk; ?>ChgPv"><?php echo $p['stats'][$sk . 'ChgPv'] ?? '--'; ?></span></div>
+            <div class="minmax-item"><span class="minmax-label"><?php echo $sl; ?> carica rete</span><span class="minmax-val"
+                style="color:var(--accent-red);"
+                data-live="stats.<?php echo $sk; ?>ChgGrid"><?php echo $p['stats'][$sk . 'ChgGrid'] ?? '--'; ?></span></div>
+          </div>
+          <?php endforeach; ?>
           <div class="minmax-row">
             <div class="minmax-item"><span class="minmax-label">A riserva</span><span class="minmax-val"><span
                   data-live="stats.hits"><?php echo $p['stats']['hits']; ?></span> volte</span></div>
@@ -2237,25 +2190,34 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       </div>
     <?php endif; ?>
 
-    <!-- 11. Multi Plot -->
-    <div class="card border-multi">
-      <a href="grafico.php?var=multi">
-        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-multi" viewBox="0 0 24 24" fill="none"
-          stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M3 3v18h18" />
-          <path d="M7 15l3-4 3 3 4-6" />
-        </svg>
-        <div class="card-label">Multi Plot</div>
-        <div class="card-value" style="font-size:1.3rem; margin-top:6px;">Confronta dati</div>
-        <div style="font-weight:600; font-size:0.78rem; color:var(--text-muted); margin-top:8px; text-align:center;">
-          Sovrapponi più variabili<br>sullo stesso grafico
-        </div>
-        <div class="minmax-row">
-          <div class="minmax-item"><span class="minmax-label">Grafico</span><span class="minmax-val"
-              style="color:var(--accent-teal)">Comparativo</span></div>
-        </div>
-      </a>
-    </div>
+    <?php if (!empty($p['srcStats']['show'])): ?>
+      <!-- 13c. [STATS-SRC] Statistiche FV e rete: per quanto tempo l'impianto
+           ha prodotto, la casa e' andata a rete + FV insieme, e solo a rete.
+           Stesso contatore della card batteria (src_runtime_accumulate). -->
+      <div class="card border-stats" data-card="srcStats">
+        <a href="grafico.php?var=gridPower">
+          <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-stats" viewBox="0 0 24 24"
+            fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 7v5l3 2" />
+          </svg>
+          <div class="card-label">Statistiche FV e rete</div>
+          <?php foreach ([['today', 'Oggi', ' minmax-lead'], ['yest', 'Ieri', ''], ['tot', 'Totale', '']] as [$sk, $sl, $sc]): ?>
+          <div class="minmax-row<?php echo $sc; ?>">
+            <div class="minmax-item"><span class="minmax-label"><?php echo $sl; ?> FV &gt; 0</span><span class="minmax-val"
+                style="color:var(--accent-yellow);"
+                data-live="srcStats.<?php echo $sk; ?>Pv"><?php echo $p['srcStats'][$sk . 'Pv'] ?? '--'; ?></span></div>
+            <div class="minmax-item"><span class="minmax-label"><?php echo $sl; ?> rete + FV</span><span class="minmax-val"
+                style="color:var(--accent-orange);"
+                data-live="srcStats.<?php echo $sk; ?>Mix"><?php echo $p['srcStats'][$sk . 'Mix'] ?? '--'; ?></span></div>
+            <div class="minmax-item"><span class="minmax-label"><?php echo $sl; ?> solo rete</span><span class="minmax-val"
+                style="color:var(--accent-red);"
+                data-live="srcStats.<?php echo $sk; ?>Grid"><?php echo $p['srcStats'][$sk . 'Grid'] ?? '--'; ?></span></div>
+          </div>
+          <?php endforeach; ?>
+        </a>
+      </div>
+    <?php endif; ?>
 
     <!-- FV previsto, oggi e i prossimi 6 giorni: kWh della giornata
          intera, righe costruite dallo script del nowcast. -->
@@ -2279,6 +2241,33 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
         <div class="rain-chart-caption" id="pv-week-caption">Caricamento&hellip;</div>
       </a>
     </div>
+
+    <?php if (!empty($p['battRaw']['show'])): ?>
+      <!-- 13 bis. Dati Venus E: tutto quello che il pacco manda, cosi' com'e'
+           salvato -- niente conti, soglie o colori. Serve a controllare le
+           altre card contro la fonte. Le righe vengono da BATT_RAW_ROWS. -->
+      <div class="card border-raw" data-card="battRaw"
+        style="display:flex; flex-direction:column; align-items:center;">
+        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-raw" viewBox="0 0 24 24"
+          fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="2" />
+          <path d="M3 9h18M3 15h18M9 3v18" />
+        </svg>
+        <div class="card-label">Dati Venus E</div>
+
+        <div class="diag-rows">
+            <span class="k">Letti alle</span><span class="v" data-live="battRaw.ts"><?php echo $p['battRaw']['ts']; ?></span>
+        </div>
+        <?php foreach (BATT_RAW_ROWS as $group => $rows): ?>
+          <div class="diag-group"><?php echo htmlspecialchars($group); ?></div>
+          <div class="diag-rows">
+            <?php foreach ($rows as $k => [$label]): ?>
+              <span class="k"><?php echo htmlspecialchars($label); ?></span><span class="v" data-live="battRaw.<?php echo $k; ?>"><?php echo $p['battRaw'][$k]; ?></span>
+            <?php endforeach; ?>
+          </div>
+        <?php endforeach; ?>
+      </div>
+    <?php endif; ?>
   </div>
 
   <footer>
@@ -2461,7 +2450,9 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
         if (!rows) return;
         var tot = rows[0].wh || 0;
         var W = svg.clientWidth || 600, rowH = 26, H = rows.length * rowH;
-        var L = 76, R = 108, pw = Math.max(W - L - R, 10);
+        // R: room for the value, and for the Teorica row's "(resa NN%)" too.
+        var hasSuffix = rows.some(function (r) { return r.suffix; });
+        var L = 76, R = hasSuffix ? 150 : 108, pw = Math.max(W - L - R, 10);
         var max = Math.max.apply(null, rows.map(function (r) { return r.wh; }).concat([1]));
         svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
         svg.setAttribute('height', H);
@@ -2479,7 +2470,7 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
           el('rect', { x: L, y: cy - 8, width: pw, height: 16, fill: '#f3f4f6', rx: 3 });
           if (w > 0) el('rect', { x: L, y: cy - 8, width: w, height: 16, fill: r.color, rx: 3 });
           var pct = (i > 0 && tot > 0 && !r.noPct) ? ' (' + Math.round(r.wh / tot * 100) + '%)' : '';
-          el('text', { x: L + pw + 8, y: cy + 4 }, fmtWh(r.wh) + pct);
+          el('text', { x: L + pw + 8, y: cy + 4 }, fmtWh(r.wh) + pct + (r.suffix || ''));
         });
       }
       function renderHourly(ch, d) {

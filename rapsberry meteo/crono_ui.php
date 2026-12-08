@@ -347,6 +347,10 @@ function render_crono_page(array $snap, array $opt) {
         <button type="button" data-dur="morning" class="wide">Fino a domani <?= MORNING_HOUR ?>:00</button>
         <button type="button" data-dur="perm" class="wide" <?= $learning ? '' : 'disabled' ?>>Permanente</button>
       </div>
+      <input type="hidden" name="nolearn" value="0">
+      <div class="chips">
+        <button type="button" id="nolearn-chip" class="wide" aria-pressed="false">Eccezione · non imparare</button>
+      </div>
       <p class="note" id="dur-hint"></p>
       <div class="btn-pair">
         <button type="submit" class="btn primary" data-type="set">Scalda a <span class="echo">19</span>°C</button>
@@ -550,7 +554,9 @@ function render_crono_page(array $snap, array $opt) {
     const LEARNING = <?= $learning ? 'true' : 'false' ?>;
     const durHint = document.getElementById('dur-hint');
     function showHint(dur) {
-      durHint.textContent = !LEARNING
+      durHint.textContent = cmd.elements['nolearn'].value === '1'
+        ? 'Eccezione: vale solo questa volta e non modifica il programma appreso.'
+        : !LEARNING
         ? 'Apprendimento disattivato: i comandi non modificano il programma.'
         : dur === 'perm'
           ? 'Nessun timer: diventa subito una fascia appresa per oggi a quest\'ora.'
@@ -562,7 +568,22 @@ function render_crono_page(array $snap, array $opt) {
       if (!b || b.disabled) return;
       this.querySelectorAll('button').forEach(function (x) { x.classList.toggle('active', x === b); });
       cmd.elements['dur'].value = b.dataset.dur;
+      if (b.dataset.dur === 'perm') setNolearn(false);   // "permanente" exists only to teach
       showHint(b.dataset.dur);
+    });
+    const nolearnChip = document.getElementById('nolearn-chip');
+    function setNolearn(on) {
+      cmd.elements['nolearn'].value = on ? '1' : '0';
+      nolearnChip.classList.toggle('active', on);
+      nolearnChip.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    nolearnChip.addEventListener('click', function () {
+      const on = cmd.elements['nolearn'].value !== '1';
+      if (on && cmd.elements['dur'].value === 'perm') {
+        document.querySelector('#dur-chips button[data-dur="60"]').click();
+      }
+      setNolearn(on);
+      showHint(cmd.elements['dur'].value);
     });
     cmd.addEventListener('submit', function (e) {
       if (e.submitter && e.submitter.dataset.type) cmd.elements['type'].value = e.submitter.dataset.type;

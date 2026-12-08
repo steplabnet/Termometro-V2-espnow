@@ -50,7 +50,7 @@ CMD_MAX_SKEW = 60          # ...or stamped this far in the future
 # Form fields a remote command may carry; anything else is dropped.
 ACTIONS = {"mode", "manual_target", "default_target", "command", "cancel_override",
            "learn"}
-FIELDS = ("mode", "target", "type", "dur", "days", "hours")
+FIELDS = ("mode", "target", "type", "dur", "nolearn", "days", "hours")
 
 commands: "queue.Queue[dict]" = queue.Queue()
 seen_ids = deque(maxlen=200)

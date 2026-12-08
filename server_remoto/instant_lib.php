@@ -933,110 +933,6 @@ function battLastFull(mysqli $link, ?float $soc): string
   }
 }
 
-/* Energia di oggi, in kWh, integrata sulle righe di `dati_meteo` da $since.
- *
- * Stessa regola dei riquadri kWh di grafico.php: trapezi sui timestamp veri,
- * e un buco di piu' di un'ora non viene colmato -- un logger fermo non deve
- * inventare energia. Due differenze volute:
- *   - prelievo e immissione, carica e scarica sono separati campione per
- *     campione (max(0, x)) e non dal segno del trapezio, cosi' un passaggio da
- *     prelievo a immissione dentro un intervallo non si annulla da solo;
- *   - $live, la lettura di adesso, chiude la serie: le righe storiche sono una
- *     ogni dieci minuti, e senza l'ultimo tratto la card resterebbe ferma
- *     fino alla riga successiva.
- *
- * Le righe partono dieci minuti prima di $since, ma si integra solo la parte
- * dopo: servono a trovare il valore dei contatori del Venus a mezzanotte, che
- * torna in chgTot0 / disTot0 (null se le colonne o i valori non ci sono).
- */
-function energyToday(mysqli $link, int $since, int $now, array $live): array
-{
-  $out = [
-    'pv' => null, 'casa' => null, 'import' => null, 'export' => null,
-    'chg' => null, 'dis' => null, 'chgTot0' => null, 'disTot0' => null,
-  ];
-  $from = $since - 600;
-  $base = 'data, pvPower, gridPower, battPower';
-
-  // Prima con i contatori, poi senza: su un database che non li ha ancora
-  // mysqli lancia sulla colonna sconosciuta, e il resto va mostrato lo stesso.
-  $rows = null;
-  foreach (["$base, battChgTot, battDisTot", $base] as $sel) {
-    try {
-      $res = $link->query(
-        "SELECT $sel FROM dati_meteo WHERE data >= {$from} AND data <= {$now} ORDER BY data ASC"
-      );
-      if ($res instanceof mysqli_result) {
-        $rows = [];
-        while ($r = $res->fetch_assoc()) {
-          $rows[] = $r;
-        }
-        break;
-      }
-    } catch (Throwable $e) {
-      // Colonna mancante: si riprova con la select ridotta.
-    }
-  }
-  if ($rows === null) {
-    return $out;
-  }
-
-  foreach ($rows as $r) {
-    if ($out['chgTot0'] === null && is_numeric($r['battChgTot'] ?? null)) {
-      $out['chgTot0'] = (float) $r['battChgTot'];
-    }
-    if ($out['disTot0'] === null && is_numeric($r['battDisTot'] ?? null)) {
-      $out['disTot0'] = (float) $r['battDisTot'];
-    }
-  }
-
-  $lastTs = $rows ? (int) end($rows)['data'] : 0;
-  if ($now > $lastTs) {
-    $rows[] = $live + ['data' => $now];
-  }
-
-  $acc = [];
-  $prev = [];
-  foreach ($rows as $r) {
-    $t = (int) $r['data'];
-    $num = static fn($k) => is_numeric($r[$k] ?? null) ? (float) $r[$k] : null;
-    $pv = $num('pvPower');
-    if ($pv !== null && abs($pv) < PV_ZERO_THRESHOLD) {
-      $pv = 0.0;
-    }
-    $grid = $num('gridPower');
-    $batt = $num('battPower');
-
-    // Casa al netto della batteria, come la card Consumo Casa; una riga di
-    // prima della batteria ha battPower NULL e tiene la somma semplice.
-    $v = [
-      'pv' => $pv,
-      'import' => ($grid === null) ? null : max(0.0, $grid),
-      'export' => ($grid === null) ? null : max(0.0, -$grid),
-      'casa' => ($pv === null || $grid === null) ? null : $pv + $grid - ($batt ?? 0.0),
-      'chg' => ($batt === null) ? null : max(0.0, $batt),
-      'dis' => ($batt === null) ? null : max(0.0, -$batt),
-    ];
-
-    foreach ($v as $ch => $w) {
-      if ($w === null) {
-        continue;
-      }
-      $acc[$ch] = $acc[$ch] ?? 0.0;
-      if (isset($prev[$ch]) && $t > $since && $t - $prev[$ch][0] <= 3600) {
-        $dt = $t - max($prev[$ch][0], $since);
-        $acc[$ch] += ($w + $prev[$ch][1]) / 2.0 * $dt / 3600.0;
-      }
-      $prev[$ch] = [$t, $w];
-    }
-  }
-
-  foreach ($acc as $ch => $wh) {
-    $out[$ch] = $wh / 1000.0;
-  }
-  return $out;
-}
-
 /* Energia ora per ora, oggi e ieri, in Wh: le righe di `energia_oraria` che
  * energy_hourly_accumulate() (store_lib.php) integra da ogni lettura MQTT.
  * Canali: pv (prodotta), casa (consumo al netto della batteria), batt
@@ -1107,6 +1003,20 @@ function pvClearSkyHourly(int $day0): array
 {
   $out = array_fill(0, 24, 0.0);
   $day1 = mktime(0, 0, 0, (int) date('n', $day0), (int) date('j', $day0) + 1, (int) date('Y', $day0));
+  $step = PV_TEO_STEP;
+  for ($t = $day0 + $step / 2; $t < $day1; $t += $step) {
+    $out[(int) date('G', (int) $t)] += pvClearSkyW($t) * $step / 3600;
+  }
+  return array_map(static fn($v) => round($v, 1), $out);
+}
+
+/** Passo di campionamento del modello a cielo sereno, in secondi. */
+const PV_TEO_STEP = 300;
+
+/* Potenza FV teorica a cielo sereno all'istante $t, in W AC: il cuore di
+ * pvClearSkyHourly() (vedi sopra per il modello), un campione alla volta. */
+function pvClearSkyW(float $t): float
+{
   $rad = M_PI / 180;
   $lat = PV_SITE_LAT * $rad;
   $tilt = PV_TILT * $rad;
@@ -1115,34 +1025,88 @@ function pvClearSkyHourly(int $day0): array
   $nE = -sin($tilt) * sin($azi);
   $nN = -sin($tilt) * cos($azi);
   $nU = cos($tilt);
-  $step = 300;
-  for ($t = $day0 + $step / 2; $t < $day1; $t += $step) {
-    $n = $t / 86400 + 2440587.5 - 2451545.0;   // giorni da J2000
-    $L = fmod(280.460 + 0.9856474 * $n, 360);
-    $g = fmod(357.528 + 0.9856003 * $n, 360) * $rad;
-    $lam = ($L + 1.915 * sin($g) + 0.020 * sin(2 * $g)) * $rad;
-    $eps = (23.439 - 0.0000004 * $n) * $rad;
-    $ra = atan2(cos($eps) * sin($lam), cos($lam));
-    $dec = asin(sin($eps) * sin($lam));
-    $gmst = fmod(280.46061837 + 360.98564736629 * $n, 360);
-    $ha = ($gmst + PV_SITE_LON) * $rad - $ra;
-    // Versore del sole: est, nord, su.
-    $sE = -cos($dec) * sin($ha);
-    $sN = cos($lat) * sin($dec) - sin($lat) * cos($dec) * cos($ha);
-    $sU = sin($lat) * sin($dec) + cos($lat) * cos($dec) * cos($ha);
-    if ($sU <= 0.01) {
-      continue;
-    }
-    $zen = acos($sU) / $rad;
-    $am = 1 / ($sU + 0.50572 * pow(96.07995 - $zen, -1.6364));
-    $dni = 1353 * pow(0.7, pow($am, 0.678));
-    $dhi = 0.1 * $dni;
-    $ghi = $dni * $sU + $dhi;
-    $cosInc = max(0.0, $sE * $nE + $sN * $nN + $sU * $nU);
-    $poa = $dni * $cosInc + $dhi * (1 + cos($tilt)) / 2 + 0.2 * $ghi * (1 - cos($tilt)) / 2;
-    $out[(int) date('G', (int) $t)] += PV_KWP * $poa * PV_PR * $step / 3600;
+  $n = $t / 86400 + 2440587.5 - 2451545.0;   // giorni da J2000
+  $L = fmod(280.460 + 0.9856474 * $n, 360);
+  $g = fmod(357.528 + 0.9856003 * $n, 360) * $rad;
+  $lam = ($L + 1.915 * sin($g) + 0.020 * sin(2 * $g)) * $rad;
+  $eps = (23.439 - 0.0000004 * $n) * $rad;
+  $ra = atan2(cos($eps) * sin($lam), cos($lam));
+  $dec = asin(sin($eps) * sin($lam));
+  $gmst = fmod(280.46061837 + 360.98564736629 * $n, 360);
+  $ha = ($gmst + PV_SITE_LON) * $rad - $ra;
+  // Versore del sole: est, nord, su.
+  $sE = -cos($dec) * sin($ha);
+  $sN = cos($lat) * sin($dec) - sin($lat) * cos($dec) * cos($ha);
+  $sU = sin($lat) * sin($dec) + cos($lat) * cos($dec) * cos($ha);
+  if ($sU <= 0.01) {
+    return 0.0;
   }
-  return array_map(static fn($v) => round($v, 1), $out);
+  $zen = acos($sU) / $rad;
+  $am = 1 / ($sU + 0.50572 * pow(96.07995 - $zen, -1.6364));
+  $dni = 1353 * pow(0.7, pow($am, 0.678));
+  $dhi = 0.1 * $dni;
+  $ghi = $dni * $sU + $dhi;
+  $cosInc = max(0.0, $sE * $nE + $sN * $nN + $sU * $nU);
+  $poa = $dni * $cosInc + $dhi * (1 + cos($tilt)) / 2 + 0.2 * $ghi * (1 - cos($tilt)) / 2;
+  return PV_KWP * $poa * PV_PR;
+}
+
+/* Wh teorici a cielo sereno fra $from e $to: stessi campioni di
+ * pvClearSkyHourly() (a meta' di ogni passo da 5 minuti), ognuno pesato per
+ * la parte del suo passo che cade dentro l'intervallo. */
+function pvClearSkyWh(int $from, int $to): float
+{
+  $step = PV_TEO_STEP;
+  $wh = 0.0;
+  for ($s = intdiv($from, $step) * $step; $s < $to; $s += $step) {
+    $overlap = min($to, $s + $step) - max($from, $s);
+    if ($overlap > 0) {
+      $wh += pvClearSkyW($s + $step / 2) * $overlap / 3600;
+    }
+  }
+  return $wh;
+}
+
+/* [FV-TEO] Wh teorici a cielo sereno fra $from e $to, per le barre dei totali.
+ * Un anno a passo di 5 minuti sono 100 mila campioni a ogni lettura di
+ * live.php: i giorni gia' finiti non cambiano piu', quindi il loro totale si
+ * tiene in /dev/shm (rifatto da capo se cambia l'impianto, vedi $sig) e si
+ * calcola davvero solo la parte di oggi.
+ */
+function pvClearSkyRange(int $from, int $to): float
+{
+  static $cache = null;
+  $file = '/dev/shm/thermo_data/pv_teo_days.json';
+  $sig = implode('|', [PV_SITE_LAT, PV_SITE_LON, PV_KWP, PV_TILT, PV_AZIMUTH, PV_PR, PV_TEO_STEP]);
+  if ($cache === null) {
+    $raw = @file_get_contents($file);
+    $cache = $raw ? json_decode($raw, true) : null;
+    if (!is_array($cache) || ($cache['sig'] ?? null) !== $sig) {
+      $cache = ['sig' => $sig, 'days' => []];
+    }
+  }
+  $today0 = mktime(0, 0, 0);
+  $dirty = false;
+  $wh = 0.0;
+  $d0 = mktime(0, 0, 0, (int) date('n', $from), (int) date('j', $from), (int) date('Y', $from));
+  while ($d0 < $to) {
+    $d1 = mktime(0, 0, 0, (int) date('n', $d0), (int) date('j', $d0) + 1, (int) date('Y', $d0));
+    if ($from <= $d0 && $d1 <= $to && $d1 <= $today0) {
+      $key = date('Y-m-d', $d0);
+      if (!isset($cache['days'][$key])) {
+        $cache['days'][$key] = round(pvClearSkyWh($d0, $d1), 1);
+        $dirty = true;
+      }
+      $wh += $cache['days'][$key];
+    } else {
+      $wh += pvClearSkyWh(max($from, $d0), min($to, $d1));
+    }
+    $d0 = $d1;
+  }
+  if ($dirty) {
+    @file_put_contents($file, json_encode($cache), LOCK_EX);
+  }
+  return $wh;
 }
 
 /* Consumo casa e le sue tre sorgenti (la batteria anche divisa fra copertura
@@ -1209,6 +1173,9 @@ function energyTotals(mysqli $link, int $now): ?array
         $out[$k][$ch] = round((float) $r["{$k}_{$ch}"], 1);
       }
     }
+    // [FV-TEO] Il cielo sereno sullo stesso periodo dei contatori FV, fino ad
+    // adesso: la produzione massima che quei giorni potevano dare.
+    $out[$k]['pv_teo'] = round(pvClearSkyRange(max($starts[$k], $pvFrom), $now), 1);
   }
   return $out;
 }
@@ -1247,6 +1214,7 @@ function battSplitEnergy(mysqli $link, int $now): ?array
 function meteo_build_payload(mysqli $link): array
 {
   $now = time();
+  $pvTeoNow = pvClearSkyW($now);   // [FV-TEO-W] W teorici a cielo sereno adesso
 
   /** ---------- 1. CALCULATE MIN / MAX (Last 24H) ---------- */
   $time24hAgo = $now - 86400;
@@ -2162,6 +2130,7 @@ function meteo_build_payload(mysqli $link): array
   ];
   $mixGridW = null;
   $mixPvW = null;
+  $mixBattW = null;
   if ($safeCasa0 !== null && $safeCasa0 > 0 && $safeGrid0 !== null) {
     $fromGrid = min(max(0.0, $safeGrid0), $safeCasa0);
     // AC, like the Consumo Casa value: what the inverter actually delivers.
@@ -2172,6 +2141,7 @@ function meteo_build_payload(mysqli $link): array
     // questi decide se la batteria stava reggendo la casa da sola.
     $mixGridW = $fromGrid;
     $mixPvW = $fromPv;
+    $mixBattW = $fromBatt;
     $sum = $fromPv + $fromBatt + $fromGrid;
     if ($sum > 0) {
       // La rete prende il resto invece del suo arrotondamento: cosi' le tre
@@ -2231,10 +2201,22 @@ function meteo_build_payload(mysqli $link): array
     || ($mixGridW !== null && $mixPvW !== null
       && $mixGridW <= BATT_COVER_W && $mixPvW <= BATT_COVER_W)
   ));
+  /* Chi paga la carica: la rete se l'import che avanza dopo la casa (che la
+   * rete la prende per prima, come [CASA-BATT-CHG] in energia_oraria) copre
+   * piu' di meta' della carica AC; altrimenti i pannelli. Senza le letture di
+   * rete e casa non si sa, e il tempo va al FV come caso normale di giorno. */
+  $battChgSrc = '';
+  if ($battAvailable && $battCharging) {
+    $chgAc = abs((float) ($safeBattAc0 ?? $safeBattPower0));
+    $gridToBatt = ($safeGrid0 !== null && $safeCasa0 !== null)
+      ? min($chgAc, max(0.0, $safeGrid0 - max(0.0, $safeCasa0))) : 0.0;
+    $battChgSrc = ($chgAc > 0 && $gridToBatt > $chgAc / 2) ? 'grid' : 'pv';
+  }
   $rt = batt_runtime_accumulate(
     $battAvailable && $battDischarging,
     $battAvailable && $battFullCover,
-    $now
+    $now,
+    $battChgSrc
   );
 
   $statsToday = fmtHms((int) $rt['day_secs']);
@@ -2252,6 +2234,37 @@ function meteo_build_payload(mysqli $link): array
     ((int) $rt['total_secs'] + (int) $rt['day_secs'])
     - ((int) $rt['total_full'] + (int) $rt['day_full'])
   );
+  /* [STATS-SRC] Card "Statistiche FV e rete": tre contatori di tempo.
+   *   pv   = l'impianto produce (sopra PV_ZERO_THRESHOLD);
+   *   mix  = la casa prende sia dalla rete sia dai pannelli, ognuno sopra
+   *          BATT_COVER_W (la soglia della card batteria);
+   *   grid = la casa va solo a rete: rete sopra BATT_COVER_W, pannelli e
+   *          batteria no.
+   * pv conta anche le ore di mix: sono domande diverse, non fette di un totale.
+   * Senza le letture, nessuno dei tre avanza. */
+  $srcOk = ($mixGridW !== null && $mixPvW !== null);
+  $srt = src_runtime_accumulate([
+    'pv' => ($safePv0 !== null && $safePv0 > PV_ZERO_THRESHOLD),
+    'mix' => $srcOk && $mixGridW > BATT_COVER_W && $mixPvW > BATT_COVER_W,
+    'grid' => $srcOk && $mixGridW > BATT_COVER_W && $mixPvW <= BATT_COVER_W
+      && ($mixBattW ?? 0.0) <= BATT_COVER_W,
+  ], $now);
+  $srcHasPrev = ($srt['prev_day'] !== '' && $srt['prev_day'] === date('Y-m-d', strtotime('-1 day', $now)));
+  $srcStats = ['show' => $emAvailable];
+  foreach (['pv' => 'Pv', 'mix' => 'Mix', 'grid' => 'Grid'] as $k => $sfx) {
+    $srcStats['today' . $sfx] = fmtHms((int) $srt['day_' . $k]);
+    $srcStats['yest' . $sfx] = $srcHasPrev ? fmtHms((int) $srt['prev_' . $k]) : '--';
+    $srcStats['tot' . $sfx] = fmtHms((int) $srt['total_' . $k] + (int) $srt['day_' . $k]);
+  }
+
+  // [STATS-CHG] Ore di carica dal FV e dalla rete, per oggi, ieri e totale
+  // (todayChgPv, yestChgGrid, totChgPv, ...).
+  $statsChg = [];
+  foreach (['pv' => 'Pv', 'grid' => 'Grid'] as $src => $sfx) {
+    $statsChg['todayChg' . $sfx] = fmtHms((int) $rt['day_chg_' . $src]);
+    $statsChg['yestChg' . $sfx] = $hasPrev ? fmtHms((int) $rt['prev_chg_' . $src]) : '--';
+    $statsChg['totChg' . $sfx] = fmtHms((int) $rt['total_chg_' . $src] + (int) $rt['day_chg_' . $src]);
+  }
   /* L'energia che il pacco ha dato alla casa nelle stesse due situazioni, in
    * kWh: da solo (100%) e insieme alla rete o ai pannelli (parziale). Viene
    * dalle barre orarie (battSplitEnergy), non da un contatore suo: due
@@ -2283,65 +2296,6 @@ function meteo_build_payload(mysqli $link): array
       $statsWindow = $st['observed'] . ' giorni osservati';
     }
   }
-
-  /* ---------- 7e. ENERGIA (KWH OGGI + CONTATORI DEL VENUS) ----------
-   * Oggi: integrato dalle righe storiche piu' la lettura di adesso (vedi
-   * energyToday). Per la batteria c'e' di meglio: i contatori che il Venus
-   * tiene da se'. Quello che e' entrato e uscito oggi e' la differenza fra il
-   * valore di adesso e quello di mezzanotte, cioe' la misura del pacco e non
-   * un campione ogni dieci minuti. Si torna all'integrale se i contatori
-   * mancano o danno un numero impossibile (azzerati da un aggiornamento
-   * firmware, o una lettura fuori mappa).
-   */
-  $midnight = mktime(0, 0, 0, (int) date('n'), (int) date('j'), (int) date('Y'));
-  $en = ($emAvailable || $battAvailable)
-    ? energyToday($link, $midnight, $now, [
-      'pvPower' => $safePv0,
-      'gridPower' => $safeGrid0,
-      'battPower' => $safeBattPower0,
-    ])
-    : null;
-
-  $chgTot = $battEnergy['battChgTot'] ?? null;
-  $disTot = $battEnergy['battDisTot'] ?? null;
-  $counterDelta = static function (?float $nowVal, ?float $base): ?float {
-    if ($nowVal === null || $base === null) {
-      return null;
-    }
-    $d = $nowVal - $base;
-    // Piu' di quattro pieni in un giorno non e' fisica, e' un contatore rotto.
-    return ($d < 0 || $d > 4 * BATT_CAPACITY_KWH) ? null : $d;
-  };
-  $chgToday = $counterDelta($chgTot, $en['chgTot0'] ?? null);
-  $disToday = $counterDelta($disTot, $en['disTot0'] ?? null);
-  $battFromCounters = ($chgToday !== null && $disToday !== null);
-  if (!$battFromCounters) {
-    $chgToday = $en['chg'] ?? null;
-    $disToday = $en['dis'] ?? null;
-  }
-
-  $kwh = static fn(?float $v) => ($v === null) ? '--'
-    : number_format($v, ($v >= 100) ? 1 : 2) . ' kWh';
-  $pct = static fn(?float $num, ?float $den) => ($num === null || $den === null || $den < 0.05)
-    ? '--' : (int) round(min(100, max(0, $num / $den * 100))) . '%';
-
-  // Autoconsumo: la parte della produzione usata in casa (o messa nel pacco)
-  // invece che regalata alla rete. Autosufficienza: la parte del consumo che
-  // non si e' comprata. Due domande diverse, e ognuna nasconde l'altra.
-  $enPv = $en['pv'] ?? null;
-  $enCasa = $en['casa'] ?? null;
-  $enImport = $en['import'] ?? null;
-  $enExport = $en['export'] ?? null;
-  $selfUse = $pct(($enPv !== null && $enExport !== null) ? $enPv - $enExport : null, $enPv);
-  $selfSuff = $pct(($enCasa !== null && $enImport !== null) ? $enCasa - $enImport : null, $enCasa);
-
-  // Cicli equivalenti: quanti pacchi interi ha restituito da quando esiste.
-  // E' il numero con cui si misura l'usura (il Venus E e' garantito a cicli).
-  // Il rendimento e' scaricato / caricato: approssimato, perche' l'energia
-  // ancora dentro il pacco e' contata fra le cariche ma non fra le scariche.
-  $battCycles = ($disTot === null) ? '--' : number_format($disTot / BATT_CAPACITY_KWH, 1);
-  $battYield = ($chgTot !== null && $disTot !== null && $chgTot >= 1.0)
-    ? $pct($disTot, $chgTot) : '--';
 
   /* Cell temperature, coloured by what it means for the pack rather than by
    * how warm it sounds. Below 0 °C the BMS refuses to CHARGE (discharge is
@@ -2800,6 +2754,10 @@ function meteo_build_payload(mysqli $link): array
       'link' => $pvLink,
       'bars' => $pvBars,
       'barsMax' => $pvBarsMax,
+      // [FV-TEO-W] Il cielo sereno di adesso (stesso modello della curva
+      // tratteggiata), e quanta parte se ne sta producendo.
+      'teo' => ($pvTeoNow > 0) ? fmtW($pvTeoNow) : '--',
+      'resa' => ($pvTeoNow >= 20) ? round((float) $pvValue / $pvTeoNow * 100) . '%' : '--',
     ],
 
     'carichi' => [
@@ -2942,29 +2900,10 @@ function meteo_build_payload(mysqli $link): array
       'yestPartE' => $statsYestPartE,
       'totFullE' => $statsTotFullE,
       'totPartE' => $statsTotPartE,
-    ],
+    ] + $statsChg,
 
-    // Energia: kWh di oggi (impianto e batteria) e i totali di sempre che il
-    // Venus conta da se'. Tre gruppi, ognuno visibile solo se ha una fonte.
-    'energia' => [
-      'show' => ($emAvailable || $battAvailable),
-      'emShow' => $emAvailable,
-      'pv' => $kwh($enPv),
-      'casa' => $kwh($enCasa),
-      'import' => $kwh($enImport),
-      'export' => $kwh($enExport),
-      'selfUse' => $selfUse,
-      'selfSuff' => $selfSuff,
-      'battShow' => $battAvailable,
-      'chg' => $kwh($chgToday),
-      'dis' => $kwh($disToday),
-      'battSrc' => $battFromCounters ? 'dai contatori del Venus' : 'stimata dai campioni',
-      'totShow' => ($battAvailable && ($chgTot !== null || $disTot !== null)),
-      'chgTot' => $kwh($chgTot),
-      'disTot' => $kwh($disTot),
-      'cycles' => $battCycles,
-      'yield' => $battYield,
-    ],
+    // [STATS-SRC] Ore di produzione FV, di casa a rete + FV e di casa solo a rete.
+    'srcStats' => $srcStats,
 
     // Energia per ora (Wh), oggi e ieri: i grafici a barre la disegnano lato
     // browser, quindi resta un array e non passa da data-live. pv e casa

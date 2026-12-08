@@ -222,19 +222,35 @@ function batt_runtime_read(): array
         'prev_full'  => $int($st['prev_full'] ?? 0),
         'total_secs' => $int($st['total_secs'] ?? 0),
         'total_full' => $int($st['total_full'] ?? 0),
+        // Charge time, split by who paid for it: the panels or the grid. Born
+        // after the discharge counters, so an older file starts them at 0.
+        'day_chg_pv'     => $int($st['day_chg_pv'] ?? 0),
+        'day_chg_grid'   => $int($st['day_chg_grid'] ?? 0),
+        'prev_chg_pv'    => $int($st['prev_chg_pv'] ?? 0),
+        'prev_chg_grid'  => $int($st['prev_chg_grid'] ?? 0),
+        'total_chg_pv'   => $int($st['total_chg_pv'] ?? 0),
+        'total_chg_grid' => $int($st['total_chg_grid'] ?? 0),
         'last_ts'    => $int($st['last_ts'] ?? 0),
         // State the battery was in at last_ts: the interval between two samples
         // is credited to the state that held at its start (sample and hold),
         // not to the one that happens to hold now.
         'disch'      => !empty($st['disch']),
         'full'       => !empty($st['full']),
+        // '' not charging, 'pv' charged by the panels, 'grid' by the grid.
+        'chg'        => in_array($st['chg'] ?? '', ['pv', 'grid'], true) ? $st['chg'] : '',
     ];
 }
 
-/** Credit $secs of the held state (disch/full) to the open day. */
+/** Credit $secs of the held state (disch/full/chg) to the open day. */
 function batt_runtime_credit(array &$st, int $secs): void
 {
-    if ($secs <= 0 || !$st['disch']) {
+    if ($secs <= 0) {
+        return;
+    }
+    if ($st['chg'] !== '') {
+        $st['day_chg_' . $st['chg']] += $secs;
+    }
+    if (!$st['disch']) {
         return;
     }
     $st['day_secs'] += $secs;
@@ -250,7 +266,7 @@ function batt_runtime_credit(array &$st, int $secs): void
  * on its own. Returns the updated state: `day_*` is today, `prev_*` the last
  * day closed (`prev_day` says which), `total_*` every day already closed.
  */
-function batt_runtime_accumulate(bool $discharging, bool $fullCover, int $now): array
+function batt_runtime_accumulate(bool $discharging, bool $fullCover, int $now, string $charging = ''): array
 {
     $st = batt_runtime_read();
     $today = date('Y-m-d', $now);
@@ -271,7 +287,7 @@ function batt_runtime_accumulate(bool $discharging, bool $fullCover, int $now): 
             $delta = $now - $midnight;
         }
         $st['prev_day'] = $st['day'];
-        foreach (['secs', 'full'] as $k) {
+        foreach (['secs', 'full', 'chg_pv', 'chg_grid'] as $k) {
             $st['prev_' . $k] = $st['day_' . $k];
             $st['total_' . $k] += $st['day_' . $k];
             $st['day_' . $k] = 0;
@@ -285,6 +301,7 @@ function batt_runtime_accumulate(bool $discharging, bool $fullCover, int $now): 
     $st['last_ts'] = $now;
     $st['disch'] = $discharging;
     $st['full'] = $discharging && $fullCover;
+    $st['chg'] = in_array($charging, ['pv', 'grid'], true) ? $charging : '';
 
     $json = json_encode($st, JSON_UNESCAPED_SLASHES);
     if ($json === false) {
@@ -297,5 +314,91 @@ function batt_runtime_accumulate(bool $discharging, bool $fullCover, int $now): 
         instant_write_atomic(BATT_RUNTIME_DISK_FILE, $json);
     }
 
+    return $st;
+}
+
+/**
+ * [STATS-SRC] Ore per sorgente, per la card "Statistiche FV e rete": quanto
+ * tempo l'impianto ha prodotto (pv), la casa e' andata a rete e FV insieme
+ * (mix) e solo a rete (grid). Stesso schema di batt_runtime_*: giorno in
+ * corso in RAM, ieri e totale su disco a ogni mezzanotte, l'intervallo fra
+ * due campioni accreditato allo stato che valeva all'inizio, e un buco piu'
+ * lungo di BATT_RUNTIME_MAX_GAP non conta.
+ */
+const SRC_RUNTIME_RAM_FILE = INSTANT_RAM_DIR . '/src_runtime.json';
+const SRC_RUNTIME_DISK_FILE = __DIR__ . '/src_runtime.json';
+const SRC_RUNTIME_KEYS = ['pv', 'mix', 'grid'];
+
+function src_runtime_read(): array
+{
+    $st = (instant_ram_ready() ? instant_decode(SRC_RUNTIME_RAM_FILE) : null)
+        ?? instant_decode(SRC_RUNTIME_DISK_FILE)
+        ?? [];
+    $out = [
+        'day'      => (string) ($st['day'] ?? ''),
+        'prev_day' => (string) ($st['prev_day'] ?? ''),
+        'last_ts'  => max(0, (int) ($st['last_ts'] ?? 0)),
+    ];
+    foreach (SRC_RUNTIME_KEYS as $k) {
+        foreach (['day_', 'prev_', 'total_'] as $p) {
+            $out[$p . $k] = max(0, (int) ($st[$p . $k] ?? 0));
+        }
+        $out['on_' . $k] = !empty($st['on_' . $k]);
+    }
+    return $out;
+}
+
+/** $on: per chiave di SRC_RUNTIME_KEYS, se quello stato vale adesso. */
+function src_runtime_accumulate(array $on, int $now): array
+{
+    $st = src_runtime_read();
+    $today = date('Y-m-d', $now);
+    if ($st['day'] === '') {
+        $st['day'] = $today;
+    }
+    $delta = $now - $st['last_ts'];
+    $valid = ($st['last_ts'] > 0 && $delta > 0 && $delta <= BATT_RUNTIME_MAX_GAP);
+    $credit = static function (array &$st, int $secs): void {
+        if ($secs <= 0) {
+            return;
+        }
+        foreach (SRC_RUNTIME_KEYS as $k) {
+            if ($st['on_' . $k]) {
+                $st['day_' . $k] += $secs;
+            }
+        }
+    };
+
+    $rollover = ($today > $st['day']);
+    if ($rollover) {
+        $midnight = (int) strtotime($today . ' 00:00:00');
+        if ($valid && $st['last_ts'] < $midnight) {
+            $credit($st, $midnight - $st['last_ts']);
+            $delta = $now - $midnight;
+        }
+        $st['prev_day'] = $st['day'];
+        foreach (SRC_RUNTIME_KEYS as $k) {
+            $st['prev_' . $k] = $st['day_' . $k];
+            $st['total_' . $k] += $st['day_' . $k];
+            $st['day_' . $k] = 0;
+        }
+        $st['day'] = $today;
+    }
+    if ($valid) {
+        $credit($st, $delta);
+    }
+    $st['last_ts'] = $now;
+    foreach (SRC_RUNTIME_KEYS as $k) {
+        $st['on_' . $k] = !empty($on[$k]);
+    }
+
+    $json = json_encode($st, JSON_UNESCAPED_SLASHES);
+    if ($json === false) {
+        return $st;
+    }
+    $inRam = instant_ram_ready() && instant_write_atomic(SRC_RUNTIME_RAM_FILE, $json);
+    if ($rollover || !$inRam || !is_readable(SRC_RUNTIME_DISK_FILE)) {
+        instant_write_atomic(SRC_RUNTIME_DISK_FILE, $json);
+    }
     return $st;
 }

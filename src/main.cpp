@@ -157,7 +157,21 @@ void updateLedDisplay()
   uint32_t nextColorB = 0;
   float nextRate = 0.5;
 
-  if (g_waitingForTimer)
+  // Connection problems first: without MQTT the heater state shown below is
+  // stale anyway, and on the wall supply the LED is the only status there is.
+  if (WiFi.status() != WL_CONNECTED)
+  {
+    nextColorA = pixels.Color(150, 100, 0); // No WiFi: slow yellow blink
+    nextColorB = 0;
+    nextRate = 1.0;
+  }
+  else if (!mqtt.connected())
+  {
+    nextColorA = pixels.Color(0, 120, 150); // WiFi ok, no MQTT: slow cyan blink
+    nextColorB = 0;
+    nextRate = 1.0;
+  }
+  else if (g_waitingForTimer)
   {
     nextColorA = pixels.Color(150, 0, 0); // Safety Timer Red
     nextColorB = 0;
@@ -326,6 +340,23 @@ static bool mqttEnsureConnected()
   return false;
 }
 
+static const char *resetReasonStr()
+{
+  switch (esp_reset_reason())
+  {
+  case ESP_RST_POWERON: return "poweron";
+  case ESP_RST_SW: return "software";
+  case ESP_RST_PANIC: return "panic";
+  case ESP_RST_INT_WDT: return "int_wdt";
+  case ESP_RST_TASK_WDT: return "task_wdt";
+  case ESP_RST_WDT: return "wdt";
+  case ESP_RST_BROWNOUT: return "brownout";
+  case ESP_RST_DEEPSLEEP: return "deepsleep";
+  case ESP_RST_EXT: return "external";
+  default: return "other";
+  }
+}
+
 static void mqttPublishState()
 {
   if (!mqttEnsureConnected())
@@ -341,8 +372,13 @@ static void mqttPublishState()
   doc["preset"] = g_fixedPreset;
   doc["malfunction"] = g_malfunctionState;
   doc["time"] = getLogTime();
+  // Diagnostics: on the wall supply there is no serial log, so this is the
+  // only way to see brownouts (reset = "brownout") and a weak link.
+  doc["reset"] = resetReasonStr();
+  doc["uptime"] = millis() / 1000;
+  doc["rssi"] = WiFi.RSSI();
 
-  char buf[256];
+  char buf[384];
   size_t n = serializeJson(doc, buf);
 
   if (mqtt.publish(MQTT_TOPIC_OUT, buf, n))
@@ -477,6 +513,10 @@ void setup()
   LOG_PRINTF("AP '%s' up, OTA page at http://%s/update\n", AP_SSID, WiFi.softAPIP().toString().c_str());
   setupWebServer();
   WiFi.begin(WIFI_SSID_DEFAULT, WIFI_PASS_DEFAULT);
+  // Full TX power (~20 dBm) draws current spikes the wall supply cannot
+  // deliver: the board ran on PC USB but dropped off WiFi on its own adapter.
+  // 8.5 dBm is the usual fix for ESP32-C3 boards; raise it if RSSI is poor.
+  WiFi.setTxPower(WIFI_POWER_8_5dBm);
 
   unsigned long start = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - start < 8000)

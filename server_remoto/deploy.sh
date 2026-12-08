@@ -4,8 +4,9 @@
 #
 #   ./deploy.sh user@cesana.steplab.net [docroot]
 #
-# docroot defaults to the cesana.steplab.net vhost. Needs SSH with sudo for the
-# service part; pass --no-service to copy the PHP only.
+# docroot defaults to the cesana.steplab.net vhost on 100.42.178.156 (Ubuntu, user meteo,
+# PHP-FPM pool meteo; moved off Plesk on 2026-11-24). Needs root SSH for the
+# service and cron part; pass --no-service to copy the PHP only.
 #
 # Files are streamed over the SSH exec channel rather than scp/sftp: the SFTP
 # subsystem times out on this host, while plain command execution works.
@@ -15,7 +16,7 @@
 set -euo pipefail
 
 TARGET="${1:-}"
-DOCROOT="${2:-/var/www/vhosts/steplab.net/public_html/meteo}"
+DOCROOT="${2:-/home/meteo/public_html}"
 INSTALL_SERVICE=1
 
 for arg in "$@"; do
@@ -88,21 +89,21 @@ PHP_FILES+=("${SHARED_FILES[@]}")
 
 # Match the ownership of the files already in the vhost, and keep the shared
 # secret away from the group the other site files are readable by.
-ssh "$TARGET" "cd '$DOCROOT' && chown steplab:psacln ${PHP_FILES[*]} && chmod 644 ${PHP_FILES[*]} && chmod 640 ingest_secret.php crono_secret.php"
+ssh "$TARGET" "cd '$DOCROOT' && chown meteo:meteo ${PHP_FILES[*]} && chmod 644 ${PHP_FILES[*]} && chmod 640 ingest_secret.php crono_secret.php"
 
 echo "==> linting with the vhost's PHP"
-ssh "$TARGET" "cd '$DOCROOT' && for f in ${PHP_FILES[*]}; do /opt/plesk/php/8.3/bin/php -l \$f || exit 1; done"
+ssh "$TARGET" "cd '$DOCROOT' && for f in ${PHP_FILES[*]}; do php -l \$f || exit 1; done"
 
 # /dev/shm/thermo_data is created on demand by the PHP, but only if the web
 # user may write there; doing it here makes a permissions problem visible now
 # rather than as a silently stale dashboard.
 echo "==> checking the RAM snapshot directory"
-ssh "$TARGET" 'mkdir -p /dev/shm/thermo_data && chmod 775 /dev/shm/thermo_data && ls -ld /dev/shm/thermo_data'
+ssh "$TARGET" 'mkdir -p /dev/shm/thermo_data && chown meteo:meteo /dev/shm/thermo_data && chmod 775 /dev/shm/thermo_data && ls -ld /dev/shm/thermo_data'
 
-# Rendimento FV appreso: SQLite fuori dalla docroot, di steplab come le pagine
+# Rendimento FV appreso: SQLite fuori dalla docroot (/home/meteo/var), di meteo come le pagine
 # che lo leggono, riempito ogni ora da pv_learn.php.
 echo "==> installing the PV learning cron"
-ssh "$TARGET" 'install -d -o steplab -g psacln -m 750 /var/www/vhosts/steplab.net/var/meteo'
+ssh "$TARGET" 'install -d -o meteo -g meteo -m 750 /home/meteo/var'
 push "$HERE/meteo-pv-learn.cron" "/etc/cron.d/meteo-pv-learn"
 ssh "$TARGET" 'chown root:root /etc/cron.d/meteo-pv-learn && chmod 644 /etc/cron.d/meteo-pv-learn'
 
@@ -119,12 +120,10 @@ push "$HERE/mqtt-ingest.service" "/etc/systemd/system/mqtt-ingest.service"
 ssh -t "$TARGET" 'bash -se' <<'REMOTE'
 set -euo pipefail
 
-# paho-mqtt is the only dependency, but 2.x needs Python >= 3.7 and AlmaLinux 8
-# ships 3.6 as python3 -- hence python3.11, which the unit file also names.
-if ! python3.11 -c 'import paho.mqtt.client' 2>/dev/null; then
-  echo "--> installing python3.11 + paho-mqtt"
-  sudo dnf install -y python3.11 python3.11-pip
-  sudo python3.11 -m pip install --quiet --upgrade paho-mqtt
+# paho-mqtt is the only dependency: Ubuntu's python3-paho-mqtt (2.x).
+if ! python3 -c 'import paho.mqtt.client' 2>/dev/null; then
+  echo "--> installing python3-paho-mqtt"
+  sudo apt-get install -y python3-paho-mqtt
 fi
 
 sudo chmod 755 /opt/mqtt-ingest/mqtt_ingest.py

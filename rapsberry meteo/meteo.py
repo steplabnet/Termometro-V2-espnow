@@ -17,9 +17,17 @@ from RPi import GPIO
 # import adafruit_ads1x15.ads1115 as ADS
 # from adafruit_ads1x15.analog_in import AnalogIn
 
-# -------- Tinkerforge --------
-from tinkerforge.ip_connection import IPConnection
-from tinkerforge.bricklet_outdoor_weather import BrickletOutdoorWeather
+# -------- Ricevitore radio --------
+# "rtl433": chiavetta Nooelec RTL-SDR v5, letta tramite rtl433-collector.service
+#           (/var/lib/rtl433/devices.json, lo stesso file di radioscan.php).
+# "tinkerforge": vecchio Outdoor Weather Bricklet (backup in
+#           /home/admin/Desktop/meteo/backup-tinkerforge-20261208).
+RADIO_SOURCE = "rtl433"
+RTL433_STATE = "/var/lib/rtl433/devices.json"
+
+if RADIO_SOURCE == "tinkerforge":
+    from tinkerforge.ip_connection import IPConnection
+    from tinkerforge.bricklet_outdoor_weather import BrickletOutdoorWeather
 
 # -------- MQTT --------
 import paho.mqtt.client as mqtt
@@ -137,6 +145,100 @@ RS485_ON = 21930
 PV_ZERO_THRESHOLD = 10.0     # PV production below this is noise -> treated as 0 W
 ROLES_PATH = "/var/www/html/sensor_roles.json"  # persisted role->id map; survives reboot
 ONLINE_THRESHOLD = 1200  # seconds; a sensor is "online" if it transmitted more recently than this
+
+
+class RtlOutdoorWeather:
+    """Drop-in replacement for BrickletOutdoorWeather, fed by rtl_433.
+
+    rtl433-collector.service owns the dongle and keeps every device heard in
+    RTL433_STATE; this class reads that file and answers with the same tuples
+    the bricklet returned, so read_weather() and the boot scan work unchanged:
+
+      get_station_data(id) -> (temp 1/10 C, humidity %, wind 1/10 m/s,
+                               gust 1/10 m/s, rain 1/10 mm, wind dir 0..15,
+                               battery_low, seconds since last reading)
+      get_sensor_data(id)  -> (temp 1/10 C, humidity %, seconds since last reading)
+
+    Only Fine Offset devices count (the protocol family the bricklet itself
+    received); anything else on 433 MHz -- neighbours' sensors, misdecodes --
+    is ignored. A device with wind or rain fields is a station, one with only
+    temperature/humidity is a sensor. Unknown ids raise, like the bricklet.
+    """
+
+    MODEL_PREFIX = "Fineoffset-"
+    WIND_DIR_ERROR = 255  # what the bricklet reports when the direction is unknown
+
+    def __init__(self, path=RTL433_STATE):
+        self.path = path
+        self._cache = None
+        self._cache_mtime = None
+
+    def _devices(self):
+        """{(kind, id): (device, age_s)} for plausible Fine Offset devices."""
+        try:
+            mtime = os.stat(self.path).st_mtime
+            if mtime != self._cache_mtime:
+                with open(self.path) as f:
+                    self._cache = json.load(f).get("devices", {})
+                self._cache_mtime = mtime
+        except (OSError, ValueError):
+            if self._cache is None:
+                return {}
+        now = time()
+        out = {}
+        for dev in (self._cache or {}).values():
+            ident = dev.get("ident", {})
+            r = dev.get("readings", {})
+            if not str(ident.get("model", "")).startswith(self.MODEL_PREFIX) or "id" not in ident:
+                continue
+            t = r.get("temperature_C")
+            if t is None or not -40 <= t <= 70:
+                continue
+            kind = "station" if any(k.startswith(("wind_", "rain_")) for k in r) else "sensor"
+            age = max(0, int(now - dev.get("last_seen", 0)))
+            key = (kind, int(ident["id"]))
+            # Same id heard from two models: keep the fresher one.
+            if key not in out or age < out[key][1]:
+                out[key] = (dev, age)
+        return out
+
+    def _ids(self, kind):
+        return [i for (k, i) in self._devices() if k == kind]
+
+    def _get(self, kind, sid):
+        found = self._devices().get((kind, int(sid)))
+        if found is None:
+            raise LookupError(f"rtl433: no {kind} with id {sid}")
+        return found
+
+    def get_station_identifiers(self):
+        return self._ids("station")
+
+    def get_sensor_identifiers(self):
+        return self._ids("sensor")
+
+    def get_station_data(self, sid):
+        dev, age = self._get("station", sid)
+        r = dev["readings"]
+        wind = r.get("wind_avg_m_s", r.get("wind_avg_km_h", 0) / 3.6)
+        gust = r.get("wind_max_m_s", r.get("wind_max_km_h", 0) / 3.6)
+        deg = r.get("wind_dir_deg")
+        wdir = int(round(deg / 22.5)) % 16 if deg is not None else self.WIND_DIR_ERROR
+        return (
+            int(round(r["temperature_C"] * 10)),
+            int(r.get("humidity", 0)),
+            int(round(wind * 10)),
+            int(round(gust * 10)),
+            int(round(r.get("rain_mm", 0) * 10)),
+            wdir,
+            r.get("battery_ok", 1) == 0,
+            age,
+        )
+
+    def get_sensor_data(self, sid):
+        dev, age = self._get("sensor", sid)
+        r = dev["readings"]
+        return (int(round(r["temperature_C"] * 10)), int(r.get("humidity", 0)), age)
 
 
 def init_db():
@@ -856,6 +958,21 @@ def read_weather(ow, roles):
         temp = -100
         print("No active weather station found.")
 
+    # A sensor role whose id the receiver has never heard at all (e.g. the old
+    # Tinkerforge ids after switching to rtl_433, or a sensor that arrived after
+    # the boot scan) takes a free active sensor. A known id that is only silent
+    # for a while keeps its role, so a neighbour's sensor cannot take over.
+    try:
+        known_sensors = set(ow.get_sensor_identifiers())
+        active_sensors = get_active_sensor_ids(ow)
+        for role, other in (("mobile", "ombra"), ("ombra", "mobile")):
+            if roles[role] not in known_sensors:
+                free = [s for s in active_sensors if s != roles[other]]
+                if free:
+                    update_role_if_changed(roles, role, free[0])
+    except Exception as e:
+        print("Sensor role refill error:", e)
+
     # --- Sensor 2 (Mobile) ---
     try:
         tMobile = ow.get_sensor_data(roles["mobile"])
@@ -904,9 +1021,12 @@ def main():
     global tb
 
     # connect once
-    ipcon = IPConnection()
-    ow = BrickletOutdoorWeather(UID, ipcon)
-    ipcon.connect(HOST, PORT)
+    if RADIO_SOURCE == "tinkerforge":
+        ipcon = IPConnection()
+        ow = BrickletOutdoorWeather(UID, ipcon)
+        ipcon.connect(HOST, PORT)
+    else:
+        ow = RtlOutdoorWeather()
 
     mqtt_client = mqtt_connect()
     init_db()

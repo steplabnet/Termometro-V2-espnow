@@ -15,7 +15,7 @@
  * orario); index.php legge solo la tabella `modello`.
  */
 
-defined('PV_LEARN_DB') || define('PV_LEARN_DB', '/var/www/vhosts/steplab.net/var/meteo/pv_learn.sqlite');
+defined('PV_LEARN_DB') || define('PV_LEARN_DB', '/home/meteo/var/pv_learn.sqlite');
 /** Giornate su cui si impara: abbastanza per avere ogni ora con sole vero,
  * poche perche' l'ombra delle montagne segua la stagione. */
 defined('PV_LEARN_DAYS') || define('PV_LEARN_DAYS', 30);
