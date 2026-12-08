@@ -1,7 +1,7 @@
 <?php
 // Radio scan 433 MHz: shows every device decoded by rtl_433 via the Nooelec RTL-SDR v5.
-// Data comes from /var/lib/rtl433/devices.json, written by rtl433-collector.service.
-const STATE_FILE = '/var/lib/rtl433/devices.json';
+// Data comes from /run/rtl433/devices.json, written by rtl433-collector.service.
+const STATE_FILE = '/run/rtl433/devices.json';
 
 // IPv4 addresses of the Ethernet and Wi-Fi interfaces, plus the Wi-Fi network name.
 function network_info(): array {

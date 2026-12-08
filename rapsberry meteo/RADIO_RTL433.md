@@ -5,11 +5,11 @@ Switched 2026-12-08. The Tinkerforge Outdoor Weather Bricklet (UID `EEL`) was di
 ## How it fits together
 
 ```
-dongle -> rtl_433 -> rtl433-collector.py -> /var/lib/rtl433/devices.json -> meteo.py (RtlOutdoorWeather)
+dongle -> rtl_433 -> rtl433-collector.py -> /run/rtl433/devices.json -> meteo.py (RtlOutdoorWeather)
                                                                         -> radioscan.php (web page)
 ```
 
-- **`rtl433-collector.service`** is the only program that opens the dongle. It runs `rtl_433` as user `rtl433` and keeps every device heard (first and last seen, packet count, latest readings, signal) in `/var/lib/rtl433/devices.json`. That file survives restarts.
+- **`rtl433-collector.service`** is the only program that opens the dongle. It runs `rtl_433` as user `rtl433` and keeps every device heard (first and last seen, packet count, latest readings, signal) in `/run/rtl433/devices.json`, which is in RAM because it is rewritten up to once a second. A copy goes to `/var/lib/rtl433/devices.json` on the SD card every 30 min and when the service stops; after a reboot the collector starts from that copy.
 - **`meteo.py`** reads that file through the class `RtlOutdoorWeather`. It answers with the same tuples as `BrickletOutdoorWeather` (1/10 °C, 1/10 m/s, 1/10 mm, wind direction 0..15, seconds since last reading), so `read_weather()` and the boot scan are unchanged. `RADIO_SOURCE = "tinkerforge"` brings the bricklet back.
 - **`radioscan.php`** (http://stazionemeteo.local/radioscan.php) lists every device on 433 MHz, live, with the Pi's Ethernet and Wi-Fi addresses in the header.
 

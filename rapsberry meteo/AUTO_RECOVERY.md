@@ -21,7 +21,7 @@ The `watchdog` package daemon also runs. It cannot open `/dev/watchdog` because 
 
 ### Also changed the same day
 - **Wi-Fi power save off.** This is a frequent cause of a Pi 4 that is up but unreachable. Set with `nmcli con mod preconfigured 802-11-wireless.powersave 2`, applied live with `iw dev wlan0 set power_save off`.
-- **Persistent journal.** It used to be `Storage=volatile`, so every reboot erased the log of the hang. Set in `/etc/systemd/journald.conf.d/50-persistent.conf` (`Storage=persistent`, `SystemMaxUse=64M`).
+- **Journal in RAM (since 2026-12-08).** It was made persistent here to keep the log of a hang across the reboot, then put back in RAM after the SD card was replaced, to spare the card: `/etc/systemd/journald.conf.d/50-volatile.conf` (`Storage=volatile`, `RuntimeMaxUse=32M`). `journalctl -b -1` no longer works; `/var/lib/meteo-health/actions.log` still survives reboots.
 
 `meteo.db` is in `/dev/shm` and is lost on any reboot, automatic or manual. This was already the case.
 
@@ -30,7 +30,6 @@ The `watchdog` package daemon also runs. It cannot open `/dev/watchdog` because 
 cat /var/lib/meteo-health/actions.log     # every action taken, survives reboots
 cat /var/lib/meteo-health/reboots         # epoch + reason of each automatic reboot
 journalctl -t meteo-health                # same, plus rate-limit messages
-journalctl -b -1 -e                       # end of the previous boot: what led to the hang
 last -x reboot | head
 ```
 
@@ -56,5 +55,5 @@ Keep LF line endings in `pi_health.sh`.
 sudo systemctl disable --now meteo-health.timer
 sudo rm /etc/systemd/system/meteo-health.{service,timer}; sudo systemctl daemon-reload
 sudo nmcli con mod preconfigured 802-11-wireless.powersave 3   # Wi-Fi power save back on
-sudo rm /etc/systemd/journald.conf.d/50-persistent.conf && sudo systemctl restart systemd-journald
+sudo rm /etc/systemd/journald.conf.d/50-volatile.conf && sudo systemctl restart systemd-journald   # journal back to the default
 ```

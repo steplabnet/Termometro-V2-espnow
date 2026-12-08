@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Run rtl_433 and keep a table of every 433 MHz device heard.
 
-State is written atomically to /var/lib/rtl433/devices.json, which
-/var/www/html/radioscan.php reads.
+State is written atomically to /run/rtl433/devices.json (RAM: it changes up to
+once a second), which /var/www/html/radioscan.php and meteo.py read. A copy goes
+to /var/lib/rtl433/devices.json on the SD card every PERSIST_INTERVAL and at
+stop, so the device history survives a reboot without wearing the card.
 """
 import json
 import os
@@ -13,14 +15,17 @@ import threading
 import time
 from collections import deque
 
-STATE_DIR = os.environ.get("STATE_DIRECTORY", "/var/lib/rtl433")
-STATE_FILE = os.path.join(STATE_DIR, "devices.json")
+RUN_DIR = os.environ.get("RUNTIME_DIRECTORY", "/run/rtl433")    # tmpfs
+STATE_DIR = os.environ.get("STATE_DIRECTORY", "/var/lib/rtl433")  # SD card
+STATE_FILE = os.path.join(RUN_DIR, "devices.json")
+PERSIST_FILE = os.path.join(STATE_DIR, "devices.json")
 FREQ = os.environ.get("RTL433_FREQ", "433.92M")   # one or more, space separated
 HOP = os.environ.get("RTL433_HOP", "30")           # seconds per frequency when several
 RATE = os.environ.get("RTL433_RATE", "")           # sample rate, e.g. 1024k; empty = default
 GAIN = os.environ.get("RTL433_GAIN", "")          # empty = automatic gain
 WRITE_INTERVAL = 1.0                               # seconds between state writes
 HEARTBEAT = 10.0                                   # write at least this often
+PERSIST_INTERVAL = 1800.0                          # seconds between copies to the SD card
 MAX_EVENTS = 100
 
 # Fields that identify a device (others are readings / metadata).
@@ -35,16 +40,20 @@ started = time.time()
 
 
 def load_state():
-    try:
-        with open(STATE_FILE) as f:
-            data = json.load(f)
+    # The RAM copy is newer when only the service restarted; after a reboot
+    # only the SD copy is left.
+    for path in (STATE_FILE, PERSIST_FILE):
+        try:
+            with open(path) as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            continue
         devices.update(data.get("devices", {}))
         events.extend(data.get("events", [])[-MAX_EVENTS:])
-    except (OSError, ValueError):
-        pass
+        return
 
 
-def write_state(status):
+def write_state(status, path=STATE_FILE):
     data = {
         "updated": time.time(),
         "started": started,
@@ -53,11 +62,18 @@ def write_state(status):
         "devices": devices,
         "events": list(events),
     }
-    tmp = STATE_FILE + ".tmp"
+    tmp = path + ".tmp"
     with open(tmp, "w") as f:
         json.dump(data, f, separators=(",", ":"))
     os.chmod(tmp, 0o644)
-    os.replace(tmp, STATE_FILE)
+    os.replace(tmp, path)
+
+
+def persist_state(status):
+    try:
+        write_state(status, PERSIST_FILE)
+    except OSError as e:  # SD read-only or full: the RAM copy still works
+        print(f"persist failed: {e}", file=sys.stderr)
 
 
 def device_key(msg):
@@ -93,6 +109,7 @@ def handle(msg, now):
 
 
 def main():
+    os.makedirs(RUN_DIR, exist_ok=True)
     os.makedirs(STATE_DIR, exist_ok=True)
     load_state()
     freqs = FREQ.split()
@@ -138,6 +155,7 @@ def main():
     t = threading.Thread(target=reader, daemon=True)
     t.start()
     last_write = 0.0
+    last_persist = time.time()
     while t.is_alive():
         t.join(WRITE_INTERVAL)
         now = time.time()
@@ -145,11 +163,16 @@ def main():
             if flags["dirty"] or now - last_write >= HEARTBEAT:
                 write_state("running")
                 last_write, flags["dirty"] = now, False
+            if now - last_persist >= PERSIST_INTERVAL:
+                persist_state("running")
+                last_persist = now
     rc = proc.wait()
     if stopping["flag"]:
         write_state("stopped")
+        persist_state("stopped")
         sys.exit(0)  # asked to stop (systemctl stop/restart): not a failure
     write_state(f"stopped (rtl_433 exit {rc})")
+    persist_state(f"stopped (rtl_433 exit {rc})")
     sys.exit(rc or 1)  # rtl_433 died on its own: non-zero so systemd restarts us
 
 

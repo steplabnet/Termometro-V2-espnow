@@ -9,6 +9,11 @@ Group=rtl433
 SupplementaryGroups=plugdev
 StateDirectory=rtl433
 StateDirectoryMode=0755
+# devices.json lives in RAM (/run/rtl433), the SD copy in /var/lib/rtl433 is
+# refreshed every 30 min. Preserve keeps the RAM copy across service restarts.
+RuntimeDirectory=rtl433
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
 Environment=RTL433_FREQ=433.92M
 ExecStart=/usr/bin/python3 -u /usr/local/bin/rtl433-collector.py
 Restart=always
