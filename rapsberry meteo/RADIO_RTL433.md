@@ -27,6 +27,8 @@ The ids are the ones the sensors transmit, so they match the old Tinkerforge ids
 
 A role whose id the receiver has **never** heard takes a free active sensor. A known id that is only silent for a while keeps its role, so a neighbour's sensor cannot take it over.
 
+**Fixing a role by hand:** http://stazionemeteo.local/sensori.php lists the Fine Offset devices heard and lets Sole (`main`), Ombra (`ombra`) and Interno (`mobile`) be set to an id. The choice is saved in `/var/www/html/sensor_roles_manual.json` (written only by the page). `meteo.py` applies it within a few seconds and keeps that id until it is changed on the page: no boot scan and no automatic switch, even after a reboot or while the sensor is silent. "Automatico" removes the role from the file. After a battery change a sensor transmits with a new id, so set it again there.
+
 ## Install (needs sudo, not done by deploy_pi.sh)
 
 ```sh
@@ -64,11 +66,22 @@ Set through a drop-in (`sudo systemctl edit rtl433-collector`):
 
 With auto gain the tuner sat near its maximum and dozens of one-off Secplus-v1 / Generic-Remote "devices" were noise decodes. The margin is narrow (40 works, 30 does not): moving the dongle away from the Pi on a USB extension is the next step, then repeat the test.
 
-### Do not hop to 868 MHz on this dongle
+### Hopping to 868 MHz works, but costs 433 packets: not enabled
 
-Tested 2026-12-08 with rtl_433 22.11, alternating 433.92 / 868.3 MHz every 30 s: 868 worked, but **no 433 MHz packet at all** arrived, at 1 MHz and with 250k forced. (rtl_433 raises the sample rate to 1 MHz by itself as soon as one frequency is above 800 MHz.) The weather sensors would go offline. A second dongle is the way to listen to 868.
+rtl_433 raises the sample rate to 1 MHz by itself as soon as one frequency is above 800 MHz.
 
-The only device found on 868.3 MHz was a neighbour's Fine Offset WH24/WH65B station (id 125), decoded twice by two decoders.
+**2026-12-08, rtl_433 22.11, auto gain**, alternating 433.92 / 868.3 MHz every 30 s: 868 worked, but **no 433 MHz packet at all** arrived, at 1 MHz and with 250k forced. The only device found on 868.3 MHz was a neighbour's Fine Offset WH24/WH65B station (id 125), decoded twice by two decoders.
+
+**2026-12-09, rtl_433 25.12, gain 40**, 6 min per phase, packets decoded:
+
+| Device | 433.92 only (250k) | 433.92 only, 1024k | hop 433.92 / 868.3, 30 s (1 MHz) |
+|---|---|---|---|
+| 20 (WH2A, Interno, SNR ~15 dB) | 13 | 11 | 9 |
+| 127 (WHx080, station, SNR ~10 dB) | 11 | 7 | 4 |
+| 129 (WH2A, SNR ~7.6 dB) | 3 | 0 | 0 |
+| anything on 868 MHz | | | none |
+
+433 now keeps working while hopping, but the station arrives about half as often, its SNR drops from ~10.6 to ~7 dB, and the weakest sensor is lost already at the higher sample rate, before any hopping. With no own device on 868 MHz there is nothing to gain, so the collector stays on 433.92 MHz alone. A second dongle is still the way to listen to 868.
 
 ## Going back to Tinkerforge
 
