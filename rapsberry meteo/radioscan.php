@@ -16,6 +16,11 @@ function network_info(): array {
     }
     $ssid = @shell_exec('nmcli -t -g GENERAL.CONNECTION device show wlan0 2>/dev/null');
     $out['ssid'] = trim((string)$ssid);
+    // Wi-Fi signal in dBm, from the kernel ("wlan0: 0000   34.  -76.  -256 ...").
+    $out['rssi'] = null;
+    foreach (@file('/proc/net/wireless') ?: [] as $line) {
+        if (preg_match('/^\s*wlan0:\s+\S+\s+\S+\s+(-?\d+)\./', $line, $m)) $out['rssi'] = (int)$m[1];
+    }
     return $out;
 }
 
@@ -125,7 +130,7 @@ tr.stale td { opacity: .55; }
   <h1>Radio Scan</h1>
   <?php $ipList = fn($a) => $a ? htmlspecialchars(implode(', ', $a)) : 'non connesso'; ?>
   <span class="chip net" id="ipEth" data-s="<?= $net['eth'] ? 'ok' : 'err' ?>"><span class="dot"></span>Ethernet <b class="mono"><?= $ipList($net['eth']) ?></b></span>
-  <span class="chip net" id="ipWifi" data-s="<?= $net['wifi'] ? 'ok' : 'err' ?>"><span class="dot"></span>Wi-Fi<?= $net['ssid'] ? ' ' . htmlspecialchars($net['ssid']) : '' ?> <b class="mono"><?= $ipList($net['wifi']) ?></b></span>
+  <span class="chip net" id="ipWifi" data-s="<?= $net['wifi'] ? 'ok' : 'err' ?>"><span class="dot"></span>Wi-Fi<?= $net['ssid'] ? ' ' . htmlspecialchars($net['ssid']) : '' ?> <b class="mono"><?= $ipList($net['wifi']) ?></b><?= $net['rssi'] !== null ? ' <span class="mono">' . $net['rssi'] . ' dBm</span>' : '' ?></span>
   <span class="chip" id="status" data-s="warn"><span class="dot"></span><span id="statusText">Connessione…</span></span>
 </header>
 <main>
@@ -254,12 +259,15 @@ async function poll() {
     const r = await fetch('radioscan.php?format=json', { cache: 'no-store' });
     const j = await r.json();
     if (j.net) {
-      const set = (el, label, ips) => {
-        $(el).dataset.s = ips.length ? 'ok' : 'err';
-        $(el).innerHTML = `<span class="dot"></span>${esc(label)} <b class="mono">${ips.length ? esc(ips.join(', ')) : 'non connesso'}</b>`;
+      const set = (el, label, ips, rssi) => {
+        // Dot colour follows the signal when there is one: below -75 dBm the
+        // link drops now and then (gateway lost 2-3 min on 2026-12-08 at -76).
+        $(el).dataset.s = !ips.length ? 'err' : rssi == null || rssi >= -67 ? 'ok' : rssi >= -75 ? 'warn' : 'err';
+        $(el).innerHTML = `<span class="dot"></span>${esc(label)} <b class="mono">${ips.length ? esc(ips.join(', ')) : 'non connesso'}</b>`
+          + (rssi != null ? ` <span class="mono">${esc(rssi)} dBm</span>` : '');
       };
       set('ipEth', 'Ethernet', j.net.eth);
-      set('ipWifi', 'Wi-Fi' + (j.net.ssid ? ' ' + j.net.ssid : ''), j.net.wifi);
+      set('ipWifi', 'Wi-Fi' + (j.net.ssid ? ' ' + j.net.ssid : ''), j.net.wifi, j.net.rssi);
     }
     if (j.error) { setStatus('err', j.error); }
     else {
