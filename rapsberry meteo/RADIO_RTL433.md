@@ -52,6 +52,18 @@ Set through a drop-in (`sudo systemctl edit rtl433-collector`):
 | `RTL433_HOP` | `30` | Seconds per frequency when there are several. |
 | `RTL433_RATE` | rtl_433 default | Sample rate, e.g. `250k` or `1024k`. |
 
+### Gain is fixed at 40 dB
+
+`/etc/systemd/system/rtl433-collector.service.d/gain.conf` sets `RTL433_GAIN=40`. Tested 2026-12-09, about 4 min per setting, same antenna position (on the dongle, next to the Pi):
+
+| Gain | Station 127 SNR | Shade 191 SNR | Noise floor |
+|---|---|---|---|
+| auto | 4.6-4.7 dB | 4.3-4.5 dB | -4.6 dB (saturated, RSSI ~0 dB) |
+| 40 | 7.5-8.6 dB | 6.7-9.1 dB | -15.6 dB |
+| 30 | nothing decoded | nothing decoded | |
+
+With auto gain the tuner sat near its maximum and dozens of one-off Secplus-v1 / Generic-Remote "devices" were noise decodes. The margin is narrow (40 works, 30 does not): moving the dongle away from the Pi on a USB extension is the next step, then repeat the test.
+
 ### Do not hop to 868 MHz on this dongle
 
 Tested 2026-12-08 with rtl_433 22.11, alternating 433.92 / 868.3 MHz every 30 s: 868 worked, but **no 433 MHz packet at all** arrived, at 1 MHz and with 250k forced. (rtl_433 raises the sample rate to 1 MHz by itself as soon as one frequency is above 800 MHz.) The weather sensors would go offline. A second dongle is the way to listen to 868.
