@@ -131,6 +131,7 @@ tr.stale td { opacity: .55; }
   <?php $ipList = fn($a) => $a ? htmlspecialchars(implode(', ', $a)) : 'non connesso'; ?>
   <span class="chip net" id="ipEth" data-s="<?= $net['eth'] ? 'ok' : 'err' ?>"><span class="dot"></span>Ethernet <b class="mono"><?= $ipList($net['eth']) ?></b></span>
   <span class="chip net" id="ipWifi" data-s="<?= $net['wifi'] ? 'ok' : 'err' ?>"><span class="dot"></span>Wi-Fi<?= $net['ssid'] ? ' ' . htmlspecialchars($net['ssid']) : '' ?> <b class="mono"><?= $ipList($net['wifi']) ?></b><?= $net['rssi'] !== null ? ' <span class="mono">' . $net['rssi'] . ' dBm</span>' : '' ?></span>
+  <a class="chip" href="sensori.php" style="color:inherit;text-decoration:none">Sensori</a>
   <span class="chip" id="status" data-s="warn"><span class="dot"></span><span id="statusText">Connessione…</span></span>
 </header>
 <main>

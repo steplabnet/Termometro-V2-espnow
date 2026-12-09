@@ -146,6 +146,11 @@ CONTROL_MAX_AGE = 120        # seconds; older means the bridge is not reading it
 RS485_ON = 21930
 PV_ZERO_THRESHOLD = 10.0     # PV production below this is noise -> treated as 0 W
 ROLES_PATH = "/var/www/html/sensor_roles.json"  # persisted role->id map; survives reboot
+# Roles fixed by hand on sensori.php (written by PHP, only read here). A role
+# listed there keeps that id until it is changed on the page: no boot scan, no
+# automatic switch when the device goes silent.
+MANUAL_ROLES_PATH = "/var/www/html/sensor_roles_manual.json"
+ROLE_NAMES = ("main", "mobile", "ombra")
 ONLINE_THRESHOLD = 1200  # seconds; a sensor is "online" if it transmitted more recently than this
 
 
@@ -662,6 +667,46 @@ def save_sensor_roles(roles):
         print("Sensor roles save error:", e)
 
 
+_manual_cache = {"mtime": None, "roles": {}}
+
+
+def load_manual_roles():
+    """{role: id} for the roles fixed by hand on sensori.php ({} if none).
+
+    Re-read only when the file changes, so this is cheap to call every poll.
+    A missing file means every role is automatic; an unreadable one keeps the
+    last good copy rather than silently unlocking the roles.
+    """
+    try:
+        mtime = os.stat(MANUAL_ROLES_PATH).st_mtime
+    except OSError:
+        _manual_cache.update(mtime=None, roles={})
+        return {}
+    if mtime != _manual_cache["mtime"]:
+        try:
+            with open(MANUAL_ROLES_PATH) as f:
+                data = json.load(f)
+            roles = {}
+            for role in ROLE_NAMES:
+                entry = data.get(role)
+                if isinstance(entry, dict) and isinstance(entry.get("id"), int):
+                    roles[role] = entry["id"]
+            _manual_cache.update(mtime=mtime, roles=roles)
+            print("Manual sensor roles:", roles)
+            log_write(f"manual roles {roles}")
+        except (OSError, ValueError, AttributeError) as e:
+            print("Manual roles read error:", e)
+    return dict(_manual_cache["roles"])
+
+
+def apply_manual_roles(roles):
+    """Force the hand-picked ids into `roles`; returns the manual map."""
+    manual = load_manual_roles()
+    for role, sid in manual.items():
+        update_role_if_changed(roles, role, sid)
+    return manual
+
+
 def update_role_if_changed(roles, role, sid):
     """If a role's id changed, update the in-memory map and rewrite the file."""
     if roles.get(role) != sid:
@@ -678,8 +723,16 @@ def identify_devices_on_boot(ow, preferred, wait_seconds=90):
     buffer is empty right after boot). The `preferred` map (persisted role->id)
     is favoured so the physical mobile/ombra roles stay stable across reboots; a
     role whose preferred id is silent is filled from a freshly discovered id
-    (e.g. after a battery swap re-randomised it). Returns a {role: id} dict.
+    (e.g. after a battery swap re-randomised it). Roles fixed by hand on
+    sensori.php are not scanned at all, and their ids are not handed to the
+    other roles. Returns a {role: id} dict.
     """
+    manual = load_manual_roles()
+    if all(r in manual for r in ROLE_NAMES):
+        print("Boot scan: every role is fixed by hand:", manual)
+        log_write(f"boot scan skipped, manual roles {manual}")
+        return dict(manual)
+    preferred = {**preferred, **manual}
     print("Boot scan: waiting for stations/sensors to transmit...")
     deadline = time() + wait_seconds
     station_ids, sensor_ids = [], []
@@ -697,7 +750,7 @@ def identify_devices_on_boot(ow, preferred, wait_seconds=90):
     pref_ombra = preferred["ombra"]
 
     # Station: prefer the remembered id if active, else freshest active, else keep it.
-    if pref_station in station_ids:
+    if "main" in manual or pref_station in station_ids:
         station = pref_station
     elif station_ids:
         station = station_ids[0]
@@ -707,7 +760,7 @@ def identify_devices_on_boot(ow, preferred, wait_seconds=90):
 
     # Sensors: keep remembered ids where present, then fill missing roles from the pool.
     remaining = [s for s in sensor_ids if s not in (pref_ombra, pref_mobile)]
-    if pref_mobile in sensor_ids:
+    if "mobile" in manual or pref_mobile in sensor_ids:
         mobile = pref_mobile
     elif remaining:
         mobile = remaining.pop(0)
@@ -715,7 +768,7 @@ def identify_devices_on_boot(ow, preferred, wait_seconds=90):
         mobile = pref_mobile
         print("Boot scan: no id for mobile, keeping", pref_mobile)
 
-    if pref_ombra in sensor_ids:
+    if "ombra" in manual or pref_ombra in sensor_ids:
         ombra = pref_ombra
     elif remaining:
         ombra = remaining.pop(0)
@@ -926,6 +979,13 @@ def read_weather(ow, roles):
     dati = None
     temp = -100
 
+    # 0. Roles fixed by hand on sensori.php win, and are never switched below.
+    try:
+        manual = apply_manual_roles(roles)
+    except Exception as e:
+        print("Manual roles error:", e)
+        manual = {}
+
     # 1. Try to read from the current known station
     try:
         dati = ow.get_station_data(roles["main"])
@@ -942,7 +1002,8 @@ def read_weather(ow, roles):
         print(f"Main station {roles['main']} not responding.")
 
     # 2. If current station failed or is old, scan for a new one
-    if not data_valid:
+    #    (not when the station was picked by hand: it stays, even if silent)
+    if not data_valid and "main" not in manual:
         new_id = scan_for_active_station(ow)
         if new_id:
             try:
@@ -968,7 +1029,9 @@ def read_weather(ow, roles):
         known_sensors = set(ow.get_sensor_identifiers())
         active_sensors = get_active_sensor_ids(ow)
         for role, other in (("mobile", "ombra"), ("ombra", "mobile")):
-            if roles[role] not in known_sensors:
+            # Also when the other role was just given this id by hand.
+            taken = other in manual and roles[role] == roles[other]
+            if role not in manual and (taken or roles[role] not in known_sensors):
                 free = [s for s in active_sensors if s != roles[other]]
                 if free:
                     update_role_if_changed(roles, role, free[0])
