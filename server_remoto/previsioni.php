@@ -174,8 +174,8 @@ date_default_timezone_set('Europe/Rome');
     }
 
     .chart-container.cloud {
-      height: 24vh;
-      min-height: 170px;
+      height: 32vh;
+      min-height: 240px;
       margin-top: 10px;
     }
 
@@ -278,6 +278,8 @@ date_default_timezone_set('Europe/Rome');
 
       var chart = null;
       var cloudChart = null;
+      // Fixed axis widths, shared by both charts, so their x axes line up.
+      var AXIS_W_LEFT = 56, AXIS_W_RIGHT = 48;
       var data = null;
       var selectedDay = null;   // null = the whole week
 
@@ -429,12 +431,13 @@ date_default_timezone_set('Europe/Rome');
                 grid: { color: 'rgba(0,0,0,0.06)' }
               },
               temp: {
-                position: 'left', title: { display: true, text: '°C', color: '#ef4444' },
+                position: 'left', afterFit: function (a) { a.width = AXIS_W_LEFT; }, title: { display: true, text: '°C', color: '#ef4444' },
                 ticks: { color: '#ef4444', font: { size: 10 } },
                 grid: { color: 'rgba(0,0,0,0.06)' }
               },
               mm: {
                 position: 'right', beginAtZero: true,
+                afterFit: function (a) { a.width = AXIS_W_RIGHT; },
                 title: { display: true, text: 'mm', color: '#3b82f6' },
                 ticks: { color: '#3b82f6', font: { size: 10 } },
                 grid: { display: false }
@@ -454,45 +457,69 @@ date_default_timezone_set('Europe/Rome');
       }
 
       /** Cloud cover on its own plot, same x range as the main chart.
-       *  Total as a filled area; low/mid/high layers as thin lines (an instant
-       *  value each hour, like temperature: no shift). */
+       *  One horizontal band per layer, meteogram style, stacked the way the
+       *  clouds are: Alte on top, then Medie, Basse, and the Totale at the
+       *  bottom. Each band is its own 0-100 % scale, filled from its floor;
+       *  a faint backdrop marks the 100 % ceiling. Instant values each hour,
+       *  like temperature: no shift. */
+      var LANE = 100, LANE_GAP = 20;
+      var CLOUD_LANES = [   // bottom to top; distinct hues, none already used
+        { label: 'Totale', key: 'cloud_cover',      color: '100, 116, 139' },  // on the main chart
+        { label: 'Basse',  key: 'cloud_cover_low',  color: '124, 58, 237' },
+        { label: 'Medie',  key: 'cloud_cover_mid',  color: '219, 39, 119' },
+        { label: 'Alte',   key: 'cloud_cover_high', color: '8, 145, 178' }
+      ];
+
       function drawCloudChart(times, labels, whole, titleCb) {
         var h = data.hourly;
         var r = range();
         if (cloudChart) cloudChart.destroy();
         if (!h.cloud_cover) return;
 
-        function layer(label, key, color, dash, hidden) {
-          return {
-            type: 'line', label: label, data: h[key].slice(r[0], r[1]),
-            borderColor: color, borderWidth: 1.6, borderDash: dash || [],
-            pointRadius: 0, tension: 0.3, fill: false, hidden: !!hidden
-          };
-        }
+        var datasets = [];
+        CLOUD_LANES.forEach(function (lane, i) {
+          var base = i * (LANE + LANE_GAP);
+          var raw = (h[lane.key] || []).slice(r[0], r[1]);
+          datasets.push({
+            type: 'line', label: lane.label, _raw: raw,
+            data: raw.map(function (v) { return v === null ? null : base + v; }),
+            borderColor: 'rgb(' + lane.color + ')',
+            backgroundColor: 'rgba(' + lane.color + ', 0.45)',
+            borderWidth: 1.4, pointRadius: 0, tension: 0.3,
+            fill: { value: base }, order: 1
+          });
+          datasets.push({   // the empty band behind it, up to 100 %
+            type: 'line', label: '', _backdrop: true,
+            data: raw.map(function () { return base + LANE; }),
+            borderWidth: 0, pointRadius: 0, pointHitRadius: 0,
+            backgroundColor: 'rgba(' + lane.color + ', 0.07)',
+            fill: { value: base }, order: 2
+          });
+        });
 
         cloudChart = new Chart(document.getElementById('chart-cloud'), {
-          data: {
-            labels: labels,
-            datasets: [
-              {
-                type: 'line', label: 'Nuvolosità totale (%)',
-                data: h.cloud_cover.slice(r[0], r[1]),
-                borderColor: '#64748b', backgroundColor: 'rgba(100, 116, 139, 0.25)',
-                borderWidth: 1.5, pointRadius: 0, tension: 0.3, fill: 'origin'
-              },
-              // Distinct hues, none already used on the main chart
-              // (red temp, blue rain, teal probability, orange wind).
-              layer('Basse', 'cloud_cover_low', '#7c3aed'),
-              layer('Medie', 'cloud_cover_mid', '#db2777', [4, 3]),
-              layer('Alte', 'cloud_cover_high', '#0891b2', [2, 2])
-            ]
-          },
+          data: { labels: labels, datasets: datasets },
           options: {
             responsive: true, maintainAspectRatio: false,
+            // Room where the main chart has its mm axis, so the hours line up.
+            layout: { padding: { right: AXIS_W_RIGHT } },
             interaction: { mode: 'index', intersect: false },
             plugins: {
-              legend: { labels: { color: '#6b7280', boxWidth: 12, font: { size: 11 } } },
-              tooltip: { callbacks: { title: titleCb } }
+              // The y axis names the bands, so no legend.
+              legend: { display: false },
+              tooltip: {
+                filter: function (item) { return !item.dataset._backdrop; },
+                // Top band first, as on the plot.
+                itemSort: function (a, b) { return b.datasetIndex - a.datasetIndex; },
+                callbacks: {
+                  title: titleCb,
+                  label: function (item) {
+                    var v = item.dataset._raw[item.dataIndex];
+                    return ' Nubi ' + item.dataset.label.toLowerCase() + ': ' +
+                      (v === null || v === undefined ? '—' : Math.round(v) + '%');
+                  }
+                }
+              }
             },
             scales: {
               x: {
@@ -503,10 +530,23 @@ date_default_timezone_set('Europe/Rome');
                 grid: { color: 'rgba(0,0,0,0.06)' }
               },
               y: {
-                min: 0, max: 100,
-                title: { display: true, text: '☁ %', color: '#64748b' },
-                ticks: { color: '#64748b', font: { size: 10 }, stepSize: 25 },
-                grid: { color: 'rgba(0,0,0,0.06)' }
+                afterFit: function (a) { a.width = AXIS_W_LEFT; },
+                min: 0, max: CLOUD_LANES.length * (LANE + LANE_GAP) - LANE_GAP,
+                // One tick per band, at its middle, carrying the band's name.
+                afterBuildTicks: function (axis) {
+                  axis.ticks = CLOUD_LANES.map(function (l, i) {
+                    return { value: i * (LANE + LANE_GAP) + LANE / 2 };
+                  });
+                },
+                ticks: {
+                  font: { size: 10, weight: '600' },
+                  color: function (ctx) {
+                    var l = CLOUD_LANES[ctx.index];
+                    return l ? 'rgb(' + l.color + ')' : '#64748b';
+                  },
+                  callback: function (v, i) { return CLOUD_LANES[i] ? CLOUD_LANES[i].label : ''; }
+                },
+                grid: { display: false }
               }
             }
           }
