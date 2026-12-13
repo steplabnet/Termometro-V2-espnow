@@ -11,7 +11,8 @@ declare(strict_types=1);
  * server nothing beyond serving the HTML.
  *
  * Resolutions used are the ones the API actually publishes:
- *   hourly -> up to 16 days, here 7 (temperature, pioggia, probabilita', vento)
+ *   hourly -> up to 16 days, here 7 (temperature, pioggia, probabilita', vento,
+ *             nuvolosita' totale + strati basse/medie/alte, on a second chart)
  *   daily  -> the same 7 days aggregated (min/max, mm, probabilita', alba/tramonto)
  * The 15-minute grid is nowcast-only and stays on the dashboard card.
  */
@@ -172,6 +173,18 @@ date_default_timezone_set('Europe/Rome');
       box-shadow: var(--shadow);
     }
 
+    .chart-container.cloud {
+      height: 24vh;
+      min-height: 170px;
+      margin-top: 10px;
+    }
+
+    .day-cloud {
+      font-size: 0.62rem;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
     .note {
       font-size: 0.7rem;
       color: var(--text-muted);
@@ -206,6 +219,10 @@ date_default_timezone_set('Europe/Rome');
     <div id="status">Caricamento previsioni&hellip;</div>
   </div>
 
+  <div class="chart-container cloud">
+    <canvas id="chart-cloud"></canvas>
+  </div>
+
   <div class="note">
     Dati: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> &middot;
     risoluzione oraria fino a 16 giorni (qui 7) &middot; il dettaglio a 15 minuti &egrave; sulla dashboard
@@ -219,7 +236,8 @@ date_default_timezone_set('Europe/Rome');
 
       var URL = 'https://api.open-meteo.com/v1/forecast'
         + '?latitude=' + LAT + '&longitude=' + LON
-        + '&hourly=temperature_2m,precipitation,precipitation_probability,wind_speed_10m,weather_code'
+        + '&hourly=temperature_2m,precipitation,precipitation_probability,wind_speed_10m,weather_code,'
+        + 'cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high'
         + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,'
         + 'precipitation_probability_max,sunrise,sunset'
         + '&forecast_days=7&timezone=Europe%2FRome';
@@ -259,6 +277,7 @@ date_default_timezone_set('Europe/Rome');
       function wmo(code) { return WMO[code] || ['❓', '—']; }
 
       var chart = null;
+      var cloudChart = null;
       var data = null;
       var selectedDay = null;   // null = the whole week
 
@@ -276,6 +295,20 @@ date_default_timezone_set('Europe/Rome');
       }
 
       function hhmm(s) { return s.slice(11, 16); }
+
+      /** Mean of the hourly total cloud cover over one calendar day, or null.
+       *  Computed here rather than asking for a daily aggregate, so the request
+       *  only uses variables the hourly grid is known to publish. */
+      function dayCloud(day) {
+        var h = data.hourly, sum = 0, n = 0;
+        if (!h.cloud_cover) return null;
+        for (var i = 0; i < h.time.length; i++) {
+          if (h.time[i].slice(0, 10) === day && h.cloud_cover[i] !== null) {
+            sum += h.cloud_cover[i]; n++;
+          }
+        }
+        return n ? Math.round(sum / n) : null;
+      }
 
       function buildStrip() {
         var d = data.daily;
@@ -295,6 +328,10 @@ date_default_timezone_set('Europe/Rome');
             ((mm && mm >= 0.05) ? mm.toFixed(1) + ' mm' : '') +
             ((prob === null || prob === undefined) ? '' : ' <span style="color:var(--text-faint)">' + prob + '%</span>') +
             '</div>' +
+            (function () {
+              var c = dayCloud(day);
+              return c === null ? '' : '<div class="day-cloud" title="Copertura nuvolosa media">☁ ' + c + '%</div>';
+            })() +
             '<div class="day-sun">↑' + hhmm(d.sunrise[i]) + ' ↓' + hhmm(d.sunset[i]) + '</div>';
           el.addEventListener('click', function () {
             // Clicking the selected day again goes back to the full week.
@@ -412,6 +449,68 @@ date_default_timezone_set('Europe/Rome');
 
         if (chart) chart.destroy();
         chart = new Chart(document.getElementById('chart'), cfg);
+
+        drawCloudChart(times, labels, whole, cfg.options.plugins.tooltip.callbacks.title);
+      }
+
+      /** Cloud cover on its own plot, same x range as the main chart.
+       *  Total as a filled area; low/mid/high layers as thin lines (an instant
+       *  value each hour, like temperature: no shift). */
+      function drawCloudChart(times, labels, whole, titleCb) {
+        var h = data.hourly;
+        var r = range();
+        if (cloudChart) cloudChart.destroy();
+        if (!h.cloud_cover) return;
+
+        function layer(label, key, color, dash, hidden) {
+          return {
+            type: 'line', label: label, data: h[key].slice(r[0], r[1]),
+            borderColor: color, borderWidth: 1.6, borderDash: dash || [],
+            pointRadius: 0, tension: 0.3, fill: false, hidden: !!hidden
+          };
+        }
+
+        cloudChart = new Chart(document.getElementById('chart-cloud'), {
+          data: {
+            labels: labels,
+            datasets: [
+              {
+                type: 'line', label: 'Nuvolosità totale (%)',
+                data: h.cloud_cover.slice(r[0], r[1]),
+                borderColor: '#64748b', backgroundColor: 'rgba(100, 116, 139, 0.25)',
+                borderWidth: 1.5, pointRadius: 0, tension: 0.3, fill: 'origin'
+              },
+              // Distinct hues, none already used on the main chart
+              // (red temp, blue rain, teal probability, orange wind).
+              layer('Basse', 'cloud_cover_low', '#7c3aed'),
+              layer('Medie', 'cloud_cover_mid', '#db2777', [4, 3]),
+              layer('Alte', 'cloud_cover_high', '#0891b2', [2, 2])
+            ]
+          },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+              legend: { labels: { color: '#6b7280', boxWidth: 12, font: { size: 11 } } },
+              tooltip: { callbacks: { title: titleCb } }
+            },
+            scales: {
+              x: {
+                ticks: {
+                  color: '#6b7280', maxRotation: 0, autoSkip: true,
+                  maxTicksLimit: whole ? 14 : 12, font: { size: 10 }
+                },
+                grid: { color: 'rgba(0,0,0,0.06)' }
+              },
+              y: {
+                min: 0, max: 100,
+                title: { display: true, text: '☁ %', color: '#64748b' },
+                ticks: { color: '#64748b', font: { size: 10 }, stepSize: 25 },
+                grid: { color: 'rgba(0,0,0,0.06)' }
+              }
+            }
+          }
+        });
       }
 
       function load() {
