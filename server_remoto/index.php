@@ -1778,8 +1778,10 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
     <?php if ($emAvailable && !empty($p['battAvailable'])): ?>
       <!-- 4b. Carichi consigliati: via libera quando il FV supera il consumo
            casa e il pacco e' almeno al 30%. Verde se l'avanzo FV, coi 800 W
-           della batteria, regge il carico; giallo se no. -->
-      <div class="card border-power" data-card="carichi">
+           della batteria, regge il carico; giallo se no. Nascosta, come la
+           card FV, mentre la produzione e' 0. -->
+      <div class="card border-power" data-card="carichi"
+        style="<?php echo showStyle(!(is_numeric($p['pv']['val']) && (float) $p['pv']['val'] == 0)); ?>">
         <a href="<?php echo $p['pv']['link']; ?>" data-live-href="pv.link">
           <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-power" viewBox="0 0 24 24"
             fill="currentColor">
@@ -2997,6 +2999,8 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
           // value keeps it visible, so a dead meter still shows its "--".
           var pvZero = String(p.pv.val).trim() !== '' && Number(p.pv.val) === 0;
           card('pv').style.display = pvZero ? 'none' : '';
+          // Carichi consigliati says nothing useful without production either.
+          if (card('carichi')) card('carichi').style.display = pvZero ? 'none' : '';
         }
         if (card('piave')) card('piave').classList.toggle('river-dry', p.piave.status === 'dry');
         if (card('grid')) card('grid').classList.toggle('exporting', !!p.grid.exporting);
