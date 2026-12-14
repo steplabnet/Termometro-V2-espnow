@@ -1686,8 +1686,11 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       </a>
     </div>
 
-    <!-- 4. Produzione Fotovoltaico (Shelly Pro EM-50, canale em1:1) -->
-    <div class="card border-power <?php echo $p['pv']['night'] ? 'night-mode' : ''; ?>" data-card="pv">
+    <!-- 4. Produzione Fotovoltaico (Shelly Pro EM-50, canale em1:1).
+         Nascosta mentre la produzione e' 0 (notte, sotto PV_ZERO_THRESHOLD):
+         il poller la rimostra appena riparte (pvZero nello script). -->
+    <div class="card border-power <?php echo $p['pv']['night'] ? 'night-mode' : ''; ?>" data-card="pv"
+      style="<?php echo showStyle(!(is_numeric($p['pv']['val']) && (float) $p['pv']['val'] == 0)); ?>">
       <a href="<?php echo $p['pv']['link']; ?>" data-live-href="pv.link">
 
         <!-- Day icon: solar panel + lightning -->
@@ -2971,7 +2974,13 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
           var c = card(pair[0]);
           if (c) c.classList.toggle('freezing', !!pair[1]);
         });
-        if (card('pv')) card('pv').classList.toggle('night-mode', !!p.pv.night);
+        if (card('pv')) {
+          card('pv').classList.toggle('night-mode', !!p.pv.night);
+          // Hidden while production is exactly 0; a missing / non-numeric
+          // value keeps it visible, so a dead meter still shows its "--".
+          var pvZero = String(p.pv.val).trim() !== '' && Number(p.pv.val) === 0;
+          card('pv').style.display = pvZero ? 'none' : '';
+        }
         if (card('piave')) card('piave').classList.toggle('river-dry', p.piave.status === 'dry');
         if (card('grid')) card('grid').classList.toggle('exporting', !!p.grid.exporting);
         if (card('prelievo')) card('prelievo').classList.toggle('drawing', !!p.prelievo.drawing);
