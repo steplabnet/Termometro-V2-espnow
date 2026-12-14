@@ -11,6 +11,9 @@ declare(strict_types=1);
 // (bot=1), and bursts of identical one-second visits (>= 5 with the same
 // page, device and browser in 10 min, no referrer) -- the same suspect rule
 // as steplab.net's live dashboard: bots that do run JavaScript.
+//
+// While open, the page re-fetches itself every few seconds and swaps the
+// [data-live] blocks and the chart data in place (no reload).
 
 date_default_timezone_set('Europe/Rome');
 require_once __DIR__ . '/visite_lib.php';
@@ -63,7 +66,7 @@ $rangeFrom = $today0 - ($range - 1) * 86400;
 $rows = [];
 $error = null;
 $res = $link instanceof mysqli ? @$link->query(
-  'SELECT ts, visitor, page, referrer, device, browser, os, last_ts, src, bot FROM visite WHERE ts >= ' . (int) $from . ' ORDER BY ts'
+  'SELECT ts, visitor, page, referrer, device, browser, os, last_ts, src, bot, country FROM visite WHERE ts >= ' . (int) $from . ' ORDER BY ts'
 ) : false;
 if ($res) {
   while ($r = $res->fetch_assoc()) {
@@ -88,7 +91,7 @@ function sessions(array $rows): array
       $open[$r['visitor']] = count($out);
       $out[] = ['start' => $r['ts'], 'end' => $r['last_ts'], 'visitor' => $r['visitor'], 'pages' => [$r['page']],
         'rows' => [$idx], 'device' => $r['device'], 'os' => $r['os'], 'browser' => $r['browser'],
-        'ref' => $r['referrer'], 'src' => $r['src']];
+        'ref' => $r['referrer'], 'src' => $r['src'], 'country' => $r['country']];
     }
   }
   return $out;
@@ -100,7 +103,7 @@ foreach ($rows as $idx => $r) if ($r['bot']) $hidden[$idx] = 1;
 $bucket = [];
 foreach (sessions($rows) as $s) {
   if (count($s['rows']) !== 1 || $s['end'] - $s['start'] > 5 || $s['ref'] !== '' || $s['src'] !== 'js') continue;
-  $bucket[$s['pages'][0] . '|' . $s['device'] . '|' . $s['browser'] . '|' . intdiv($s['start'], 600)][] = $s['rows'][0];
+  $bucket[$s['pages'][0] . '|' . $s['country'] . '|' . $s['device'] . '|' . $s['browser'] . '|' . intdiv($s['start'], 600)][] = $s['rows'][0];
 }
 foreach ($bucket as $ids) if (count($ids) >= 5) foreach ($ids as $idx) $hidden[$idx] = 1;
 $hiddenVisitors = count(array_unique(array_map(static fn($i) => $rows[$i]['visitor'], array_keys($hidden))));
@@ -130,7 +133,7 @@ $inRange = array_values(array_filter($rows, static fn($r) => $r['ts'] >= $rangeF
 
 $days = [];   // Y-m-d => [views, visitors set]
 for ($t = $rangeFrom; $t <= $now; $t += 86400) $days[date('Y-m-d', $t)] = [0, []];
-$pages = []; $refs = []; $dev = []; $brw = []; $oss = []; $hours = array_fill(0, 24, 0);
+$pages = []; $refs = []; $dev = []; $brw = []; $oss = []; $ctr = []; $hours = array_fill(0, 24, 0);
 foreach ($inRange as $r) {
   $d = date('Y-m-d', $r['ts']);
   if (isset($days[$d])) { $days[$d][0]++; $days[$d][1][$r['visitor']] = 1; }
@@ -147,6 +150,7 @@ foreach ($inRange as $r) {
   $dev[$r['device']][$r['visitor']] = 1;
   $brw[$r['browser']][$r['visitor']] = 1;
   $oss[$r['os']][$r['visitor']] = 1;
+  $ctr[$r['country']][$r['visitor']] = 1;
   $hours[(int) date('G', $r['ts'])]++;
 }
 uasort($pages, static fn($a, $b) => $b['v'] <=> $a['v']);
@@ -156,6 +160,9 @@ $countSort = static function (array $a): array {
   return $a;
 };
 $refs = $countSort($refs); $dev = $countSort($dev); $brw = $countSort($brw); $oss = $countSort($oss);
+$ctr = $countSort($ctr);
+$ctrNames = [];
+foreach (array_keys($ctr) as $cc) $ctrNames[$cc] = visite_flag((string) $cc) . ' ' . visite_country_name((string) $cc);
 $rangeVisitors = count(array_unique(array_column($inRange, 'visitor')));
 
 // ── Ultime visite ──────────────────────────────────────────────────────
@@ -196,7 +203,6 @@ function ago(int $t, int $now, int $today0): string
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="robots" content="noindex, nofollow">
-  <meta http-equiv="refresh" content="60">
   <meta name="theme-color" content="#f9f9ff">
   <title>Visite · Stazione Meteo Cesana</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -345,19 +351,19 @@ function ago(int $t, int $now, int $today0): string
       <div class="card"><p class="empty"><?php echo h($error); ?></p></div>
     <?php endif; ?>
 
-    <section class="card online">
+    <section class="card online" id="l-online" data-live>
       <h2><span class="dot<?php echo $online ? ' on' : ''; ?>"></span> Online adesso · <?php echo count($online); ?></h2>
       <?php if (!$online): ?>
         <p class="empty">Nessuno in questo momento.</p>
       <?php else: foreach ($online as $o): ?>
         <div class="online-row">
-          <span><?php echo DEV_ICON[$o['device']] ?? ''; ?> <?php echo h(pageName($o['page'])); ?></span>
+          <span><?php echo visite_flag($o['country']); ?> <?php echo DEV_ICON[$o['device']] ?? ''; ?> <?php echo h(pageName($o['page'])); ?></span>
           <span class="visit-meta"><?php echo h($o['os'] . ' · ' . $o['browser']); ?> · da <?php echo dur($now - $o['ts']); ?></span>
         </div>
       <?php endforeach; endif; ?>
     </section>
 
-    <div class="kpis">
+    <div class="kpis" id="l-kpis" data-live>
       <?php foreach ($k as $label => $v): ?>
         <div class="kpi">
           <div class="kpi-label"><?php echo $label; ?></div>
@@ -379,7 +385,7 @@ function ago(int $t, int $now, int $today0): string
     </section>
 
     <div class="grid2">
-      <section class="card">
+      <section class="card" id="l-pages" data-live>
         <h2>Pagine più viste <small>· <?php echo RANGES[$range]; ?></small></h2>
         <?php if ($pages): ?>
           <table>
@@ -394,14 +400,16 @@ function ago(int $t, int $now, int $today0): string
         <?php else: ?><p class="empty">Nessuna visita</p><?php endif; ?>
       </section>
 
-      <section class="card">
+      <section class="card" id="l-refs" data-live>
         <h2>Provenienza <small>· visitatori</small></h2>
         <?php echo bars($refs, $rangeVisitors); ?>
+        <h2 style="margin-top:14px">Nazioni <small>· visitatori</small></h2>
+        <?php echo bars($ctr, $rangeVisitors, $ctrNames); ?>
       </section>
     </div>
 
     <div class="grid2">
-      <section class="card">
+      <section class="card" id="l-dev" data-live>
         <h2>Dispositivi</h2>
         <?php echo bars($dev, $rangeVisitors, DEV_NAME); ?>
         <h2 style="margin-top:14px">Sistema</h2>
@@ -416,13 +424,13 @@ function ago(int $t, int $now, int $today0): string
       </section>
     </div>
 
-    <section class="card">
+    <section class="card" id="l-visits" data-live>
       <h2>Ultime visite</h2>
       <?php if (!$sessions): ?><p class="empty">Nessuna visita</p><?php endif; ?>
       <?php foreach ($sessions as $s): ?>
         <div class="visit">
           <div class="visit-head">
-            <span><?php echo DEV_ICON[$s['device']] ?? ''; ?> <b><?php echo ago($s['start'], $now, $today0); ?></b>
+            <span><?php echo visite_flag($s['country']); ?> <?php echo DEV_ICON[$s['device']] ?? ''; ?> <b><?php echo ago($s['start'], $now, $today0); ?></b>
               <?php if ($s['end'] > $s['start']): ?><span class="visit-meta"> · <?php echo dur($s['end'] - $s['start']); ?></span><?php endif; ?></span>
             <span class="visit-meta"><?php echo h($s['os'] . ' · ' . $s['browser']); ?> <span class="who">#<?php echo substr($s['visitor'], 0, 4); ?></span></span>
           </div>
@@ -444,10 +452,12 @@ function ago(int $t, int $now, int $today0): string
       <?php endforeach; ?>
     </section>
 
-    <p class="note">
+    <p class="note" id="l-note" data-live>
       Contati solo i browser che eseguono la pagina (come su steplab.net): i bot che scaricano l'HTML non arrivano qui.
       Nessun cookie e nessun indirizzo IP salvato (un visitatore è un codice anonimo).
-      Prima del <?php echo date('j/n', VISITE_JS_SINCE); ?> i dati vengono dai log del server.<br>
+      Prima del <?php echo date('j/n', VISITE_JS_SINCE); ?> i dati vengono dai log del server.
+      Nazione da <a href="https://db-ip.com" rel="noopener">IP Geolocation by DB-IP</a> (CC BY 4.0).
+      Aggiornata in tempo reale.<br>
       <?php if ($showAll): ?>
         <a href="<?php echo h('?r=' . $range); ?>">Nascondi i non verificati</a>
       <?php elseif ($hiddenVisitors): ?>
@@ -456,16 +466,20 @@ function ago(int $t, int $now, int $today0): string
     </p>
   </div>
 
+  <script type="application/json" id="chart-data"><?php echo json_encode([
+    'days' => array_map(static fn($d, $v) => ['d' => $d, 'views' => $v[0], 'visitors' => count($v[1])], array_keys($days), $days),
+    'hours' => $hours,
+  ], JSON_HEX_TAG | JSON_HEX_AMP); ?></script>
   <script>
     (function () {
-      var days = <?php echo json_encode(array_map(static fn($d, $v) => ['d' => $d, 'views' => $v[0], 'visitors' => count($v[1])], array_keys($days), $days)); ?>;
-      var hours = <?php echo json_encode($hours); ?>;
+      var cd = JSON.parse(document.getElementById('chart-data').textContent);
+      var days = cd.days, hours = cd.hours;
       var grid = { color: 'rgba(196,198,208,.45)' }, tick = { color: '#44474e' };
       var dayLabel = function (s) {
         var p = s.split('-'), d = new Date(+p[0], +p[1] - 1, +p[2]);
         return d.toLocaleDateString('it-IT', days.length > 31 ? { day: 'numeric', month: 'numeric' } : { weekday: 'short', day: 'numeric' });
       };
-      new Chart(document.getElementById('c-days'), {
+      var cDays = new Chart(document.getElementById('c-days'), {
         data: {
           labels: days.map(function (x) { return dayLabel(x.d); }),
           datasets: [
@@ -480,7 +494,7 @@ function ago(int $t, int $now, int $today0): string
           scales: { x: { grid: { display: false }, ticks: Object.assign({ maxRotation: 0, autoSkipPadding: 8 }, tick) }, y: { beginAtZero: true, grid: grid, ticks: Object.assign({ precision: 0 }, tick) } }
         }
       });
-      new Chart(document.getElementById('c-hours'), {
+      var cHours = new Chart(document.getElementById('c-hours'), {
         type: 'bar',
         data: { labels: hours.map(function (_, i) { return i; }), datasets: [{ data: hours, backgroundColor: '#415f91', borderRadius: 3 }] },
         options: {
@@ -489,6 +503,36 @@ function ago(int $t, int $now, int $today0): string
           scales: { x: { grid: { display: false }, ticks: Object.assign({ maxRotation: 0, autoSkip: true, autoSkipPadding: 4 }, tick) }, y: { beginAtZero: true, grid: grid, ticks: Object.assign({ precision: 0 }, tick) } }
         }
       });
+
+      // Live: re-fetch this page and swap the [data-live] blocks and chart data.
+      var LIVE_MS = 5000, busy = false;
+      function refresh() {
+        if (busy || document.hidden) return;
+        busy = true;
+        fetch(location.href, { cache: 'no-store', credentials: 'same-origin' })
+          .then(function (r) { return r.ok ? r.text() : Promise.reject(r.status); })
+          .then(function (html) {
+            var doc = new DOMParser().parseFromString(html, 'text/html');
+            document.querySelectorAll('[data-live]').forEach(function (el) {
+              var nu = doc.getElementById(el.id);
+              if (nu && nu.innerHTML !== el.innerHTML) el.innerHTML = nu.innerHTML;
+            });
+            var nd = doc.getElementById('chart-data');
+            if (nd) {
+              var d = JSON.parse(nd.textContent);
+              cDays.data.labels = d.days.map(function (x) { return dayLabel(x.d); });
+              cDays.data.datasets[0].data = d.days.map(function (x) { return x.views; });
+              cDays.data.datasets[1].data = d.days.map(function (x) { return x.visitors; });
+              cDays.update('none');
+              cHours.data.datasets[0].data = d.hours;
+              cHours.update('none');
+            }
+          })
+          .catch(function () {})
+          .then(function () { busy = false; });
+      }
+      setInterval(refresh, LIVE_MS);
+      document.addEventListener('visibilitychange', refresh);
     })();
   </script>
 </body>

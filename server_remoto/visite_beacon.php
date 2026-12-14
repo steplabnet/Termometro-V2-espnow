@@ -47,10 +47,11 @@ if ($e === 'pv') {
   visite_schema($db);
   $ref = visite_referrer(substr((string) ($_POST['r'] ?? ''), 0, 500));
   $dev = visite_device($ua); $brw = visite_browser($ua); $os = visite_os($ua);
-  $st = $db->prepare("INSERT IGNORE INTO visite (ts, visitor, page, referrer, device, browser, os, pv, last_ts, src)
-    VALUES (?,?,?,?,?,?,?,?,?,'js')");
+  $cc = visite_country($ip);
+  $st = $db->prepare("INSERT IGNORE INTO visite (ts, visitor, page, referrer, device, browser, os, pv, last_ts, src, country)
+    VALUES (?,?,?,?,?,?,?,?,?,'js',?)");
   if ($st) {
-    $st->bind_param('isssssssi', $now, $visitor, $page, $ref, $dev, $brw, $os, $pv, $now);
+    $st->bind_param('isssssssis', $now, $visitor, $page, $ref, $dev, $brw, $os, $pv, $now, $cc);
     $st->execute();
   }
 } elseif ($e === 'hb' || $e === 'bye') {

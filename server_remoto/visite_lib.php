@@ -15,6 +15,11 @@ declare(strict_types=1);
  * Rows with src='log' were imported once from the Apache log (2026-11-30 ..
  * 2026-12-14) before the beacon existed; bot=1 marks those whose browser never
  * ran the page's script.
+ *
+ * Country: looked up once per page view from the IP in DB-IP's free
+ * "IP to Country Lite" database (CC BY 4.0, credited on visite.php), kept
+ * outside the docroot and refreshed monthly by geoip_update.sh. The IP
+ * itself is still never stored.
  */
 
 const VISITE_PAGES = [
@@ -25,6 +30,8 @@ const VISITE_PAGES = [
 const VISITE_KEEP_QUERY = ['var', 'd'];
 const VISITE_HOST = 'cesana.steplab.net';
 // When the beacon replaced the log import (shown on the stats page).
+// DB-IP country database (MaxMind DB format), see geoip_update.sh.
+const VISITE_GEO_DB = '/home/meteo/geo/dbip-country-lite.mmdb';
 const VISITE_JS_SINCE = 1797289200;   // 2026-12-15 00:00 Europe/Rome
 
 const VISITE_BOT_RE = '~bot|crawl|spider|slurp|curl|wget|python|go-http|java/|httpclient|okhttp|axios|node-fetch'
@@ -117,6 +124,161 @@ function visite_referrer(string $ref): string
   return substr(preg_replace('~^www\.~', '', $host), 0, 100);
 }
 
+/** ISO country code ('IT') of an IPv4/IPv6 address, '' if unknown. */
+function visite_country(string $ip): string
+{
+  static $geo = null;
+  $bin = @inet_pton($ip);
+  if ($bin === false) return '';
+  try {
+    $geo ??= new VisiteGeo(VISITE_GEO_DB);
+    $rec = $geo->lookup($bin);
+  } catch (Throwable) {
+    return '';
+  }
+  $cc = strtoupper((string) ($rec['country']['iso_code'] ?? ''));
+  return preg_match('~^[A-Z]{2}$~', $cc) ? $cc : '';
+}
+
+/** "IT" -> "🇮🇹" (two regional-indicator letters). */
+function visite_flag(string $cc): string
+{
+  if (!preg_match('~^[A-Z]{2}$~', $cc)) return '🏳️';
+  return mb_chr(0x1F1E6 + ord($cc[0]) - 65) . mb_chr(0x1F1E6 + ord($cc[1]) - 65);
+}
+
+function visite_country_name(string $cc): string
+{
+  if ($cc === '') return 'Sconosciuta';
+  if (class_exists('Locale')) {
+    $n = Locale::getDisplayRegion('-' . $cc, 'it');
+    if ($n !== '' && $n !== $cc) return mb_strtoupper(mb_substr($n, 0, 1)) . mb_substr($n, 1);
+  }
+  return $cc;
+}
+
+/**
+ * Minimal MaxMind DB reader (the format DB-IP ships), enough for one lookup
+ * per request: seeks in the file, never loads it whole. Spec:
+ * https://maxmind.github.io/MaxMind-DB/
+ */
+final class VisiteGeo
+{
+  private $fh;
+  private int $nodes;
+  private int $recBits;
+  private int $treeSize;
+  private int $ipVersion;
+  private int $dataBase = 0;   // file offset that data pointers are relative to
+
+  public function __construct(string $file)
+  {
+    $fh = @fopen($file, 'rb');
+    if (!$fh) throw new RuntimeException('no geo db');
+    $this->fh = $fh;
+    $size = fstat($fh)['size'];
+    $tail = min($size, 128 * 1024);
+    fseek($fh, $size - $tail);
+    $buf = fread($fh, $tail);
+    $at = strrpos($buf, "\xAB\xCD\xEFMaxMind.com");
+    if ($at === false) throw new RuntimeException('bad geo db');
+    $this->dataBase = $size - $tail + $at + 14;
+    $meta = $this->decode($this->dataBase)[0];
+    $this->nodes = (int) $meta['node_count'];
+    $this->recBits = (int) $meta['record_size'];
+    $this->ipVersion = (int) $meta['ip_version'];
+    $this->treeSize = intdiv($this->recBits * 2, 8) * $this->nodes;
+    $this->dataBase = $this->treeSize + 16;
+  }
+
+  public function lookup(string $bin): ?array
+  {
+    $bits = strlen($bin) * 8;
+    $node = 0;
+    if ($bits === 32 && $this->ipVersion === 6) {   // IPv4 lives under ::/96
+      for ($i = 0; $i < 96 && $node < $this->nodes; $i++) $node = $this->record($node, 0);
+    }
+    for ($i = 0; $i < $bits && $node < $this->nodes; $i++) {
+      $node = $this->record($node, (ord($bin[$i >> 3]) >> (7 - ($i & 7))) & 1);
+    }
+    if ($node <= $this->nodes) return null;   // == nodes: not in the db
+    $v = $this->decode($this->treeSize + $node - $this->nodes)[0];
+    return is_array($v) ? $v : null;
+  }
+
+  private function record(int $node, int $right): int
+  {
+    $len = intdiv($this->recBits * 2, 8);
+    $b = $this->read($node * $len, $len);
+    return match ($this->recBits) {
+      24 => $right ? $this->uint(substr($b, 3, 3)) : $this->uint(substr($b, 0, 3)),
+      28 => $right ? ((ord($b[3]) & 0x0F) << 24) | $this->uint(substr($b, 4, 3))
+                   : ((ord($b[3]) & 0xF0) << 20) | $this->uint(substr($b, 0, 3)),
+      32 => $right ? $this->uint(substr($b, 4, 4)) : $this->uint(substr($b, 0, 4)),
+      default => throw new RuntimeException('record size'),
+    };
+  }
+
+  private function read(int $off, int $len): string
+  {
+    if ($len === 0) return '';
+    fseek($this->fh, $off);
+    $b = fread($this->fh, $len);
+    if ($b === false || strlen($b) !== $len) throw new RuntimeException('short read');
+    return $b;
+  }
+
+  private function uint(string $b): int
+  {
+    $n = 0;
+    for ($i = 0, $l = strlen($b); $i < $l; $i++) $n = ($n << 8) | ord($b[$i]);
+    return $n;
+  }
+
+  /** Value at file offset $off: [value, offset after it]. */
+  private function decode(int $off): array
+  {
+    $ctrl = ord($this->read($off++, 1));
+    $type = $ctrl >> 5;
+    if ($type === 1) {   // pointer, relative to the data section
+      $ss = ($ctrl >> 3) & 3; $v = $ctrl & 7;
+      $p = match ($ss) {
+        0 => ($v << 8) | $this->uint($this->read($off, 1)),
+        1 => (($v << 16) | $this->uint($this->read($off, 2))) + 2048,
+        2 => (($v << 24) | $this->uint($this->read($off, 3))) + 526336,
+        3 => $this->uint($this->read($off, 4)),
+      };
+      return [$this->decode($this->dataBase + $p)[0], $off + $ss + 1];
+    }
+    if ($type === 0) $type = 7 + ord($this->read($off++, 1));
+    $size = $ctrl & 0x1F;
+    if ($size >= 29) {
+      $n = $size - 28;
+      $size = [29, 285, 65821][$n - 1] + $this->uint($this->read($off, $n));
+      $off += $n;
+    }
+    switch ($type) {
+      case 2: case 4: return [$this->read($off, $size), $off + $size];
+      case 3: return [unpack('E', $this->read($off, 8))[1], $off + 8];
+      case 15: return [unpack('G', $this->read($off, 4))[1], $off + 4];
+      case 5: case 6: case 8: case 9: case 10: return [$this->uint($this->read($off, $size)), $off + $size];
+      case 14: return [$size !== 0, $off];
+      case 7:
+        $m = [];
+        for ($i = 0; $i < $size; $i++) {
+          [$k, $off] = $this->decode($off);
+          [$m[$k], $off] = $this->decode($off);
+        }
+        return [$m, $off];
+      case 11:
+        $a = [];
+        for ($i = 0; $i < $size; $i++) [$a[], $off] = $this->decode($off);
+        return [$a, $off];
+    }
+    throw new RuntimeException('geo type ' . $type);
+  }
+}
+
 /** Columns added for the beacon; idempotent, cheap (SHOW COLUMNS). */
 function visite_schema(mysqli $db): void
 {
@@ -139,4 +301,5 @@ function visite_schema(mysqli $db): void
   if (!isset($cols['last_ts'])) $db->query("ALTER TABLE visite ADD COLUMN last_ts INT UNSIGNED NOT NULL DEFAULT 0, ADD KEY k_last (last_ts)");
   if (!isset($cols['src'])) $db->query("ALTER TABLE visite ADD COLUMN src VARCHAR(3) NOT NULL DEFAULT 'log'");
   if (!isset($cols['bot'])) $db->query("ALTER TABLE visite ADD COLUMN bot TINYINT NOT NULL DEFAULT 0");
+  if (!isset($cols['country'])) $db->query("ALTER TABLE visite ADD COLUMN country CHAR(2) NOT NULL DEFAULT ''");
 }
