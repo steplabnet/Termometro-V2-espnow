@@ -55,9 +55,12 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#f1f5f9">
+  <meta name="theme-color" media="(max-width: 600px)" content="#f9f9ff">
   <title>Dashboard Meteo Cesana</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <!-- Material 3 phone layout only: the font is fetched only where a rule uses it. -->
+  <link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wght@8..144,400..700&display=swap" rel="stylesheet">
   <style>
     :root {
       --bg-color: #f1f5f9;
@@ -1247,6 +1250,268 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
 
       .hourly-legend { gap: 6px 12px; font-size: 0.72rem; }
     }
+
+    /* ── Material 3 (telefono) ───────────────────────────────────────────
+       Sopra i 600 px la pagina resta com'e'. Sotto, lo stesso markup prende
+       il linguaggio Material 3: token colore della baseline (seed blu),
+       Roboto Flex, card "filled" senza bordo colorato e tinte del proprio
+       colore (lo stato -- scarica, prelievo, export, Piave secco -- cambia la
+       tinta come prima cambiava il bordo), top app bar che si colora quando
+       la pagina scorre, orologi in un assist chip, state layer al tocco.
+       --c e' il colore di categoria di ogni card: definito qui accanto alle
+       classi border-* esistenti, lo usa solo il blocco del telefono. */
+    .card { --c: var(--text-muted); }
+    .border-temp { --c: var(--accent-red); }
+    .border-pres, .border-house, .border-stats, .border-inizio, .border-quadro { --c: var(--accent-purple); }
+    .border-rain, .border-sky, .border-water, .border-grid { --c: var(--accent-blue); }
+    .border-power { --c: var(--accent-orange); }
+    .border-humi, .border-multi, .border-casabatt { --c: var(--accent-teal); }
+    .border-energy { --c: var(--accent-yellow); }
+    .border-draw, .border-batt, .border-grid.exporting { --c: var(--accent-green); }
+    .border-draw.drawing { --c: var(--accent-red); }
+    .border-batt.discharging { --c: var(--accent-orange); }
+    .river-dry { --c: var(--accent-dry); }
+
+    @media (max-width: 600px) {
+      :root {
+        --md-primary: #415f91;
+        --md-on-primary: #ffffff;
+        --md-primary-container: #d6e3ff;
+        --md-secondary-container: #dae2f9;
+        --md-on-secondary-container: #3e4759;
+        --md-surface: #f9f9ff;
+        --md-surface-container-lowest: #ffffff;
+        --md-surface-container-low: #f3f3fa;
+        --md-surface-container: #ededf4;
+        --md-surface-container-high: #e7e8ee;
+        --md-surface-container-highest: #e2e2e9;
+        --md-on-surface: #191c20;
+        --md-on-surface-variant: #44474e;
+        --md-outline: #74777f;
+        --md-outline-variant: #c4c6d0;
+        --md-easing: cubic-bezier(0.2, 0, 0, 1);
+
+        /* Le variabili che il resto del foglio gia' usa, rimappate sui token:
+           cosi' divisori, testi secondari e tracce seguono senza toccarli. */
+        --bg-color: var(--md-surface);
+        --card-bg: var(--md-surface-container-lowest);
+        --text-main: var(--md-on-surface);
+        --text-muted: var(--md-on-surface-variant);
+        --text-faint: var(--md-outline);
+        --line: var(--md-outline-variant);
+        --track: var(--md-surface-container-highest);
+        --card-border: transparent;
+        --radius: 16px;
+        --gap: 10px;
+      }
+
+      body {
+        font-family: 'Roboto Flex', Roboto, system-ui, sans-serif;
+        font-feature-settings: normal;
+        background: var(--md-surface);
+        padding: 0 12px 24px;
+        padding-left: max(12px, env(safe-area-inset-left));
+        padding-right: max(12px, env(safe-area-inset-right));
+      }
+
+      /* Top app bar: superficie piena, titolo title-large a sinistra, chip
+         sotto. Diventa surface-container quando il contenuto ci scorre sotto
+         (classe .scrolled dallo script in fondo). */
+      header {
+        justify-content: flex-start;
+        text-align: left;
+        gap: 6px;
+        margin: 0 -12px 12px;
+        padding: 12px 16px 10px;
+        padding-top: max(12px, env(safe-area-inset-top));
+        background: var(--md-surface);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+        border-bottom: 0;
+        transition: background-color 0.25s var(--md-easing), box-shadow 0.25s var(--md-easing);
+      }
+
+      header.scrolled {
+        background: var(--md-surface-container);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+      }
+
+      header h1 {
+        font-size: 1.375rem;      /* title-large 22/28 */
+        line-height: 1.75rem;
+        font-weight: 400;
+        letter-spacing: 0;
+        width: 100%;
+      }
+
+      /* Assist chip: 32 px, angoli 8 px, contorno outline-variant. */
+      .header-meta {
+        height: 32px;
+        padding: 0 12px 0 10px;
+        gap: 6px;
+        border-radius: 8px;
+        background: transparent;
+        border: 1px solid var(--md-outline-variant);
+        box-shadow: none;
+        font-size: 0.875rem;      /* label-large */
+        font-weight: 500;
+        letter-spacing: 0.006em;
+        color: var(--md-on-surface-variant);
+      }
+
+      .header-meta .meta-label {
+        font-size: 0.75rem;
+        font-weight: 500;
+        text-transform: none;
+        letter-spacing: 0.03em;
+      }
+
+      /* Card "filled": niente ombra ne' bordo, la tinta del proprio colore
+         sulla superficie. Il bordo alto colorato del desktop qui non c'e'. */
+      .card {
+        border: 0;
+        box-shadow: none;
+        background: color-mix(in srgb, var(--c) 7%, var(--md-surface-container-lowest));
+        transition: background-color 0.3s var(--md-easing);
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      /* State layer al tocco: on-surface al 10 %, sopra la tinta. */
+      .card::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        background: var(--md-on-surface);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.15s var(--md-easing);
+      }
+
+      .card:active::after { opacity: 0.1; }
+      .card > a:active { opacity: 1; }
+
+      /* Icona in un contenitore tonale tondo, del colore della card. */
+      .card-icon {
+        border-radius: 50%;
+        background: color-mix(in srgb, currentColor 16%, transparent);
+      }
+
+      .card-label {
+        font-size: 0.75rem;       /* label-medium */
+        font-weight: 500;
+        text-transform: none;
+        letter-spacing: 0.03em;
+        color: var(--md-on-surface-variant);
+      }
+
+      /* Numeri: display/headline, peso regolare come vuole M3. */
+      .card-value {
+        font-weight: 400;
+        letter-spacing: -0.01em;
+      }
+
+      .card-unit {
+        font-weight: 500;
+        color: var(--md-on-surface-variant);
+      }
+
+      .minmax-label, .rain-when {
+        font-size: 0.6875rem;     /* label-small */
+        font-weight: 500;
+        text-transform: none;
+        letter-spacing: 0.03em;
+      }
+
+      .minmax-val { font-weight: 500; }
+
+      .minmax-row, .rain-row {
+        border-top-color: color-mix(in srgb, var(--md-outline-variant) 70%, transparent);
+      }
+
+      .minmax-item + .minmax-item {
+        border-left-color: color-mix(in srgb, var(--md-outline-variant) 70%, transparent);
+      }
+
+      /* Intestazioni di sezione delle griglie di valori: label-large primary. */
+      .diag-group {
+        font-size: 0.8125rem;
+        font-weight: 500;
+        text-transform: none;
+        letter-spacing: 0.01em;
+        color: var(--md-primary);
+        margin: 14px 0 4px;
+      }
+
+      .diag-rows { gap: 4px 12px; }
+      .diag-rows .v { font-weight: 500; }
+
+      .flow-state {
+        font-weight: 500;
+        text-transform: none;
+        letter-spacing: 0.01em;
+      }
+
+      /* Linear progress M3: traccia tonale, segmenti separati da un varco. */
+      .batt-bar, .mix-bar {
+        height: 6px;
+        background: var(--md-secondary-container);
+      }
+
+      .mix-bar { gap: 3px; background: transparent; }
+      .mix-seg { border-radius: 999px; }
+      .mix-seg[style*="width:0%"], .mix-seg[style*="width: 0%"] { display: none; }
+
+      .mix-legend { font-weight: 500; }
+
+      /* "Altri grafici": filled tonal button, 40 px. */
+      .hourly-more a {
+        display: inline-flex;
+        width: auto;
+        flex-direction: row;
+        justify-content: center;
+        align-items: center;
+        height: 40px;
+        padding: 0 24px;
+        border: 0;
+        border-radius: 20px;
+        background: var(--md-secondary-container);
+        color: var(--md-on-secondary-container);
+        font-size: 0.875rem;
+        font-weight: 500;
+        letter-spacing: 0.006em;
+      }
+
+      .hourly-totals-title {
+        font-size: 0.875rem;      /* title-small */
+        font-weight: 500;
+        color: var(--md-on-surface);
+      }
+
+      /* La nota sotto i totali (stesso class, peso 400 inline): body-small. */
+      .hourly-totals-title[style*="font-weight:400"] {
+        font-size: 0.75rem;
+        color: var(--md-on-surface-variant);
+      }
+
+      .load-list { font-weight: 500; }
+      .load-best { border-top: 1px solid var(--md-outline-variant); }
+      .load-best-head { font-weight: 500; text-transform: none; font-size: 0.75rem; letter-spacing: 0.03em; }
+      .fc-row.fc-today { font-weight: 600; }
+
+      .pulse { animation-name: pulse-blink-m3; }
+
+      @keyframes pulse-blink-m3 {
+        0%, 25%, 55%, 85%, 100% { background: transparent; }
+        8%, 40%, 70% { background: color-mix(in srgb, var(--md-primary) 22%, transparent); }
+      }
+
+      footer {
+        font-size: 0.75rem;       /* body-small */
+        color: var(--md-on-surface-variant);
+        margin-top: 28px;
+      }
+    }
   </style>
 </head>
 
@@ -2274,6 +2539,21 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
     &copy; <?php echo date("Y"); ?> Cesana Beach | Alt: 264m slm | Powered by Steplab
   </footer>
 
+  <script>
+    // Material 3 top app bar (phone CSS): surface-container once content
+    // scrolls under it. Harmless on desktop, where .scrolled has no rule.
+    (function () {
+      var h = document.querySelector('header');
+      if (!h) return;
+      var on = false;
+      function upd() {
+        var s = window.scrollY > 4;
+        if (s !== on) { on = s; h.classList.toggle('scrolled', s); }
+      }
+      window.addEventListener('scroll', upd, { passive: true });
+      upd();
+    })();
+  </script>
   <script>
     /**
      * Live refresh: long-poll live.php with the revision we are showing and
