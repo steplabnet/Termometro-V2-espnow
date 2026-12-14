@@ -1271,6 +1271,7 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
     .border-draw.drawing { --c: var(--accent-red); }
     .border-batt.discharging { --c: var(--accent-orange); }
     .river-dry { --c: var(--accent-dry); }
+    .card.freezing { --c: var(--accent-ice); }
 
     @media (max-width: 600px) {
       :root {
@@ -1414,6 +1415,25 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       .card-unit {
         font-weight: 500;
         color: var(--md-on-surface-variant);
+      }
+
+      /* Le temperature attuali sono il dato che si cerca per primo: display-
+         small (40 px), le piu' grandi della pagina. La regola del telefono
+         piu' sopra le aveva ridotte a 1.15rem per Sole/Ombra. In mezza
+         larghezza "-12.5 °C" ci sta ancora (~125 px su ~158 utili a 360 px). */
+      .card[data-card="tempSole"] .card-value,
+      .card[data-card="tempOmbra"] .card-value,
+      .card[data-card="tempInterno"] .card-value {
+        font-size: 2.5rem;
+        font-weight: 500;
+        letter-spacing: -0.02em;
+        margin: 2px 0 4px;
+      }
+
+      .card[data-card="tempSole"] .card-unit,
+      .card[data-card="tempOmbra"] .card-unit,
+      .card[data-card="tempInterno"] .card-unit {
+        font-size: 1rem;
       }
 
       .minmax-label, .rain-when {
