@@ -1,17 +1,27 @@
 <?php
 declare(strict_types=1);
 
-// Visite: who opens the site and which pages. Rows come from
-// visite_collect.php (root cron, from Apache's access log, every 10 min); no
-// IP is stored, a visitor is a hash. Password-protected by Apache (.htaccess
-// <Files "visite.php">), so nothing here checks a login.
+// Visite: who opens the site and which pages. Rows come from the visite.js
+// beacon (visite_beacon.php, see visite_lib.php), plus a one-off import of the
+// Apache log before the beacon existed. No IP is stored, a visitor is a hash.
+// Password-protected by Apache (.htaccess <Files "visite.php">), so nothing
+// here checks a login.
+//
+// Hidden unless ?all=1: imported log rows whose browser never ran the page
+// (bot=1), and bursts of identical one-second visits (>= 5 with the same
+// page, device and browser in 10 min, no referrer) -- the same suspect rule
+// as steplab.net's live dashboard: bots that do run JavaScript.
 
 date_default_timezone_set('Europe/Rome');
-require_once 'connessione.php';   // $link
+require_once __DIR__ . '/visite_lib.php';
+$link = visite_db();
 header('X-Robots-Tag: noindex, nofollow');
 
 const RANGES = [7 => '7 giorni', 30 => '30 giorni', 90 => '90 giorni'];
 const SESSION_GAP = 1800;   // s: a new visit after 30 min of silence
+const ONLINE = 75;
+const DEV_ICON = ['mobile' => '📱', 'tablet' => '📲', 'desktop' => '🖥️'];
+const DEV_NAME = ['mobile' => 'Telefono', 'tablet' => 'Tablet', 'desktop' => 'Computer'];          // s: heartbeat every 30 s, so seen in the last 75 s = online
 
 const PAGE_NAMES = [
   '/index.php' => 'Dashboard',
@@ -42,6 +52,8 @@ function h(string $s): string { return htmlspecialchars($s, ENT_QUOTES, 'UTF-8')
 
 $range = (int) ($_GET['r'] ?? 30);
 if (!isset(RANGES[$range])) $range = 30;
+$showAll = !empty($_GET['all']);
+$q = static fn(array $extra = []) => '?' . http_build_query(array_merge(['r' => $range] + ($showAll ? ['all' => 1] : []), $extra));
 
 $now = time();
 $today0 = strtotime('today', $now);
@@ -51,12 +63,53 @@ $rangeFrom = $today0 - ($range - 1) * 86400;
 $rows = [];
 $error = null;
 $res = $link instanceof mysqli ? @$link->query(
-  'SELECT ts, visitor, page, referrer, device, browser, os FROM visite WHERE ts >= ' . (int) $from . ' ORDER BY ts'
+  'SELECT ts, visitor, page, referrer, device, browser, os, last_ts, src, bot FROM visite WHERE ts >= ' . (int) $from . ' ORDER BY ts'
 ) : false;
 if ($res) {
-  while ($r = $res->fetch_assoc()) { $r['ts'] = (int) $r['ts']; $rows[] = $r; }
+  while ($r = $res->fetch_assoc()) {
+    $r['ts'] = (int) $r['ts']; $r['last_ts'] = max((int) $r['last_ts'], $r['ts']); $r['bot'] = (int) $r['bot'];
+    $rows[] = $r;
+  }
 } else {
-  $error = 'Tabella visite non disponibile (il raccoglitore non ha ancora girato?)';
+  $error = 'Tabella visite non disponibile';
+}
+
+/** Rows of the same visitor with gaps <= SESSION_GAP form one visit. */
+function sessions(array $rows): array
+{
+  $out = []; $open = [];
+  foreach ($rows as $idx => $r) {
+    $i = $open[$r['visitor']] ?? null;
+    if ($i !== null && $r['ts'] - $out[$i]['end'] <= SESSION_GAP) {
+      $out[$i]['end'] = max($out[$i]['end'], $r['last_ts']);
+      $out[$i]['pages'][] = $r['page'];
+      $out[$i]['rows'][] = $idx;
+    } else {
+      $open[$r['visitor']] = count($out);
+      $out[] = ['start' => $r['ts'], 'end' => $r['last_ts'], 'visitor' => $r['visitor'], 'pages' => [$r['page']],
+        'rows' => [$idx], 'device' => $r['device'], 'os' => $r['os'], 'browser' => $r['browser'],
+        'ref' => $r['referrer'], 'src' => $r['src']];
+    }
+  }
+  return $out;
+}
+
+// Suspects: unverified log rows, and bursts of identical one-second visits.
+$hidden = [];
+foreach ($rows as $idx => $r) if ($r['bot']) $hidden[$idx] = 1;
+$bucket = [];
+foreach (sessions($rows) as $s) {
+  if (count($s['rows']) !== 1 || $s['end'] - $s['start'] > 5 || $s['ref'] !== '' || $s['src'] !== 'js') continue;
+  $bucket[$s['pages'][0] . '|' . $s['device'] . '|' . $s['browser'] . '|' . intdiv($s['start'], 600)][] = $s['rows'][0];
+}
+foreach ($bucket as $ids) if (count($ids) >= 5) foreach ($ids as $idx) $hidden[$idx] = 1;
+$hiddenVisitors = count(array_unique(array_map(static fn($i) => $rows[$i]['visitor'], array_keys($hidden))));
+if (!$showAll) $rows = array_values(array_diff_key($rows, $hidden));
+
+// Online now: beacon rows whose last heartbeat is recent, newest per visitor.
+$online = [];
+foreach ($rows as $r) {
+  if ($r['src'] === 'js' && $r['last_ts'] >= $now - ONLINE) $online[$r['visitor']] = $r;
 }
 
 // ── KPI: oggi, 7, 30 giorni ──────────────────────────────────────────────
@@ -83,6 +136,10 @@ foreach ($inRange as $r) {
   if (isset($days[$d])) { $days[$d][0]++; $days[$d][1][$r['visitor']] = 1; }
   $pages[$r['page']]['v'] = ($pages[$r['page']]['v'] ?? 0) + 1;
   $pages[$r['page']]['u'][$r['visitor']] = 1;
+  if ($r['src'] === 'js') {   // time on page: only the beacon knows it
+    $pages[$r['page']]['t'] = ($pages[$r['page']]['t'] ?? 0) + ($r['last_ts'] - $r['ts']);
+    $pages[$r['page']]['n'] = ($pages[$r['page']]['n'] ?? 0) + 1;
+  }
   $ref = $r['referrer'];
   if ($ref === '' || $ref[0] !== '/') {   // internal navigation is not a source
     $refs[$ref === '' ? 'Diretto / app' : $ref][$r['visitor']] = 1;
@@ -101,24 +158,16 @@ $countSort = static function (array $a): array {
 $refs = $countSort($refs); $dev = $countSort($dev); $brw = $countSort($brw); $oss = $countSort($oss);
 $rangeVisitors = count(array_unique(array_column($inRange, 'visitor')));
 
-// ── Ultime visite: righe dello stesso visitatore entro 30 min = una visita ──
-$sessions = [];
-$open = [];   // visitor => index in $sessions
-foreach ($rows as $r) {
-  $i = $open[$r['visitor']] ?? null;
-  if ($i !== null && $r['ts'] - $sessions[$i]['end'] <= SESSION_GAP) {
-    $sessions[$i]['end'] = $r['ts'];
-    $sessions[$i]['pages'][] = $r['page'];
-  } else {
-    $open[$r['visitor']] = count($sessions);
-    $sessions[] = ['start' => $r['ts'], 'end' => $r['ts'], 'visitor' => $r['visitor'], 'pages' => [$r['page']],
-      'device' => $r['device'], 'os' => $r['os'], 'browser' => $r['browser'], 'ref' => $r['referrer']];
-  }
-}
-$sessions = array_slice(array_reverse($sessions), 0, 25);
+// ── Ultime visite ──────────────────────────────────────────────────────
+$sessions = array_slice(array_reverse(sessions($rows)), 0, 25);
 
-$devIcon = ['mobile' => '📱', 'tablet' => '📲', 'desktop' => '🖥️'];
-$devName = ['mobile' => 'Telefono', 'tablet' => 'Tablet', 'desktop' => 'Computer'];
+function dur(int $s): string
+{
+  if ($s < 60) return $s . ' s';
+  if ($s < 3600) return round($s / 60) . ' min';
+  return floor($s / 3600) . ' h ' . str_pad((string) round(($s % 3600) / 60), 2, '0', STR_PAD_LEFT);
+}
+
 
 function bars(array $counts, int $total, ?array $names = null): string
 {
@@ -147,6 +196,7 @@ function ago(int $t, int $now, int $today0): string
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="robots" content="noindex, nofollow">
+  <meta http-equiv="refresh" content="60">
   <meta name="theme-color" content="#f9f9ff">
   <title>Visite · Stazione Meteo Cesana</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -263,6 +313,13 @@ function ago(int $t, int $now, int $today0): string
     .who { font-family: ui-monospace, monospace; font-size: .75rem; color: var(--md-outline); }
 
     .empty { color: var(--md-on-surface-variant); font-size: .875rem; }
+    .note a { color: var(--md-primary); }
+
+    .online h2 { display: flex; align-items: center; gap: 8px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--md-outline-variant); }
+    .dot.on { background: #16a34a; box-shadow: 0 0 0 0 rgba(22, 163, 74, .45); animation: live 2s infinite; }
+    @keyframes live { 70% { box-shadow: 0 0 0 8px rgba(22, 163, 74, 0); } 100% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0); } }
+    .online-row { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; font-size: .875rem; flex-wrap: wrap; }
     .note { font-size: .75rem; color: var(--md-on-surface-variant); margin-top: 12px; text-align: center; }
 
     @media (min-width: 760px) {
@@ -288,6 +345,18 @@ function ago(int $t, int $now, int $today0): string
       <div class="card"><p class="empty"><?php echo h($error); ?></p></div>
     <?php endif; ?>
 
+    <section class="card online">
+      <h2><span class="dot<?php echo $online ? ' on' : ''; ?>"></span> Online adesso · <?php echo count($online); ?></h2>
+      <?php if (!$online): ?>
+        <p class="empty">Nessuno in questo momento.</p>
+      <?php else: foreach ($online as $o): ?>
+        <div class="online-row">
+          <span><?php echo DEV_ICON[$o['device']] ?? ''; ?> <?php echo h(pageName($o['page'])); ?></span>
+          <span class="visit-meta"><?php echo h($o['os'] . ' · ' . $o['browser']); ?> · da <?php echo dur($now - $o['ts']); ?></span>
+        </div>
+      <?php endforeach; endif; ?>
+    </section>
+
     <div class="kpis">
       <?php foreach ($k as $label => $v): ?>
         <div class="kpi">
@@ -300,7 +369,7 @@ function ago(int $t, int $now, int $today0): string
 
     <nav class="seg" aria-label="Periodo">
       <?php foreach (RANGES as $r => $name): ?>
-        <a href="?r=<?php echo $r; ?>" class="<?php echo $r === $range ? 'on' : ''; ?>"><?php echo $name; ?></a>
+        <a href="<?php echo h($q(['r' => $r])); ?>" class="<?php echo $r === $range ? 'on' : ''; ?>"><?php echo $name; ?></a>
       <?php endforeach; ?>
     </nav>
 
@@ -314,10 +383,11 @@ function ago(int $t, int $now, int $today0): string
         <h2>Pagine più viste <small>· <?php echo RANGES[$range]; ?></small></h2>
         <?php if ($pages): ?>
           <table>
-            <thead><tr><th>Pagina</th><th>Viste</th><th>Visitatori</th></tr></thead>
+            <thead><tr><th>Pagina</th><th>Viste</th><th>Visitatori</th><th>Tempo medio</th></tr></thead>
             <tbody>
               <?php foreach (array_slice($pages, 0, 15, true) as $p => $s): ?>
-                <tr><td class="pg"><?php echo h(pageName($p)); ?></td><td><?php echo $s['v']; ?></td><td><?php echo count($s['u']); ?></td></tr>
+                <tr><td class="pg"><?php echo h(pageName($p)); ?></td><td><?php echo $s['v']; ?></td><td><?php echo count($s['u']); ?></td>
+                  <td><?php echo !empty($s['n']) ? dur((int) round($s['t'] / $s['n'])) : '—'; ?></td></tr>
               <?php endforeach; ?>
             </tbody>
           </table>
@@ -333,7 +403,7 @@ function ago(int $t, int $now, int $today0): string
     <div class="grid2">
       <section class="card">
         <h2>Dispositivi</h2>
-        <?php echo bars($dev, $rangeVisitors, $devName); ?>
+        <?php echo bars($dev, $rangeVisitors, DEV_NAME); ?>
         <h2 style="margin-top:14px">Sistema</h2>
         <?php echo bars($oss, $rangeVisitors); ?>
         <h2 style="margin-top:14px">Browser</h2>
@@ -352,8 +422,8 @@ function ago(int $t, int $now, int $today0): string
       <?php foreach ($sessions as $s): ?>
         <div class="visit">
           <div class="visit-head">
-            <span><?php echo $devIcon[$s['device']] ?? ''; ?> <b><?php echo ago($s['start'], $now, $today0); ?></b>
-              <?php if ($s['end'] - $s['start'] >= 60): ?><span class="visit-meta"> · <?php echo round(($s['end'] - $s['start']) / 60); ?> min</span><?php endif; ?></span>
+            <span><?php echo DEV_ICON[$s['device']] ?? ''; ?> <b><?php echo ago($s['start'], $now, $today0); ?></b>
+              <?php if ($s['end'] > $s['start']): ?><span class="visit-meta"> · <?php echo dur($s['end'] - $s['start']); ?></span><?php endif; ?></span>
             <span class="visit-meta"><?php echo h($s['os'] . ' · ' . $s['browser']); ?> <span class="who">#<?php echo substr($s['visitor'], 0, 4); ?></span></span>
           </div>
           <div class="visit-pages">
@@ -374,8 +444,16 @@ function ago(int $t, int $now, int $today0): string
       <?php endforeach; ?>
     </section>
 
-    <p class="note">Dai log del server, aggiornati ogni 10 minuti. Bot, dispositivi e richieste automatiche esclusi;
-      nessun indirizzo IP salvato (un visitatore è un codice anonimo).</p>
+    <p class="note">
+      Contati solo i browser che eseguono la pagina (come su steplab.net): i bot che scaricano l'HTML non arrivano qui.
+      Nessun cookie e nessun indirizzo IP salvato (un visitatore è un codice anonimo).
+      Prima del <?php echo date('j/n', VISITE_JS_SINCE); ?> i dati vengono dai log del server.<br>
+      <?php if ($showAll): ?>
+        <a href="<?php echo h('?r=' . $range); ?>">Nascondi i non verificati</a>
+      <?php elseif ($hiddenVisitors): ?>
+        <a href="<?php echo h($q(['all' => 1])); ?>">Mostra anche <?php echo $hiddenVisitors; ?> visitatori non verificati (probabili bot)</a>
+      <?php endif; ?>
+    </p>
   </div>
 
   <script>

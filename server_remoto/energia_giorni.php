@@ -325,6 +325,7 @@ $titolo = $giorni[(int) date('w', $t0)] . ' ' . $g . ' ' . $mesi[$m] . ' ' . $y;
       <?php endif; ?>
     <?php endif; ?>
   </div>
+<script src="visite.js?v=1" defer></script>
 </body>
 
 </html>

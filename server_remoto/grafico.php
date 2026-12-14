@@ -1214,6 +1214,7 @@ if ($variable === 'battSoc' && !$isMulti && !isset($_GET['ieri'])) {
       canvas.addEventListener('mouseleave', () => setZoom(false));
     }
   </script>
+<script src="visite.js?v=1" defer></script>
 </body>
 
 </html>

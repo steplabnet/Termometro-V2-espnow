@@ -61,7 +61,8 @@ function login_page(string $err): void {
   <input type="password" name="password" placeholder="Password" autocomplete="current-password" autofocus required>
   <button type="submit">Entra</button>
   <?php if ($err): ?><p><?= htmlspecialchars($err) ?></p><?php endif; ?>
-</form></body></html>
+</form><script src="visite.js?v=1" defer></script>
+</body></html>
 <?php
 }
 
@@ -173,3 +174,6 @@ render_crono_page($snap ?? [], [
   'other_href'     => LOCAL_URL,
   'other_label'    => 'Versione locale (senza internet) →',
 ]);
+// crono_ui.php is shared with the Pi, so the visit beacon is added here
+// (after </html>: browsers still run it as part of the body).
+echo '<script src="visite.js?v=1" defer></script>', PHP_EOL;

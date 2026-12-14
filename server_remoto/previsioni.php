@@ -579,6 +579,7 @@ date_default_timezone_set('Europe/Rome');
       setInterval(function () { if (!document.hidden) load(); }, REFRESH_MS);
     })();
   </script>
+<script src="visite.js?v=1" defer></script>
 </body>
 
 </html>

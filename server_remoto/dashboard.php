@@ -2219,6 +2219,7 @@ function cardHead(string $icon, string $tone, string $title, string $sub = '', b
       setInterval(function () { if (!document.hidden) load(); }, REFRESH_MS);
     })();
   </script>
+<script src="visite.js?v=1" defer></script>
 </body>
 
 </html>
