@@ -1618,7 +1618,7 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
   <div class="dashboard-grid">
     <!-- 1. Temp Sole -->
     <div class="card border-temp <?php echo $p['tempSole']['freezing'] ? 'freezing' : ''; ?>" data-card="tempSole">
-      <a href="grafico.php?var=temperatura">
+      <a href="temp_stats.php?var=temperatura">
         <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-temp icon-warm" viewBox="0 0 24 24">
           <path
             d="M14 2a5 5 0 0 0-5 5v8a5 5 0 0 0-2.15 4.096A5 5 0 0 0 12 24a5 5 0 0 0 5.15-4.904A5 5 0 0 0 15 15V7a5 5 0 0 0-1-3Z" />
@@ -1642,7 +1642,7 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
 
     <!-- 2. Temp Ombra (DB column: tombra) -->
     <div class="card border-temp <?php echo $p['tempOmbra']['freezing'] ? 'freezing' : ''; ?>" data-card="tempOmbra">
-      <a href="grafico.php?var=tombra">
+      <a href="temp_stats.php?var=tombra">
         <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-temp icon-warm" viewBox="0 0 24 24">
           <path
             d="M14 2a5 5 0 0 0-5 5v8a5 5 0 0 0-2.15 4.096A5 5 0 0 0 12 24a5 5 0 0 0 5.15-4.904A5 5 0 0 0 15 15V7a5 5 0 0 0-1-3Z" />
@@ -2050,7 +2050,7 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
     <!-- 7. Temp Interno (DB column: tMobile) -->
     <div class="card border-temp <?php echo $p['tempInterno']['freezing'] ? 'freezing' : ''; ?>"
       data-card="tempInterno">
-      <a href="grafico.php?var=tMobile">
+      <a href="temp_stats.php?var=tMobile">
         <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-temp icon-warm" viewBox="0 0 24 24">
           <path
             d="M14 2a5 5 0 0 0-5 5v8a5 5 0 0 0-2.15 4.096A5 5 0 0 0 12 24a5 5 0 0 0 5.15-4.904A5 5 0 0 0 15 15V7a5 5 0 0 0-1-3Z" />
