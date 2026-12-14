@@ -1439,6 +1439,10 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
         grid-column: 1 / -1;
       }
 
+      /* Pioggia prevista: sul telefono solo quando c'e' qualcosa da dire
+         (classe gestita dallo script del nowcast). Sul desktop resta. */
+      .card.rain-zero { display: none; }
+
       .card[data-card="tempSole"] .card-unit,
       .card[data-card="tempOmbra"] .card-unit,
       .card[data-card="tempInterno"] .card-unit {
@@ -1642,8 +1646,12 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       </a>
     </div>
 
-    <!-- 3. Nowcast pioggia (Open-Meteo, lato browser: nessun dato nostro) -->
-    <div class="card border-rain" data-card="rain">
+    <!-- 3. Nowcast pioggia (Open-Meteo, lato browser: nessun dato nostro).
+         rain-zero: sul telefono la card sparisce finche' la previsione e'
+         0 mm nei prossimi 90' e nessuna pioggia nelle 12 h (vedi CSS). Parte
+         con la classe, cosi' non compare e poi sparisce: render() / fail() la
+         tolgono appena c'e' qualcosa da dire. -->
+    <div class="card border-rain rain-zero" data-card="rain">
       <a href="previsioni.php">
         <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-rain" viewBox="0 0 24 24" fill="currentColor">
           <path
@@ -3157,6 +3165,8 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       var hoursEl = document.getElementById('rain-hours');
       var captionEl = document.getElementById('rain-chart-caption');
       var CHART_HOURS = 12;
+      var rainCard = document.querySelector('[data-card="rain"]');
+      function rainZero(on) { if (rainCard) rainCard.classList.toggle('rain-zero', !!on); }
 
       /** Open-Meteo timestamps come back as "2026-08-29T14:30" in UTC. */
       function ts(s) { return Date.parse(s + ':00Z'); }
@@ -3189,6 +3199,7 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       }
 
       function fail(msg) {
+        rainZero(false);   // "non disponibile" is worth seeing
         summaryEl.textContent = msg;
         summaryEl.style.color = 'var(--text-muted)';
         totalEl.textContent = '—';
@@ -3296,7 +3307,7 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
         var mPrec = data && data.minutely_15 && data.minutely_15.precipitation;
 
         var now = Date.now();
-        if (renderRaining(hourly, now)) return;
+        if (renderRaining(hourly, now)) { rainZero(false); return; }
 
         chartEl.style.display = 'none';
         valueEl.style.display = '';
@@ -3347,6 +3358,7 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
         }
 
         totalEl.textContent = total < 0.05 ? '0' : total.toFixed(1);
+        rainZero(total < 0.05 && firstWet === null);
 
         var d = describe(maxMmh);
         summaryEl.textContent = d[0] + (maxProb !== null ? ' · ' + Math.round(maxProb) + '%' : '');
