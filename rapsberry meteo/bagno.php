@@ -139,6 +139,15 @@ if (isset($_GET['data'])) {
     .legend { display: flex; gap: 1.2rem; flex-wrap: wrap; font-size: .75rem; color: #64748b; margin-top: .6rem; }
     .legend i { display: inline-block; width: .8rem; height: .8rem; border-radius: .15rem; vertical-align: -.1rem; margin-right: .3rem; }
 
+    .act { margin-top: 1rem; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: .85rem; font-variant-numeric: tabular-nums; }
+    th, td { padding: .45rem .6rem; text-align: right; white-space: nowrap; border-bottom: 1px solid #f1f5f9; }
+    thead th { font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; color: #94a3b8; font-weight: 600; }
+    tbody th { text-align: left; font-weight: 600; }
+    tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
+    .partial { display: block; font-size: .7rem; font-weight: 400; color: #94a3b8; }
+
     .note { font-size: .75rem; color: #94a3b8; margin-top: 1rem; }
     .warn { background: #fef2f2; color: #991b1b; border-radius: .5rem; padding: .6rem .8rem; font-size: .85rem; margin-bottom: 1rem; display: none; }
   </style>
@@ -192,6 +201,23 @@ if (isset($_GET['data'])) {
     </div>
   </div>
 
+  <div class="panel act">
+    <div class="panel-head"><h2>Attività</h2></div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th></th>
+            <th>Ventola accesa</th><th title="Sul tempo con dati (Shelly online)">% acceso</th><th>Accensioni</th>
+            <th>Interruttore ON</th><th>Azionamenti</th>
+            <th>Offline</th><th title="Tempo coperto da dati sul periodo">Copertura</th>
+          </tr>
+        </thead>
+        <tbody id="act-body"></tbody>
+      </table>
+    </div>
+  </div>
+
   <p class="note">Storico in RAM (/dev/shm/bagno.db), ultimi 7 giorni: si azzera al riavvio del Raspberry.</p>
 
   <script>
@@ -240,13 +266,17 @@ if (isset($_GET['data'])) {
     function build(d) {
       const rows = d.prev ? [{ ...d.prev, ts: d.from }, ...d.rows] : d.rows.slice();
       const ptsIn = [], ptsOut = [], spans = [];
-      let onSec = 0, starts = 0, swSec = 0;
-      let prevOut = null;
+      let onSec = 0, starts = 0, swSec = 0, swStarts = 0;
+      let prevOut = null, prevIn = null;
       for (let i = 0; i < rows.length; i++) {
         const r = rows[i];
         const next = i + 1 < rows.length ? rows[i + 1].ts : d.now;
         const live = r.online !== 0;
-        const end = (next - r.ts > GAP) ? r.ts + HEARTBEAT : next;   // trust a row for one heartbeat past a gap
+        // The receiver re-logs the state every HEARTBEAT on its own timer, so a
+        // longer silence means it was not running: trust a row for one
+        // heartbeat past it. Not an offline row: the Shelly's LWT holds until
+        // it reconnects.
+        const end = (live && next - r.ts > GAP) ? r.ts + HEARTBEAT : next;
         if (live && (r.output !== null || r.input !== null)) {
           ptsOut.push({ x: r.ts * 1000, y: r.output === null ? null : (r.output ? OUT_HI : OUT_LO) });
           ptsIn.push({ x: r.ts * 1000, y: r.input === null ? null : (r.input ? IN_HI : IN_LO) });
@@ -255,6 +285,7 @@ if (isset($_GET['data'])) {
           if (r.output) onSec += end - Math.max(r.ts, d.from);
           if (r.input) swSec += end - Math.max(r.ts, d.from);
           if (r.output === 1 && prevOut === 0 && r.ts >= d.from) starts++;
+          if (r.input === 1 && prevIn === 0 && r.ts >= d.from) swStarts++;
         } else {
           spans.push({ kind: live ? 'nodata' : 'offline', from: r.ts, to: end });
         }
@@ -263,10 +294,52 @@ if (isset($_GET['data'])) {
         ptsOut.push({ x: end * 1000 + 1, y: null });
         ptsIn.push({ x: end * 1000 + 1, y: null });
         if (live && r.output !== null) prevOut = r.output;
+        if (live && r.input !== null) prevIn = r.input;
       }
       if (!rows.length) spans.push({ kind: 'nodata', from: d.from, to: d.now });
       else if (rows[0].ts > d.from) spans.push({ kind: 'nodata', from: d.from, to: rows[0].ts });
-      return { ptsIn, ptsOut, spans, onSec, swSec, starts, last: rows[rows.length - 1] || null };
+      const secOf = kind => spans.filter(s => s.kind === kind)
+        .reduce((t, s) => t + Math.max(0, Math.min(s.to, d.now) - Math.max(s.from, d.from)), 0);
+      return {
+        ptsIn, ptsOut, spans, onSec, swSec, starts, swStarts,
+        offSec: secOf('offline'), noSec: secOf('nodata'), last: rows[rows.length - 1] || null
+      };
+    }
+
+    // One window of the week's log: the rows from `hours` ago, the state at
+    // its left edge, and the axis start clamped to the first row when the
+    // history (tmpfs: it restarts with the Pi) is younger than the window.
+    function slice(w, hours) {
+      const from = w.now - hours * 3600;
+      const all = w.prev ? [w.prev, ...w.rows] : w.rows;
+      let prev = null;
+      const rows = [];
+      for (const r of all) (r.ts < from ? (prev = r) : rows.push(r));
+      const d = { now: w.now, from, prev, rows, oldest: w.oldest, partial: false };
+      if (!prev && rows.length) {
+        d.from = Math.max(from, Math.min(rows[0].ts, w.now - 600));
+        d.partial = d.from > from + 60;
+      }
+      return d;
+    }
+
+    const TABLE_WINDOWS = [[8, 'Ultime 8 ore'], [24, 'Ultime 24 ore'], [48, 'Ultime 48 ore'], [168, 'Ultimi 7 giorni']];
+
+    function renderTable(w) {
+      const pct = (s, span) => span > 0 ? Math.round(100 * s / span) + '%' : '—';
+      document.getElementById('act-body').innerHTML = TABLE_WINDOWS.map(([h, name]) => {
+        const d = slice(w, h);
+        const b = build(d);
+        const span = d.now - d.from;
+        const known = Math.max(0, span - b.offSec - b.noSec);
+        return `<tr>
+          <th>${name}${d.partial ? `<span class="partial">dal ${fmtFull(d.from * 1000)}</span>` : ''}</th>
+          <td class="c-on">${fmtDur(b.onSec)}</td><td>${pct(b.onSec, known)}</td><td>${b.starts}</td>
+          <td class="c-sw">${fmtDur(b.swSec)}</td><td>${b.swStarts}</td>
+          <td class="${b.offSec > 0 ? 'c-bad' : ''}">${b.offSec > 0 ? fmtDur(b.offSec) : '—'}</td>
+          <td>${pct(known, span)}</td>
+        </tr>`;
+      }).join('');
     }
 
     function draw(d, b) {
@@ -328,27 +401,27 @@ if (isset($_GET['data'])) {
     }
 
     async function load() {
-      let d;
+      // Always the whole week (a few hundred rows): the chart window and the
+      // activity table are both cut from it.
+      let w;
       try {
-        d = await (await fetch(`bagno.php?data=1&hours=${hours}`, { cache: 'no-store' })).json();
+        w = await (await fetch('bagno.php?data=1&hours=168', { cache: 'no-store' })).json();
       } catch (e) {
         document.getElementById('last-update').textContent = 'Errore di rete';
         return;
       }
       const warn = document.getElementById('warn');
-      if (d.error) {
-        warn.textContent = d.error === 'nodb'
+      if (w.error) {
+        warn.textContent = w.error === 'nodb'
           ? 'Nessun dato ancora: /dev/shm/bagno.db non esiste (mqtt_receiver.py non ha ricevuto nulla da bagno/# dopo l\'ultimo riavvio).'
-          : 'Errore database: ' + d.error;
+          : 'Errore database: ' + w.error;
         warn.style.display = 'block';
       } else warn.style.display = 'none';
 
-      // History younger than the chosen range (tmpfs: it restarts with the
-      // Pi): start the axis at the first row instead of leaving the left of
-      // the chart empty. At least 10 minutes wide so a fresh log is readable.
-      if (!d.prev && d.rows.length) d.from = Math.max(d.from, Math.min(d.rows[0].ts, d.now - 600));
+      const d = slice(w, hours);
       const b = build(d);
       draw(d, b);
+      renderTable(w);
 
       const last = b.last;
       const lastRow = d.rows.length ? d.rows[d.rows.length - 1] : d.prev;
@@ -362,7 +435,7 @@ if (isset($_GET['data'])) {
       }
       const span = d.now - d.from;
       setCard('c-ontime', fmtDur(b.onSec), 'c-on', `${Math.round(100 * b.onSec / span)}% · interr. ${fmtDur(b.swSec)}`);
-      setCard('c-starts', String(b.starts), '', d.now - d.from < hours * 3600 - 60
+      setCard('c-starts', String(b.starts), '', d.partial
         ? 'dal ' + fmtFull(d.from * 1000)
         : `nelle ultime ${hours > 24 ? hours / 24 + ' giornate' : hours + ' ore'}`);
       const temps = [...d.rows].reverse().find(r => r.temp !== null);

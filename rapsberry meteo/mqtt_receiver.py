@@ -683,6 +683,15 @@ def bagno_init_db():
     """)
     con.execute("CREATE INDEX IF NOT EXISTS bagno_ts ON bagno(ts)")
     con.commit()
+    # Carry the switch / relay state across a receiver restart: the Shelly
+    # sends them only on change, so without this they stay unknown (a blank
+    # lane on bagno.php) until the next flip. online is left to the retained
+    # bagno/online message that arrives on subscribe.
+    for col in ("input", "output"):
+        last = con.execute(f"SELECT {col} FROM bagno WHERE {col} IS NOT NULL "
+                           "ORDER BY ts DESC LIMIT 1").fetchone()
+        if last:
+            bagno_state[col] = bool(last[0])
     con.close()
 
 
@@ -701,7 +710,6 @@ def bagno_bool(v):
 def handle_bagno(topic, raw):
     """Fold one bagno/* message into bagno_state and log it if anything
     changed (or the heartbeat is due)."""
-    global bagno_last_write, bagno_last_prune
     leaf = topic[len("bagno/"):]
     upd = {}
     temp = None
@@ -738,12 +746,23 @@ def handle_bagno(topic, raw):
             upd["online"] = True
     if not upd and temp is None:
         return
+    bagno_log(upd, temp)
 
+
+def bagno_log(upd, temp=None):
+    """Apply `upd` to bagno_state and write a row if it changed something or
+    the heartbeat is due. Called with {} by bagno_heartbeat_loop, so an idle
+    Shelly (it notifies only on change, and nothing at all while offline)
+    still gets a row every BAGNO_HEARTBEAT: a gap in the log then means the
+    receiver itself was down, which is what bagno.php shades as "no data"."""
+    global bagno_last_write, bagno_last_prune
     with bagno_lock:
         changed = any(bagno_state.get(k) != v for k, v in upd.items())
         bagno_state.update(upd)
         mono = monotonic()
         if not changed and mono - bagno_last_write < BAGNO_HEARTBEAT:
+            return
+        if all(v is None for v in bagno_state.values()):
             return
         bagno_last_write = mono
         row = {k: (None if v is None else int(v)) for k, v in bagno_state.items()}
@@ -765,6 +784,15 @@ def handle_bagno(topic, raw):
     if changed:
         print(f"[{now()}] Bagno: input={row['input']} output={row['output']} "
               f"online={row['online']}")
+
+
+def bagno_heartbeat_loop():
+    while True:
+        sleep(30)
+        try:
+            bagno_log({})
+        except Exception as e:
+            print("Bagno heartbeat error:", e)
 
 
 def on_connect(client, userdata, flags, reason_code, properties):
@@ -863,6 +891,7 @@ def main():
     init_db()
     bagno_init_db()
     threading.Thread(target=shelly_poll_loop, daemon=True).start()
+    threading.Thread(target=bagno_heartbeat_loop, daemon=True).start()
     print(f"[{now()}] Connecting to {MQTT_HOST}:{MQTT_PORT}...")
     client.connect(MQTT_HOST, MQTT_PORT, keepalive=60)
     client.loop_forever()
