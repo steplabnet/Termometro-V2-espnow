@@ -1796,6 +1796,39 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       </div>
     <?php endif; ?>
 
+    <!-- 6. Piave -->
+    <div class="card border-water <?php echo ($p['piave']['status'] == 'dry' ? 'river-dry' : ''); ?>"
+      data-card="piave">
+      <a href="grafico.php?var=portata">
+        <svg viewBox="0 0 24 24" class="card-icon" fill="currentColor"
+          data-piave-icon="dry"
+          style="color:var(--accent-dry); <?php echo showStyle(($p['piave']['status'] == 'dry' ? 'dry' : 'wet') === 'dry'); ?>">
+          <path d="M2 13h20v2H2v-2zm2-4h16v2H4V9zm4-4h8v2H8V5z" opacity="0.3" />
+          <path
+            d="M12 22a9 9 0 0 1-9-9c0-1.5.5-3 1.5-4l1.5 1.5c-.6.7-1 1.6-1 2.5 0 3.9 3.1 7 7 7s7-3.1 7-7c0-.9-.4-1.8-1-2.5l1.5-1.5c1 1 1.5 2.5 1.5 4a9 9 0 0 1-9 9z" />
+        </svg>
+        <svg viewBox="0 0 24 24" class="card-icon" fill="currentColor"
+          data-piave-icon="wet"
+          style="color:var(--accent-blue); <?php echo showStyle(($p['piave']['status'] == 'dry' ? 'dry' : 'wet') === 'wet'); ?>">
+          <path d="M3 14c2 0 3-1 3-3s1-3 3-3 3 1 3 3 1 3 3 3 3-1 3-3 1-3 3-3 3 1 3 3-1 3-3 3H3z" />
+          <path d="M3 19c2 0 3-1 3-3s1-3 3-3 3 1 3 3 1 3 3 3 3-1 3-3 1-3 3-3 3 1 3 3-1 3-3 3H3z" opacity="0.4" />
+          <path d="M12 2l-4 4h8l-4-4z" style="color:var(--accent-red); <?php echo showStyle($p['piave']['rising']); ?>"
+            data-live-show="piave.rising" />
+        </svg>
+        <div class="card-label">Fiume Piave</div>
+        <div class="card-value"><span data-live="piave.val"><?php echo $p['piave']['val']; ?></span><span
+            class="card-unit">m³/s</span></div>
+        <div style="font-weight:800; font-size:0.8rem; margin-top:5px; text-transform:uppercase; color:<?php echo $p['piave']['statusColor']; ?>;"
+          data-live="piave.statusText" data-live-color="piave.statusColor">
+          <?php echo $p['piave']['statusText']; ?>
+        </div>
+        <div class="minmax-row">
+          <div class="minmax-item"><span class="minmax-label">Trend Orario</span><span
+              data-live-html="piave.trend"><?php echo $p['piave']['trend']; ?></span></div>
+        </div>
+      </a>
+    </div>
+
     <!-- 4. Pressione / Forecast -->
     <!-- Every icon variant is in the DOM; the poller shows the one that matches
          pres.icon, so the forecast can change without a page reload. -->
@@ -1928,39 +1961,6 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
           </div>
           <div class="minmax-item"><span class="minmax-label">Umid. 24h</span><span class="minmax-val"
               data-live="humi.range"><?php echo $p['humi']['range']; ?></span></div>
-        </div>
-      </a>
-    </div>
-
-    <!-- 6. Piave -->
-    <div class="card border-water <?php echo ($p['piave']['status'] == 'dry' ? 'river-dry' : ''); ?>"
-      data-card="piave">
-      <a href="grafico.php?var=portata">
-        <svg viewBox="0 0 24 24" class="card-icon" fill="currentColor"
-          data-piave-icon="dry"
-          style="color:var(--accent-dry); <?php echo showStyle(($p['piave']['status'] == 'dry' ? 'dry' : 'wet') === 'dry'); ?>">
-          <path d="M2 13h20v2H2v-2zm2-4h16v2H4V9zm4-4h8v2H8V5z" opacity="0.3" />
-          <path
-            d="M12 22a9 9 0 0 1-9-9c0-1.5.5-3 1.5-4l1.5 1.5c-.6.7-1 1.6-1 2.5 0 3.9 3.1 7 7 7s7-3.1 7-7c0-.9-.4-1.8-1-2.5l1.5-1.5c1 1 1.5 2.5 1.5 4a9 9 0 0 1-9 9z" />
-        </svg>
-        <svg viewBox="0 0 24 24" class="card-icon" fill="currentColor"
-          data-piave-icon="wet"
-          style="color:var(--accent-blue); <?php echo showStyle(($p['piave']['status'] == 'dry' ? 'dry' : 'wet') === 'wet'); ?>">
-          <path d="M3 14c2 0 3-1 3-3s1-3 3-3 3 1 3 3 1 3 3 3 3-1 3-3 1-3 3-3 3 1 3 3-1 3-3 3H3z" />
-          <path d="M3 19c2 0 3-1 3-3s1-3 3-3 3 1 3 3 1 3 3 3 3-1 3-3 1-3 3-3 3 1 3 3-1 3-3 3H3z" opacity="0.4" />
-          <path d="M12 2l-4 4h8l-4-4z" style="color:var(--accent-red); <?php echo showStyle($p['piave']['rising']); ?>"
-            data-live-show="piave.rising" />
-        </svg>
-        <div class="card-label">Fiume Piave</div>
-        <div class="card-value"><span data-live="piave.val"><?php echo $p['piave']['val']; ?></span><span
-            class="card-unit">m³/s</span></div>
-        <div style="font-weight:800; font-size:0.8rem; margin-top:5px; text-transform:uppercase; color:<?php echo $p['piave']['statusColor']; ?>;"
-          data-live="piave.statusText" data-live-color="piave.statusColor">
-          <?php echo $p['piave']['statusText']; ?>
-        </div>
-        <div class="minmax-row">
-          <div class="minmax-item"><span class="minmax-label">Trend Orario</span><span
-              data-live-html="piave.trend"><?php echo $p['piave']['trend']; ?></span></div>
         </div>
       </a>
     </div>
