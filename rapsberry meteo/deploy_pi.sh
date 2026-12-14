@@ -54,6 +54,7 @@ TARGETS=(
   "meteo-health.timer|/var/www/html|"
   "radioscan.php|/var/www/html|"
   "sensori.php|/var/www/html|"
+  "bagno.php|/var/www/html|"
   # rtl433-collector.py / rtl433-collector.service go to /usr/local/bin and
   # /etc/systemd/system, which need sudo: see RADIO_RTL433.md for the install.
 )

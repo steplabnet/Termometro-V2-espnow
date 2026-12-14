@@ -1,0 +1,391 @@
+<?php
+// Bagno fan: wall switch (Shelly input:0) and fan relay (switch:0) over time.
+//
+// The rows come from mqtt_receiver.py, which logs every change on the
+// bagno/# topics (plus a heartbeat every 10 min) to /dev/shm/bagno.db and
+// prunes it to 7 days. tmpfs on purpose: nothing here touches the SD card, so
+// a reboot of the Pi starts the history again from empty.
+define('BAGNO_DB', '/dev/shm/bagno.db');
+const RANGES = [6, 24, 72, 168];   // hours offered on the page
+
+if (isset($_GET['data'])) {
+    header('Content-Type: application/json');
+    header('Cache-Control: no-store');
+    $hours = (int)($_GET['hours'] ?? 24);
+    if (!in_array($hours, RANGES, true)) $hours = 24;
+    $now = time();
+    $from = $now - $hours * 3600;
+    $out = ['now' => $now, 'from' => $from, 'rows' => [], 'prev' => null];
+    if (!is_file(BAGNO_DB)) { $out['error'] = 'nodb'; echo json_encode($out); exit; }
+    try {
+        $db = new PDO('sqlite:' . BAGNO_DB, null, null, [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        ]);
+        $db->exec('PRAGMA busy_timeout = 2000');
+        // The last row before the window gives the state at its left edge.
+        $st = $db->prepare('SELECT ts, input, output, online, temp FROM bagno WHERE ts < ? ORDER BY ts DESC LIMIT 1');
+        $st->execute([$from]);
+        $out['prev'] = $st->fetch() ?: null;
+        $st = $db->prepare('SELECT ts, input, output, online, temp FROM bagno WHERE ts >= ? ORDER BY ts');
+        $st->execute([$from]);
+        $out['rows'] = $st->fetchAll();
+        $out['oldest'] = $db->query('SELECT MIN(ts) FROM bagno')->fetchColumn();
+        $out['oldest'] = $out['oldest'] === null ? null : (int)$out['oldest'];
+    } catch (Exception $e) {
+        $out['error'] = $e->getMessage();
+    }
+    foreach (['prev'] as $k) if ($out[$k]) $out[$k] = array_map(fn($v) => $v === null ? null : +$v, $out[$k]);
+    $out['rows'] = array_map(fn($r) => array_map(fn($v) => $v === null ? null : +$v, $r), $out['rows']);
+    echo json_encode($out);
+    exit;
+}
+?>
+<!DOCTYPE html>
+<html lang="it">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bagno — Ventola</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: system-ui, sans-serif;
+      background: #f1f5f9;
+      color: #1e293b;
+      min-height: 100vh;
+      padding: 1.5rem;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: .75rem;
+      margin-bottom: 1.5rem;
+    }
+
+    header h1 { font-size: 1.4rem; font-weight: 600; letter-spacing: .02em; }
+    header h1 svg { width: 1.5rem; height: 1.5rem; vertical-align: -.25rem; margin-right: .4rem; color: #0284c7; }
+
+    .header-meta { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+    .header-link { font-size: .85rem; color: #0284c7; text-decoration: none; }
+    .header-link:hover { text-decoration: underline; }
+    #last-update { font-size: .8rem; color: #64748b; }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: .75rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .card {
+      background: #fff;
+      border-radius: .75rem;
+      padding: .9rem 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: .25rem;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, .08);
+    }
+
+    .card .label { font-size: .7rem; text-transform: uppercase; color: #94a3b8; letter-spacing: .05em; }
+    .card .value { font-size: 1.5rem; font-weight: 700; }
+    .card .sub { font-size: .72rem; color: #94a3b8; }
+
+    .c-on { color: #0284c7; }
+    .c-sw { color: #ca8a04; }
+    .c-off { color: #475569; }
+    .c-ok { color: #16a34a; }
+    .c-bad { color: #dc2626; }
+
+    .panel {
+      background: #fff;
+      border-radius: .75rem;
+      padding: 1rem 1.2rem;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, .08);
+    }
+
+    .panel-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: .5rem;
+      margin-bottom: .75rem;
+    }
+
+    .panel-head h2 { font-size: .95rem; font-weight: 600; }
+
+    .ranges { display: flex; gap: .3rem; }
+    .ranges button {
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      color: #334155;
+      border-radius: .4rem;
+      padding: .25rem .6rem;
+      font-size: .8rem;
+      cursor: pointer;
+    }
+    .ranges button.active { background: #0284c7; border-color: #0284c7; color: #fff; }
+
+    .chart-wrap { position: relative; height: 260px; }
+
+    .legend { display: flex; gap: 1.2rem; flex-wrap: wrap; font-size: .75rem; color: #64748b; margin-top: .6rem; }
+    .legend i { display: inline-block; width: .8rem; height: .8rem; border-radius: .15rem; vertical-align: -.1rem; margin-right: .3rem; }
+
+    .note { font-size: .75rem; color: #94a3b8; margin-top: 1rem; }
+    .warn { background: #fef2f2; color: #991b1b; border-radius: .5rem; padding: .6rem .8rem; font-size: .85rem; margin-bottom: 1rem; display: none; }
+  </style>
+</head>
+
+<body>
+  <header>
+    <h1>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+        stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 12c-2-3-1.5-7 1-8 2.5-1 4 2 2 4.5L12 12z" />
+        <path d="M12 12c3.5.5 6 3.5 5 6-1 2.4-4.3 1.6-5-1.5L12 12z" />
+        <path d="M12 12c-1.5 3.3-5.3 4.7-7 2.6-1.6-2 .6-4.6 3.7-4L12 12z" />
+        <circle cx="12" cy="12" r="1.5" />
+      </svg>
+      Bagno — Ventola
+    </h1>
+    <div class="header-meta">
+      <a class="header-link" href="index.php">Dashboard</a>
+      <span id="last-update">Caricamento…</span>
+    </div>
+  </header>
+
+  <div class="warn" id="warn"></div>
+
+  <div class="cards">
+    <div class="card"><span class="label">Ventola (relè)</span><span class="value" id="c-out">—</span><span class="sub" id="c-out-sub"></span></div>
+    <div class="card"><span class="label">Interruttore</span><span class="value" id="c-in">—</span><span class="sub" id="c-in-sub"></span></div>
+    <div class="card"><span class="label">Shelly</span><span class="value" id="c-online">—</span><span class="sub" id="c-online-sub"></span></div>
+    <div class="card"><span class="label">Ventola accesa</span><span class="value c-on" id="c-ontime">—</span><span class="sub" id="c-ontime-sub"></span></div>
+    <div class="card"><span class="label">Accensioni</span><span class="value" id="c-starts">—</span><span class="sub" id="c-starts-sub"></span></div>
+    <div class="card"><span class="label">Temp. Shelly</span><span class="value" id="c-temp">—</span><span class="sub">°C, ultimo valore</span></div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head">
+      <h2>Interruttore e relè</h2>
+      <div class="ranges" id="ranges">
+        <button data-h="6">6 h</button>
+        <button data-h="24">24 h</button>
+        <button data-h="72">3 g</button>
+        <button data-h="168">7 g</button>
+      </div>
+    </div>
+    <div class="chart-wrap"><canvas id="chart"></canvas></div>
+    <div class="legend">
+      <span><i style="background:#ca8a04"></i>Interruttore</span>
+      <span><i style="background:#0284c7"></i>Relè ventola</span>
+      <span><i style="background:rgba(220,38,38,.15)"></i>Shelly offline</span>
+      <span><i style="background:rgba(148,163,184,.25)"></i>Nessun dato</span>
+    </div>
+  </div>
+
+  <p class="note">Storico in RAM (/dev/shm/bagno.db), ultimi 7 giorni: si azzera al riavvio del Raspberry.</p>
+
+  <script>
+    // Rows are logged on change plus a 10-minute heartbeat: a longer silence
+    // while "online" means the receiver itself was not logging.
+    const HEARTBEAT = 600, GAP = HEARTBEAT * 2.5;
+    // Lane layout on the y axis: relay 0..1, switch 1.5..2.5.
+    const OUT_LO = 0, OUT_HI = 1, IN_LO = 1.5, IN_HI = 2.5;
+
+    let hours = +(localStorage.getItem('bagnoHours') || 24);
+    let chart = null;
+
+    const fmtTime = ms => {
+      const d = new Date(ms);
+      const hm = d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+      return hours > 24 ? d.toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric' }) + ' ' + hm : hm;
+    };
+    const fmtFull = ms => new Date(ms).toLocaleString('it-IT', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const fmtDur = s => {
+      s = Math.round(s);
+      if (s < 60) return s + ' s';
+      const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+      return h ? `${h} h ${String(m).padStart(2, '0')} min` : `${m} min`;
+    };
+    const ago = s => s < 90 ? 'adesso' : 'da ' + fmtDur(s);
+
+    // Shade offline / no-data spans behind the lines.
+    const shadePlugin = {
+      id: 'shade',
+      beforeDatasetsDraw(c) {
+        const spans = c.$spans || [];
+        const { ctx, chartArea: a, scales: { x } } = c;
+        ctx.save();
+        for (const s of spans) {
+          const x0 = Math.max(a.left, x.getPixelForValue(s.from * 1000));
+          const x1 = Math.min(a.right, x.getPixelForValue(s.to * 1000));
+          if (x1 <= x0) continue;
+          ctx.fillStyle = s.kind === 'offline' ? 'rgba(220,38,38,.15)' : 'rgba(148,163,184,.25)';
+          ctx.fillRect(x0, a.top, x1 - x0, a.bottom - a.top);
+        }
+        ctx.restore();
+      }
+    };
+
+    // Turn the change log into step series, gap spans and statistics.
+    function build(d) {
+      const rows = d.prev ? [{ ...d.prev, ts: d.from }, ...d.rows] : d.rows.slice();
+      const ptsIn = [], ptsOut = [], spans = [];
+      let onSec = 0, starts = 0, swSec = 0;
+      let prevOut = null;
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        const next = i + 1 < rows.length ? rows[i + 1].ts : d.now;
+        const live = r.online !== 0;
+        const end = (next - r.ts > GAP) ? r.ts + HEARTBEAT : next;   // trust a row for one heartbeat past a gap
+        if (live && (r.output !== null || r.input !== null)) {
+          ptsOut.push({ x: r.ts * 1000, y: r.output === null ? null : (r.output ? OUT_HI : OUT_LO) });
+          ptsIn.push({ x: r.ts * 1000, y: r.input === null ? null : (r.input ? IN_HI : IN_LO) });
+          ptsOut.push({ x: end * 1000, y: r.output === null ? null : (r.output ? OUT_HI : OUT_LO) });
+          ptsIn.push({ x: end * 1000, y: r.input === null ? null : (r.input ? IN_HI : IN_LO) });
+          if (r.output) onSec += end - Math.max(r.ts, d.from);
+          if (r.input) swSec += end - Math.max(r.ts, d.from);
+          if (r.output === 1 && prevOut === 0 && r.ts >= d.from) starts++;
+        } else {
+          spans.push({ kind: live ? 'nodata' : 'offline', from: r.ts, to: end });
+        }
+        if (end < next) spans.push({ kind: 'nodata', from: end, to: next });
+        // Break the line between segments so offline time is not bridged.
+        ptsOut.push({ x: end * 1000 + 1, y: null });
+        ptsIn.push({ x: end * 1000 + 1, y: null });
+        if (live && r.output !== null) prevOut = r.output;
+      }
+      if (!rows.length) spans.push({ kind: 'nodata', from: d.from, to: d.now });
+      else if (rows[0].ts > d.from) spans.push({ kind: 'nodata', from: d.from, to: rows[0].ts });
+      return { ptsIn, ptsOut, spans, onSec, swSec, starts, last: rows[rows.length - 1] || null };
+    }
+
+    function draw(d, b) {
+      const yLabel = v => ({ [OUT_LO]: 'Relè OFF', [OUT_HI]: 'Relè ON', [IN_LO]: 'Interr. OFF', [IN_HI]: 'Interr. ON' }[v] ?? '');
+      const ds = [
+        { label: 'Interruttore', data: b.ptsIn, borderColor: '#ca8a04', backgroundColor: 'rgba(202,138,4,.18)', fill: { value: IN_LO } },
+        { label: 'Relè ventola', data: b.ptsOut, borderColor: '#0284c7', backgroundColor: 'rgba(2,132,199,.18)', fill: { value: OUT_LO } },
+      ].map(x => ({ ...x, stepped: true, borderWidth: 2, pointRadius: 0, spanGaps: false }));
+      if (chart) {
+        chart.data.datasets.forEach((x, i) => x.data = ds[i].data);
+        chart.options.scales.x.min = d.from * 1000;
+        chart.options.scales.x.max = d.now * 1000;
+        chart.$spans = b.spans;
+        chart.update('none');
+        return;
+      }
+      chart = new Chart(document.getElementById('chart'), {
+        type: 'line',
+        data: { datasets: ds },
+        plugins: [shadePlugin],
+        options: {
+          animation: false,
+          maintainAspectRatio: false,
+          parsing: false,
+          interaction: { mode: 'nearest', axis: 'x', intersect: false },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                title: it => it.length ? fmtFull(it[0].parsed.x) : '',
+                label: it => `${it.dataset.label}: ${it.parsed.y === OUT_HI || it.parsed.y === IN_HI ? 'ON' : 'OFF'}`,
+              }
+            }
+          },
+          scales: {
+            x: {
+              type: 'linear', min: d.from * 1000, max: d.now * 1000,
+              ticks: { callback: v => fmtTime(v), maxRotation: 0, autoSkipPadding: 20 },
+              grid: { color: '#f1f5f9' },
+            },
+            y: {
+              min: -0.2, max: 2.7,
+              afterBuildTicks: ax => { ax.ticks = [OUT_LO, OUT_HI, IN_LO, IN_HI].map(v => ({ value: v })); },
+              ticks: { callback: yLabel, font: { size: 11 } },
+              grid: { color: '#f1f5f9' },
+            }
+          }
+        }
+      });
+      chart.$spans = b.spans;
+      chart.update('none');
+    }
+
+    function setCard(id, text, cls, sub) {
+      const el = document.getElementById(id);
+      el.textContent = text;
+      el.className = 'value ' + (cls || '');
+      if (sub !== undefined) document.getElementById(id + '-sub').textContent = sub;
+    }
+
+    async function load() {
+      let d;
+      try {
+        d = await (await fetch(`bagno.php?data=1&hours=${hours}`, { cache: 'no-store' })).json();
+      } catch (e) {
+        document.getElementById('last-update').textContent = 'Errore di rete';
+        return;
+      }
+      const warn = document.getElementById('warn');
+      if (d.error) {
+        warn.textContent = d.error === 'nodb'
+          ? 'Nessun dato ancora: /dev/shm/bagno.db non esiste (mqtt_receiver.py non ha ricevuto nulla da bagno/# dopo l\'ultimo riavvio).'
+          : 'Errore database: ' + d.error;
+        warn.style.display = 'block';
+      } else warn.style.display = 'none';
+
+      // History younger than the chosen range (tmpfs: it restarts with the
+      // Pi): start the axis at the first row instead of leaving the left of
+      // the chart empty. At least 10 minutes wide so a fresh log is readable.
+      if (!d.prev && d.rows.length) d.from = Math.max(d.from, Math.min(d.rows[0].ts, d.now - 600));
+      const b = build(d);
+      draw(d, b);
+
+      const last = b.last;
+      const lastRow = d.rows.length ? d.rows[d.rows.length - 1] : d.prev;
+      const age = lastRow ? d.now - lastRow.ts : null;
+      const onOff = v => v === null || v === undefined ? ['—', 'c-off'] : v ? ['ON', 'c-on'] : ['OFF', 'c-off'];
+      if (last) {
+        let [t, c] = onOff(last.output); setCard('c-out', t, c, last.online === 0 ? 'ultimo stato noto' : '');
+        [t, c] = onOff(last.input); setCard('c-in', t, c === 'c-on' ? 'c-sw' : c, last.online === 0 ? 'ultimo stato noto' : '');
+        setCard('c-online', last.online === 0 ? 'Offline' : 'Online', last.online === 0 ? 'c-bad' : 'c-ok',
+          age !== null ? 'ultimo messaggio ' + ago(age) : '');
+      }
+      const span = d.now - d.from;
+      setCard('c-ontime', fmtDur(b.onSec), 'c-on', `${Math.round(100 * b.onSec / span)}% · interr. ${fmtDur(b.swSec)}`);
+      setCard('c-starts', String(b.starts), '', d.now - d.from < hours * 3600 - 60
+        ? 'dal ' + fmtFull(d.from * 1000)
+        : `nelle ultime ${hours > 24 ? hours / 24 + ' giornate' : hours + ' ore'}`);
+      const temps = [...d.rows].reverse().find(r => r.temp !== null);
+      document.getElementById('c-temp').textContent = temps ? temps.temp.toFixed(1) : '—';
+
+      document.getElementById('last-update').textContent = 'Aggiornato ' + new Date().toLocaleTimeString('it-IT') +
+        (d.oldest ? ' · dati dal ' + fmtFull(d.oldest * 1000) : '');
+    }
+
+    document.querySelectorAll('#ranges button').forEach(btn => {
+      if (+btn.dataset.h === hours) btn.classList.add('active');
+      btn.addEventListener('click', () => {
+        hours = +btn.dataset.h;
+        localStorage.setItem('bagnoHours', hours);
+        document.querySelectorAll('#ranges button').forEach(x => x.classList.toggle('active', x === btn));
+        load();
+      });
+    });
+    if (!document.querySelector('#ranges button.active')) { hours = 24; document.querySelector('#ranges [data-h="24"]').classList.add('active'); }
+
+    load();
+    setInterval(load, 30000);
+  </script>
+</body>
+
+</html>

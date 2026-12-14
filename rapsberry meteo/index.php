@@ -928,6 +928,15 @@ if ($api !== '') {
         </svg>
         Sensori
       </a>
+      <a class="header-link" href="bagno.php" title="Ventola bagno: interruttore e relè">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+          stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 12c-2-3-1.5-7 1-8 2.5-1 4 2 2 4.5L12 12z" />
+          <path d="M12 12c3.5.5 6 3.5 5 6-1 2.4-4.3 1.6-5-1.5L12 12z" />
+          <path d="M12 12c-1.5 3.3-5.3 4.7-7 2.6-1.6-2 .6-4.6 3.7-4L12 12z" />
+        </svg>
+        Bagno
+      </a>
       <a class="header-link" href="radioscan.php" title="Tutti i dispositivi ricevuti a 433 MHz">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
           stroke-linejoin="round" aria-hidden="true">

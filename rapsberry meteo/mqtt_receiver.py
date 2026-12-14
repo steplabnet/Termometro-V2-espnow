@@ -183,6 +183,24 @@ battery_fields = {}
 battery_last_seen = 0.0
 battery_last_write = 0.0
 
+# ── Bagno fan (Shelly 1 Mini Gen3, MQTT prefix "bagno") ──────────────────────
+# A script on the Shelly reads the wall switch (input:0, detached) and drives
+# the fan relay (switch:0). bagno.php plots both. The Shelly notifies only on
+# change, so a row is written whenever the switch, the relay or the online flag
+# changes, plus a heartbeat so a quiet week still shows the device was alive.
+# Kept in its own tmpfs file (never flash) and pruned to BAGNO_KEEP_DAYS.
+MQTT_TOPIC_BAGNO = "bagno/#"
+BAGNO_DB_PATH = "/dev/shm/bagno.db"
+BAGNO_KEEP_DAYS = 7
+BAGNO_HEARTBEAT = 600        # seconds: re-log an unchanged state this often
+BAGNO_PRUNE_INTERVAL = 3600  # seconds between retention passes
+
+# Current state: input / output are True/False/None (unknown), online likewise.
+bagno_state = {"input": None, "output": None, "online": None}
+bagno_last_write = 0.0
+bagno_last_prune = 0.0
+bagno_lock = threading.Lock()
+
 
 def init_db():
     con = sqlite3.connect(DB_PATH)
@@ -651,6 +669,104 @@ def handle_battery(payload):
           f"(soc={row['soc']}, power={row['battery_power']})")
 
 
+def bagno_init_db():
+    con = sqlite3.connect(BAGNO_DB_PATH)
+    # ts is unix seconds (UTC); input / output / online are 0, 1 or NULL.
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS bagno (
+            ts     INTEGER NOT NULL,
+            input  INTEGER,
+            output INTEGER,
+            online INTEGER,
+            temp   REAL
+        )
+    """)
+    con.execute("CREATE INDEX IF NOT EXISTS bagno_ts ON bagno(ts)")
+    con.commit()
+    con.close()
+
+
+def bagno_bool(v):
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, str):
+        s = v.strip().lower()
+        if s in ("true", "on", "1"):
+            return True
+        if s in ("false", "off", "0"):
+            return False
+    return None
+
+
+def handle_bagno(topic, raw):
+    """Fold one bagno/* message into bagno_state and log it if anything
+    changed (or the heartbeat is due)."""
+    global bagno_last_write, bagno_last_prune
+    leaf = topic[len("bagno/"):]
+    upd = {}
+    temp = None
+    if leaf == "online":
+        b = bagno_bool(raw)
+        if b is not None:
+            upd["online"] = b
+    else:
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            return
+        if not isinstance(payload, dict):
+            return
+        if leaf == "status/switch:0":
+            sw, inp = payload, None
+        elif leaf == "status/input:0":
+            sw, inp = None, payload
+        elif leaf == "events/rpc" and payload.get("method") == "NotifyStatus":
+            params = payload.get("params") or {}
+            sw, inp = params.get("switch:0"), params.get("input:0")
+        else:
+            return
+        if isinstance(sw, dict):
+            if isinstance(sw.get("output"), bool):
+                upd["output"] = sw["output"]
+            t = (sw.get("temperature") or {}).get("tC")
+            if isinstance(t, (int, float)):
+                temp = float(t)
+        if isinstance(inp, dict) and isinstance(inp.get("state"), bool):
+            upd["input"] = inp["state"]
+        # Any status message means the device is connected.
+        if upd:
+            upd["online"] = True
+    if not upd and temp is None:
+        return
+
+    with bagno_lock:
+        changed = any(bagno_state.get(k) != v for k, v in upd.items())
+        bagno_state.update(upd)
+        mono = monotonic()
+        if not changed and mono - bagno_last_write < BAGNO_HEARTBEAT:
+            return
+        bagno_last_write = mono
+        row = {k: (None if v is None else int(v)) for k, v in bagno_state.items()}
+        row["ts"] = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+        row["temp"] = temp
+        try:
+            con = sqlite3.connect(BAGNO_DB_PATH)
+            con.execute("INSERT INTO bagno (ts, input, output, online, temp) "
+                        "VALUES (:ts, :input, :output, :online, :temp)", row)
+            if mono - bagno_last_prune > BAGNO_PRUNE_INTERVAL or bagno_last_prune == 0.0:
+                bagno_last_prune = mono
+                con.execute("DELETE FROM bagno WHERE ts < ?",
+                            (row["ts"] - BAGNO_KEEP_DAYS * 86400,))
+            con.commit()
+            con.close()
+        except Exception as e:
+            print("DB write error (bagno):", e)
+            return
+    if changed:
+        print(f"[{now()}] Bagno: input={row['input']} output={row['output']} "
+              f"online={row['online']}")
+
+
 def on_connect(client, userdata, flags, reason_code, properties):
     if reason_code == 0:
         print(f"[{now()}] Connected to MQTT broker {MQTT_HOST}:{MQTT_PORT}")
@@ -660,9 +776,10 @@ def on_connect(client, userdata, flags, reason_code, properties):
         client.subscribe(MQTT_TOPIC_EM_GRID)
         client.subscribe(MQTT_TOPIC_BATTERY)
         client.subscribe(MQTT_TOPIC_BATTERY_FIELDS)
+        client.subscribe(MQTT_TOPIC_BAGNO)
         print(f"[{now()}] Subscribed to topics: {MQTT_TOPIC}, {MQTT_TOPIC_UFFICIO}, "
               f"{MQTT_TOPIC_EM_PV}, {MQTT_TOPIC_EM_GRID}, "
-              f"{MQTT_TOPIC_BATTERY}, {MQTT_TOPIC_BATTERY_FIELDS}")
+              f"{MQTT_TOPIC_BATTERY}, {MQTT_TOPIC_BATTERY_FIELDS}, {MQTT_TOPIC_BAGNO}")
     else:
         print(f"[{now()}] Connection failed, reason code: {reason_code}")
 
@@ -685,6 +802,12 @@ def topic_matches(topic, pattern):
 
 def on_message(client, userdata, msg):
     timestamp = now()
+    if topic_matches(msg.topic, MQTT_TOPIC_BAGNO):
+        try:
+            handle_bagno(msg.topic, msg.payload.decode("utf-8", errors="replace"))
+        except Exception as e:
+            print("Bagno handler error:", e)
+        return
     # Energy and battery messages arrive every couple of seconds, so they are
     # handled quietly (their handlers log only the row actually stored) and the
     # journal stays readable for the sensor topics.
@@ -738,6 +861,7 @@ def main():
     client.on_message = on_message
 
     init_db()
+    bagno_init_db()
     threading.Thread(target=shelly_poll_loop, daemon=True).start()
     print(f"[{now()}] Connecting to {MQTT_HOST}:{MQTT_PORT}...")
     client.connect(MQTT_HOST, MQTT_PORT, keepalive=60)
