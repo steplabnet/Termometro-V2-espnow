@@ -1273,6 +1273,9 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
     .river-dry { --c: var(--accent-dry); }
     .card.freezing { --c: var(--accent-ice); }
 
+    /* Prossimi giorni: esiste solo nel layout del telefono. */
+    .card[data-card="days"] { display: none; }
+
     @media (max-width: 600px) {
       :root {
         --md-primary: #415f91;
@@ -1442,6 +1445,55 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       /* Pioggia prevista: sul telefono solo quando c'e' qualcosa da dire
          (classe gestita dallo script del nowcast). Sul desktop resta. */
       .card.rain-zero { display: none; }
+
+      /* Prossimi giorni: striscia compatta, una colonna per giorno. */
+      .card[data-card="days"] {
+        display: block;
+        grid-column: 1 / -1;
+        padding: 12px 8px 10px;
+      }
+
+      .card[data-card="days"].days-empty { display: none; }
+
+      .card[data-card="days"] .card-label { margin-bottom: 8px; }
+
+      .days-row {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        width: 100%;
+      }
+
+      .day {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 2px;
+        min-width: 0;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .day + .day { border-left: 1px solid color-mix(in srgb, var(--md-outline-variant) 70%, transparent); }
+
+      .day-name {
+        font-size: 0.6875rem;     /* label-small */
+        font-weight: 500;
+        letter-spacing: 0.03em;
+        color: var(--md-on-surface-variant);
+        text-transform: capitalize;
+      }
+
+      .day-icon { font-size: 1.35rem; line-height: 1.3; }
+
+      .day-temp { font-size: 0.75rem; white-space: nowrap; }
+      .day-temp .max { color: var(--accent-red); font-weight: 500; }
+      .day-temp .min { color: var(--accent-blue); }
+
+      .day-rain {
+        font-size: 0.625rem;
+        font-weight: 500;
+        color: var(--accent-blue);
+        min-height: 0.75rem;
+      }
 
       .card[data-card="tempSole"] .card-unit,
       .card[data-card="tempOmbra"] .card-unit,
@@ -1643,6 +1695,17 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
               id="sky-pv">&mdash;</span></div>
         </div>
         <div id="sky-pr" style="margin-top:3px; font-size:0.65rem; color:var(--text-muted);"></div>
+      </a>
+    </div>
+
+    <!-- 5b. Prossimi giorni: solo telefono, striscia a tutta larghezza sotto
+         Cielo (che di giorno e' a mezza larghezza). Open-Meteo daily in ora
+         locale, riempita da renderDays(); resta nascosta (days-empty) finche'
+         non arrivano i dati o se la richiesta fallisce. -->
+    <div class="card border-sky days-empty" data-card="days">
+      <a href="previsioni.php">
+        <div class="card-label">Prossimi giorni</div>
+        <div class="days-row" id="days-row"></div>
       </a>
     </div>
 
@@ -3158,6 +3221,12 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
         // e' ancora ieri (card FV previsto 7 giorni).
         + '&forecast_days=8&timezone=UTC';
 
+      // Prossimi giorni (solo telefono): giorni locali, oggi + 6.
+      var URL_D = 'https://api.open-meteo.com/v1/forecast'
+        + '?latitude=' + LAT + '&longitude=' + LON
+        + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max'
+        + '&forecast_days=7&timezone=Europe%2FRome';
+
       var rowEl = document.getElementById('rain-row');
       var summaryEl = document.getElementById('rain-summary');
       var totalEl = document.getElementById('rain-total');
@@ -3455,6 +3524,39 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
           (vis >= 10000 ? Math.round(vis / 1000) + ' km' : (vis / 1000).toFixed(1) + ' km'));
       }
 
+      /**
+       * "Prossimi giorni": da domani, sei colonne con giorno, icona WMO,
+       * max/min e la probabilita' di pioggia quando arriva al 30 %. Nessun
+       * dato: la card resta nascosta (days-empty), non mostra trattini.
+       */
+      function renderDays(daily) {
+        var cardEl = document.querySelector('[data-card="days"]');
+        var row = document.getElementById('days-row');
+        var d = daily && daily.daily;
+        if (!cardEl || !row || !d || !d.time) { if (cardEl) cardEl.classList.add('days-empty'); return; }
+        var html = '';
+        for (var i = 1; i < d.time.length && i <= 6; i++) {
+          var parts = d.time[i].split('-');   // "2026-12-15", local day
+          var date = new Date(+parts[0], +parts[1] - 1, +parts[2]);
+          var name = date.toLocaleDateString('it-IT', { weekday: 'short' }).replace('.', '');
+          var code = num((d.weather_code || [])[i]);
+          var w = code !== null && WMO[code] ? WMO[code] : ['❓', '—'];
+          var tMax = num((d.temperature_2m_max || [])[i]);
+          var tMin = num((d.temperature_2m_min || [])[i]);
+          var pr = num((d.precipitation_probability_max || [])[i]);
+          html += '<div class="day" title="' + date.toLocaleDateString('it-IT',
+              { weekday: 'long', day: 'numeric', month: 'long' }) + ' · ' + w[1] + '">'
+            + '<span class="day-name">' + name + '</span>'
+            + '<span class="day-icon">' + w[0] + '</span>'
+            + '<span class="day-temp"><span class="max">' + (tMax === null ? '—' : Math.round(tMax) + '°')
+            + '</span> <span class="min">' + (tMin === null ? '—' : Math.round(tMin) + '°') + '</span></span>'
+            + '<span class="day-rain">' + (pr !== null && pr >= 30 ? '💧' + Math.round(pr) + '%' : '') + '</span>'
+            + '</div>';
+        }
+        row.innerHTML = html;
+        cardEl.classList.toggle('days-empty', html === '');
+      }
+
       function hh(ms) { var d = new Date(ms); return (d.getHours() < 10 ? '0' : '') + d.getHours(); }
 
       function fmtPvW(w) { return w >= 1000 ? (w / 1000).toFixed(1) + ' kW' : Math.round(w) + ' W'; }
@@ -3642,6 +3744,9 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       }
 
       function load() {
+        // The daily strip goes first and on its own: a failure there must not
+        // stop the cards below from rendering (get() already resolves to null).
+        get(URL_D).then(renderDays);
         Promise.all([get(URL), get(URL_H)])
           .then(function (res) { renderSky(res[1]); renderSolar(res[1]); renderPvWeek(res[1]); render(res[0], res[1]); })
           .catch(function () { fail('Previsione non disponibile'); });
