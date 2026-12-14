@@ -1430,6 +1430,15 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
         margin: 2px 0 4px;
       }
 
+      /* Di notte la card FV e' nascosta e lascerebbe un buco accanto a Cielo:
+         il flusso "dense" ci tirerebbe su Fiume Piave, scombinando l'ordine
+         (Piave deve stare dopo Carichi, prima di Pressione). Cielo allora
+         prende la riga intera. "none" copre sia display:none del PHP sia
+         display: none messo dal poller. */
+      .dashboard-grid:has(> .card[data-card="pv"][style*="none"]) > .card[data-card="sky"] {
+        grid-column: 1 / -1;
+      }
+
       .card[data-card="tempSole"] .card-unit,
       .card[data-card="tempOmbra"] .card-unit,
       .card[data-card="tempInterno"] .card-unit {
