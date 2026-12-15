@@ -65,12 +65,14 @@ $rangeFrom = $today0 - ($range - 1) * 86400;
 
 $rows = [];
 $error = null;
+if ($link instanceof mysqli) visite_schema($link);   // model/screen columns may not exist yet
 $res = $link instanceof mysqli ? @$link->query(
-  'SELECT ts, visitor, page, referrer, device, browser, os, last_ts, src, bot, country FROM visite WHERE ts >= ' . (int) $from . ' ORDER BY ts'
+  'SELECT ts, visitor, page, referrer, device, browser, os, last_ts, src, bot, country, model, screen FROM visite WHERE ts >= ' . (int) $from . ' ORDER BY ts'
 ) : false;
 if ($res) {
   while ($r = $res->fetch_assoc()) {
     $r['ts'] = (int) $r['ts']; $r['last_ts'] = max((int) $r['last_ts'], $r['ts']); $r['bot'] = (int) $r['bot'];
+    $r['mdl'] = visite_model_label((string) $r['model'], (string) $r['os'], (string) $r['screen']);
     $rows[] = $r;
   }
 } else {
@@ -87,11 +89,12 @@ function sessions(array $rows): array
       $out[$i]['end'] = max($out[$i]['end'], $r['last_ts']);
       $out[$i]['pages'][] = $r['page'];
       $out[$i]['rows'][] = $idx;
+      if ($out[$i]['mdl'] === '') $out[$i]['mdl'] = $r['mdl'];
     } else {
       $open[$r['visitor']] = count($out);
       $out[] = ['start' => $r['ts'], 'end' => $r['last_ts'], 'visitor' => $r['visitor'], 'pages' => [$r['page']],
         'rows' => [$idx], 'device' => $r['device'], 'os' => $r['os'], 'browser' => $r['browser'],
-        'ref' => $r['referrer'], 'src' => $r['src'], 'country' => $r['country']];
+        'ref' => $r['referrer'], 'src' => $r['src'], 'country' => $r['country'], 'mdl' => $r['mdl']];
     }
   }
   return $out;
@@ -133,7 +136,7 @@ $inRange = array_values(array_filter($rows, static fn($r) => $r['ts'] >= $rangeF
 
 $days = [];   // Y-m-d => [views, visitors set]
 for ($t = $rangeFrom; $t <= $now; $t += 86400) $days[date('Y-m-d', $t)] = [0, []];
-$pages = []; $refs = []; $dev = []; $brw = []; $oss = []; $ctr = []; $hours = array_fill(0, 24, 0);
+$pages = []; $refs = []; $dev = []; $brw = []; $oss = []; $ctr = []; $mdl = []; $hours = array_fill(0, 24, 0);
 foreach ($inRange as $r) {
   $d = date('Y-m-d', $r['ts']);
   if (isset($days[$d])) { $days[$d][0]++; $days[$d][1][$r['visitor']] = 1; }
@@ -151,6 +154,8 @@ foreach ($inRange as $r) {
   $brw[$r['browser']][$r['visitor']] = 1;
   $oss[$r['os']][$r['visitor']] = 1;
   $ctr[$r['country']][$r['visitor']] = 1;
+  // Phones and tablets seen by the new beacon (it always sends the screen).
+  if (($r['device'] !== 'desktop' || $r['model'] === 'iPad') && $r['screen'] !== '') $mdl[$r['mdl']][$r['visitor']] = 1;
   $hours[(int) date('G', $r['ts'])]++;
 }
 uasort($pages, static fn($a, $b) => $b['v'] <=> $a['v']);
@@ -160,7 +165,10 @@ $countSort = static function (array $a): array {
   return $a;
 };
 $refs = $countSort($refs); $dev = $countSort($dev); $brw = $countSort($brw); $oss = $countSort($oss);
-$ctr = $countSort($ctr);
+$mdlVisitors = [];
+foreach ($mdl as $set) $mdlVisitors += $set;
+$mdlVisitors = count($mdlVisitors);
+$ctr = $countSort($ctr); $mdl = $countSort($mdl);
 $ctrNames = [];
 foreach (array_keys($ctr) as $cc) $ctrNames[$cc] = visite_flag((string) $cc) . ' ' . visite_country_name((string) $cc);
 $rangeVisitors = count(array_unique(array_column($inRange, 'visitor')));
@@ -358,7 +366,7 @@ function ago(int $t, int $now, int $today0): string
       <?php else: foreach ($online as $o): ?>
         <div class="online-row">
           <span><?php echo visite_flag($o['country']); ?> <?php echo DEV_ICON[$o['device']] ?? ''; ?> <?php echo h(pageName($o['page'])); ?></span>
-          <span class="visit-meta"><?php echo h($o['os'] . ' · ' . $o['browser']); ?> · da <?php echo dur($now - $o['ts']); ?></span>
+          <span class="visit-meta"><?php echo h(($o['mdl'] !== '' ? $o['mdl'] . ' · ' : '') . $o['os'] . ' · ' . $o['browser']); ?> · da <?php echo dur($now - $o['ts']); ?></span>
         </div>
       <?php endforeach; endif; ?>
     </section>
@@ -416,6 +424,8 @@ function ago(int $t, int $now, int $today0): string
         <?php echo bars($oss, $rangeVisitors); ?>
         <h2 style="margin-top:14px">Browser</h2>
         <?php echo bars($brw, $rangeVisitors); ?>
+        <h2 style="margin-top:14px">Modelli <small>· telefoni e tablet</small></h2>
+        <?php echo bars($mdl, $mdlVisitors, ['' => 'Non rilevabile']); ?>
       </section>
 
       <section class="card">
@@ -432,7 +442,7 @@ function ago(int $t, int $now, int $today0): string
           <div class="visit-head">
             <span><?php echo visite_flag($s['country']); ?> <?php echo DEV_ICON[$s['device']] ?? ''; ?> <b><?php echo ago($s['start'], $now, $today0); ?></b>
               <?php if ($s['end'] > $s['start']): ?><span class="visit-meta"> · <?php echo dur($s['end'] - $s['start']); ?></span><?php endif; ?></span>
-            <span class="visit-meta"><?php echo h($s['os'] . ' · ' . $s['browser']); ?> <span class="who">#<?php echo substr($s['visitor'], 0, 4); ?></span></span>
+            <span class="visit-meta"><?php echo h(($s['mdl'] !== '' ? $s['mdl'] . ' · ' : '') . $s['os'] . ' · ' . $s['browser']); ?> <span class="who">#<?php echo substr($s['visitor'], 0, 4); ?></span></span>
           </div>
           <div class="visit-pages">
             <?php

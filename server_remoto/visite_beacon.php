@@ -5,6 +5,7 @@ declare(strict_types=1);
  * Visite beacon endpoint (POST from visite.js). See visite_lib.php.
  *
  *   e=pv  u=<path+query> r=<document.referrer> p=<page-view id>  -> new row
+ *         m=<device model, Client Hints> s=<screen WxH@dpr>      (optional)
  *   e=hb  p=<id>   heartbeat while the tab is visible               -> last_ts
  *   e=bye p=<id>   tab hidden / closed (sendBeacon)                 -> last_ts
  *
@@ -48,10 +49,13 @@ if ($e === 'pv') {
   $ref = visite_referrer(substr((string) ($_POST['r'] ?? ''), 0, 500));
   $dev = visite_device($ua); $brw = visite_browser($ua); $os = visite_os($ua);
   $cc = visite_country($ip);
-  $st = $db->prepare("INSERT IGNORE INTO visite (ts, visitor, page, referrer, device, browser, os, pv, last_ts, src, country)
-    VALUES (?,?,?,?,?,?,?,?,?,'js',?)");
+  $model = visite_clean_model((string) ($_POST['m'] ?? ''));
+  $scr = (string) ($_POST['s'] ?? '');
+  if (!preg_match('~^\d{2,5}x\d{2,5}@\d{1,2}(\.\d{1,2})?$~', $scr)) $scr = '';
+  $st = $db->prepare("INSERT IGNORE INTO visite (ts, visitor, page, referrer, device, browser, os, pv, last_ts, src, country, model, screen)
+    VALUES (?,?,?,?,?,?,?,?,?,'js',?,?,?)");
   if ($st) {
-    $st->bind_param('isssssssis', $now, $visitor, $page, $ref, $dev, $brw, $os, $pv, $now, $cc);
+    $st->bind_param('isssssssisss', $now, $visitor, $page, $ref, $dev, $brw, $os, $pv, $now, $cc, $model, $scr);
     $st->execute();
   }
 } elseif ($e === 'hb' || $e === 'bye') {

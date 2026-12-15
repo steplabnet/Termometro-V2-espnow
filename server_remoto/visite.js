@@ -19,11 +19,27 @@
       fetch(EP, { method: 'POST', body: b, credentials: 'same-origin', cache: 'no-store', keepalive: true }).catch(function () {});
     } catch (x) {}
   }
+  // Device model, sent once with the page view. Chromium hides it from the
+  // User-Agent ("Android 10; K") but gives it via User-Agent Client Hints;
+  // Safari never does, so the screen (CSS px @ density) lets the stats page
+  // guess the iPhone family. iPadOS Safari poses as a Mac: touch gives it away.
+  var hints = { s: screen.width + 'x' + screen.height + '@' + Math.round((window.devicePixelRatio || 1) * 100) / 100 };
+  if (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) hints.m = 'iPad';
+  var hintsReady = new Promise(function (done) {
+    var uad = navigator.userAgentData;
+    if (!uad || !uad.getHighEntropyValues) return done();
+    setTimeout(done, 800);
+    uad.getHighEntropyValues(['model']).then(function (v) { if (v && v.model) hints.m = v.model; }, function () {}).then(done);
+  });
   function beat() { clearInterval(timer); timer = setInterval(function () { send('hb'); }, 30000); }
   function show() {
     if (!sent) {
       sent = true;
-      send('pv', { u: location.pathname + location.search, r: document.referrer || '' });
+      hintsReady.then(function () {
+        var x = { u: location.pathname + location.search, r: document.referrer || '', s: hints.s };
+        if (hints.m) x.m = hints.m;
+        send('pv', x);
+      });
     } else {
       send('hb');
     }

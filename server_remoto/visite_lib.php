@@ -20,6 +20,10 @@ declare(strict_types=1);
  * "IP to Country Lite" database (CC BY 4.0, credited on visite.php), kept
  * outside the docroot and refreshed monthly by geoip_update.sh. The IP
  * itself is still never stored.
+ *
+ * Model: since 2026-12-15 visite.js also sends the device model where the
+ * browser reveals it (User-Agent Client Hints: Chromium on Android) and the
+ * screen size, from which visite_model_label() guesses the iPhone family.
  */
 
 const VISITE_PAGES = [
@@ -96,6 +100,60 @@ function visite_os(string $ua): string
   if (str_contains($ua, 'Mac OS X') || str_contains($ua, 'Macintosh')) return 'macOS';
   if (str_contains($ua, 'Linux')) return 'Linux';
   return 'Altro';
+}
+
+/**
+ * Model as sent by visite.js (Client Hints model, or 'iPad'), '' if none.
+ * 'K' is Chrome's frozen placeholder, not a model.
+ */
+function visite_clean_model(string $m): string
+{
+  $m = trim($m);
+  if ($m === 'K' || !preg_match('~^[\w .+()/-]{1,40}$~u', $m)) return '';
+  return $m;
+}
+
+// Samsung model codes (first 7 chars, regional suffix dropped).
+const VISITE_SAMSUNG = [
+  'SM-S901' => 'Galaxy S22', 'SM-S906' => 'Galaxy S22+', 'SM-S908' => 'Galaxy S22 Ultra',
+  'SM-S911' => 'Galaxy S23', 'SM-S916' => 'Galaxy S23+', 'SM-S918' => 'Galaxy S23 Ultra', 'SM-S711' => 'Galaxy S23 FE',
+  'SM-S921' => 'Galaxy S24', 'SM-S926' => 'Galaxy S24+', 'SM-S928' => 'Galaxy S24 Ultra', 'SM-S721' => 'Galaxy S24 FE',
+  'SM-S931' => 'Galaxy S25', 'SM-S936' => 'Galaxy S25+', 'SM-S938' => 'Galaxy S25 Ultra',
+  'SM-G991' => 'Galaxy S21', 'SM-G996' => 'Galaxy S21+', 'SM-G998' => 'Galaxy S21 Ultra', 'SM-G990' => 'Galaxy S21 FE',
+  'SM-A145' => 'Galaxy A14', 'SM-A146' => 'Galaxy A14 5G', 'SM-A155' => 'Galaxy A15', 'SM-A156' => 'Galaxy A15 5G',
+  'SM-A165' => 'Galaxy A16', 'SM-A166' => 'Galaxy A16 5G', 'SM-A256' => 'Galaxy A25', 'SM-A266' => 'Galaxy A26',
+  'SM-A336' => 'Galaxy A33', 'SM-A346' => 'Galaxy A34', 'SM-A356' => 'Galaxy A35', 'SM-A366' => 'Galaxy A36',
+  'SM-A525' => 'Galaxy A52', 'SM-A526' => 'Galaxy A52 5G', 'SM-A528' => 'Galaxy A52s', 'SM-A536' => 'Galaxy A53',
+  'SM-A546' => 'Galaxy A54', 'SM-A556' => 'Galaxy A55', 'SM-A566' => 'Galaxy A56',
+  'SM-F731' => 'Galaxy Z Flip5', 'SM-F741' => 'Galaxy Z Flip6', 'SM-F946' => 'Galaxy Z Fold5', 'SM-F956' => 'Galaxy Z Fold6',
+  'SM-X200' => 'Galaxy Tab A8', 'SM-X110' => 'Galaxy Tab A9', 'SM-X210' => 'Galaxy Tab A9+', 'SM-X216' => 'Galaxy Tab A9+',
+];
+
+// iPhone screen in CSS px (portrait) @ density -> family. Safari never says
+// more than "iPhone", so models sharing a screen can't be told apart.
+const VISITE_IPHONE = [
+  '320x568@2' => 'iPhone SE (1ª) / 5s', '375x667@2' => 'iPhone SE / 6–8', '414x736@3' => 'iPhone 6–8 Plus',
+  '375x812@3' => 'iPhone X / XS / 11 Pro / 12–13 mini', '414x896@2' => 'iPhone XR / 11',
+  '414x896@3' => 'iPhone XS Max / 11 Pro Max', '390x844@3' => 'iPhone 12 / 13 / 14',
+  '428x926@3' => 'iPhone 12–13 Pro Max / 14 Plus', '393x852@3' => 'iPhone 14 Pro / 15 / 16',
+  '430x932@3' => 'iPhone 14–15 Pro Max / 15–16 Plus', '402x874@3' => 'iPhone 16 Pro / 17',
+  '440x956@3' => 'iPhone 16–17 Pro Max', '420x912@3' => 'iPhone Air',
+];
+
+/** Readable device model for the stats page, '' when it can't be known. */
+function visite_model_label(string $model, string $os, string $screen): string
+{
+  if ($model !== '') {
+    if (preg_match('~^SM-[A-Z]\d{3}~', $model, $m) && isset(VISITE_SAMSUNG[$m[0]])) return 'Samsung ' . VISITE_SAMSUNG[$m[0]];
+    if (str_starts_with($model, 'SM-')) return 'Samsung ' . $model;
+    if ($model !== 'iPad' || $screen === '') return $model;
+  }
+  if ($os !== 'iOS' && $model !== 'iPad') return '';
+  if (!preg_match('~^(\d+)x(\d+)@([\d.]+)$~', $screen, $m)) return $model;
+  [$w, $h] = [(int) min($m[1], $m[2]), (int) max($m[1], $m[2])];
+  $key = $w . 'x' . $h . '@' . round((float) $m[3]);
+  if (isset(VISITE_IPHONE[$key]) && $model !== 'iPad' && $w < 500) return VISITE_IPHONE[$key];
+  return ($w >= 600 || $model === 'iPad' ? 'iPad' : 'iPhone') . " ({$w}×{$h})";
 }
 
 /** "/grafico.php?var=temperatura&x=1" -> "/grafico.php?var=temperatura"; null if not a page we count. */
@@ -302,4 +360,5 @@ function visite_schema(mysqli $db): void
   if (!isset($cols['src'])) $db->query("ALTER TABLE visite ADD COLUMN src VARCHAR(3) NOT NULL DEFAULT 'log'");
   if (!isset($cols['bot'])) $db->query("ALTER TABLE visite ADD COLUMN bot TINYINT NOT NULL DEFAULT 0");
   if (!isset($cols['country'])) $db->query("ALTER TABLE visite ADD COLUMN country CHAR(2) NOT NULL DEFAULT ''");
+  if (!isset($cols['model'])) $db->query("ALTER TABLE visite ADD COLUMN model VARCHAR(40) NOT NULL DEFAULT '', ADD COLUMN screen VARCHAR(16) NOT NULL DEFAULT ''");
 }
