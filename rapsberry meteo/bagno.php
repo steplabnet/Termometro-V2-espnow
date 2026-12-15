@@ -147,6 +147,8 @@ if (isset($_GET['data'])) {
     @keyframes pulse { 50% { opacity: .45; } }
     .sess-stats { display: flex; gap: .4rem 1.4rem; flex-wrap: wrap; font-size: .8rem; color: #475569; margin-top: .6rem; }
     .sess-stats b { font-weight: 600; }
+    .sess-sum { margin: .9rem 0 0; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+    .sess-sum .card { background: #f8fafc; box-shadow: none; border: 1px solid #e2e8f0; }
 
     .legend { display: flex; gap: 1.2rem; flex-wrap: wrap; font-size: .75rem; color: #64748b; margin-top: .6rem; }
     .legend i { display: inline-block; width: .8rem; height: .8rem; border-radius: .15rem; vertical-align: -.1rem; margin-right: .3rem; }
@@ -201,6 +203,11 @@ if (isset($_GET['data'])) {
     </div>
     <div class="chart-wrap short" id="s-wrap"><canvas id="chart-s"></canvas></div>
     <div class="sess-stats" id="s-stats"></div>
+    <div class="cards sess-sum">
+      <div class="card"><span class="label">Durata ultima accensione interruttore</span><span class="value c-sw" id="r-sw">—</span><span class="sub" id="r-sw-sub"></span></div>
+      <div class="card"><span class="label">Durata ultima accensione ventola</span><span class="value c-on" id="r-fan">—</span><span class="sub" id="r-fan-sub"></span></div>
+      <div class="card"><span class="label">Tempo dall&#39;ultima accensione ventola</span><span class="value" id="r-since">—</span><span class="sub" id="r-since-sub"></span></div>
+    </div>
   </div>
 
   <div class="panel">
@@ -401,9 +408,46 @@ if (isset($_GET['data'])) {
       return { now, from: on, prev, rows };
     }
 
+    // Last ON period of `key` ('input' or 'output') in the week's log:
+    // { on, off } with off null while it is still on, cut short (lost: true)
+    // when the Shelly went offline before reporting OFF.
+    function lastOnPeriod(w, key) {
+      const all = w.prev ? [w.prev, ...w.rows] : w.rows;
+      let prev = null, p = null;
+      for (const r of all) {
+        if (r.online === 0) { if (p && p.off === null) { p.off = r.ts; p.lost = true; } prev = null; continue; }
+        const v = r[key];
+        if (v === null) continue;
+        if (v === 1 && prev === 0) p = { on: r.ts, off: null, lost: false };
+        else if (v === 0 && p && p.off === null) p.off = r.ts;
+        prev = v;
+      }
+      return p;
+    }
+
+    function renderSummary(w) {
+      const hm = ts => new Date(ts * 1000).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+      const day = ts => new Date(ts * 1000).toDateString() === new Date(w.now * 1000).toDateString()
+        ? hm(ts) : fmtFull(ts * 1000).replace(/:\d\d$/, '');
+      const period = (id, p) => {
+        const v = document.getElementById(id), s = document.getElementById(id + '-sub');
+        if (!p) { v.textContent = '—'; s.textContent = 'nessuna negli ultimi 7 giorni'; return; }
+        v.textContent = fmtDur((p.off ?? w.now) - p.on);
+        s.textContent = p.off === null ? `dalle ${day(p.on)} · in corso`
+          : `${day(p.on)} → ${hm(p.off)}${p.lost ? ' (poi offline)' : ''}`;
+      };
+      period('r-sw', lastOnPeriod(w, 'input'));
+      const fan = lastOnPeriod(w, 'output');
+      period('r-fan', fan);
+      document.getElementById('r-since').textContent = fan ? fmtDur(w.now - fan.on) : '—';
+      document.getElementById('r-since-sub').textContent = fan
+        ? (fan.off === null ? 'ventola ancora accesa' : `spenta da ${fmtDur(w.now - fan.off)}`) : '';
+    }
+
     let liveSession = false;
 
     function renderSession(w) {
+      renderSummary(w);
       const on = lastSwitchOn(w);
       const info = document.getElementById('s-info'), stats = document.getElementById('s-stats');
       liveSession = on !== null && w.now < on + SESSION;
