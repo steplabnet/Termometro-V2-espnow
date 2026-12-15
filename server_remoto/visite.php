@@ -442,7 +442,11 @@ function ago(int $t, int $now, int $today0): string
           <div class="visit-head">
             <span><?php echo visite_flag($s['country']); ?> <?php echo DEV_ICON[$s['device']] ?? ''; ?> <b><?php echo ago($s['start'], $now, $today0); ?></b>
               <?php if ($s['end'] > $s['start']): ?><span class="visit-meta"> · <?php echo dur($s['end'] - $s['start']); ?></span><?php endif; ?></span>
-            <span class="visit-meta"><?php echo h(($s['mdl'] !== '' ? $s['mdl'] . ' · ' : '') . $s['os'] . ' · ' . $s['browser']); ?> <span class="who">#<?php echo substr($s['visitor'], 0, 4); ?></span></span>
+            <span class="visit-meta"><?php
+              // iPadOS Safari poses as a Mac: the model says it is a tablet.
+              $devName = str_starts_with($s['mdl'], 'iPad') ? DEV_NAME['tablet'] : (DEV_NAME[$s['device']] ?? $s['device']);
+              echo h($devName . ' · ' . ($s['mdl'] !== '' ? $s['mdl'] . ' · ' : '') . $s['os'] . ' · ' . $s['browser']);
+            ?> <span class="who">#<?php echo substr($s['visitor'], 0, 4); ?></span></span>
           </div>
           <div class="visit-pages">
             <?php
