@@ -135,6 +135,18 @@ if (isset($_GET['data'])) {
     .ranges button.active { background: #0284c7; border-color: #0284c7; color: #fff; }
 
     .chart-wrap { position: relative; height: 260px; }
+    .chart-wrap.short { height: 200px; }
+
+    .sess { margin-bottom: 1rem; }
+    .sess-info { font-size: .8rem; color: #64748b; }
+    .live {
+      display: inline-block; margin-left: .5rem; padding: .05rem .4rem; border-radius: .3rem;
+      background: #dc2626; color: #fff; font-size: .65rem; font-weight: 700; letter-spacing: .06em;
+      vertical-align: .1rem; animation: pulse 1.6s ease-in-out infinite;
+    }
+    @keyframes pulse { 50% { opacity: .45; } }
+    .sess-stats { display: flex; gap: .4rem 1.4rem; flex-wrap: wrap; font-size: .8rem; color: #475569; margin-top: .6rem; }
+    .sess-stats b { font-weight: 600; }
 
     .legend { display: flex; gap: 1.2rem; flex-wrap: wrap; font-size: .75rem; color: #64748b; margin-top: .6rem; }
     .legend i { display: inline-block; width: .8rem; height: .8rem; border-radius: .15rem; vertical-align: -.1rem; margin-right: .3rem; }
@@ -180,6 +192,15 @@ if (isset($_GET['data'])) {
     <div class="card"><span class="label">Ventola accesa</span><span class="value c-on" id="c-ontime">—</span><span class="sub" id="c-ontime-sub"></span></div>
     <div class="card"><span class="label">Accensioni</span><span class="value" id="c-starts">—</span><span class="sub" id="c-starts-sub"></span></div>
     <div class="card"><span class="label">Temp. Shelly</span><span class="value" id="c-temp">—</span><span class="sub">°C, ultimo valore</span></div>
+  </div>
+
+  <div class="panel sess">
+    <div class="panel-head">
+      <h2>Ultima accensione interruttore<span class="live" id="s-live" style="display:none">LIVE</span></h2>
+      <span class="sess-info" id="s-info"></span>
+    </div>
+    <div class="chart-wrap short" id="s-wrap"><canvas id="chart-s"></canvas></div>
+    <div class="sess-stats" id="s-stats"></div>
   </div>
 
   <div class="panel">
@@ -228,7 +249,6 @@ if (isset($_GET['data'])) {
     const OUT_LO = 0, OUT_HI = 1, IN_LO = 1.5, IN_HI = 2.5;
 
     let hours = +(localStorage.getItem('bagnoHours') || 24);
-    let chart = null;
 
     const fmtTime = ms => {
       const d = new Date(ms);
@@ -258,6 +278,19 @@ if (isset($_GET['data'])) {
           ctx.fillStyle = s.kind === 'offline' ? 'rgba(220,38,38,.15)' : 'rgba(148,163,184,.25)';
           ctx.fillRect(x0, a.top, x1 - x0, a.bottom - a.top);
         }
+        ctx.restore();
+      },
+      // Dashed "now" marker (session chart, while its hour is running).
+      afterDatasetsDraw(c) {
+        if (!c.$now) return;
+        const { ctx, chartArea: a, scales: { x } } = c;
+        const px = x.getPixelForValue(c.$now * 1000);
+        if (px < a.left || px > a.right) return;
+        ctx.save();
+        ctx.strokeStyle = '#dc2626';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath(); ctx.moveTo(px, a.top); ctx.lineTo(px, a.bottom); ctx.stroke();
         ctx.restore();
       }
     };
@@ -342,21 +375,93 @@ if (isset($_GET['data'])) {
       }).join('');
     }
 
-    function draw(d, b) {
+    // Last 0 -> 1 of the wall switch (online rows only) in the week's log.
+    function lastSwitchOn(w) {
+      const all = w.prev ? [w.prev, ...w.rows] : w.rows;
+      let prevIn = null, on = null;
+      for (const r of all) {
+        if (r.online === 0 || r.input === null) continue;
+        if (r.input === 1 && prevIn === 0) on = r.ts;
+        prevIn = r.input;
+      }
+      return on;
+    }
+
+    const SESSION = 3600;   // the session chart shows the hour after the switch-on
+
+    function sessionSlice(w, on) {
+      const now = Math.min(w.now, on + SESSION);
+      const all = w.prev ? [w.prev, ...w.rows] : w.rows;
+      let prev = null;
+      const rows = [];
+      for (const r of all) {
+        if (r.ts < on) prev = r;
+        else if (r.ts <= now) rows.push(r);
+      }
+      return { now, from: on, prev, rows };
+    }
+
+    let liveSession = false;
+
+    function renderSession(w) {
+      const on = lastSwitchOn(w);
+      const info = document.getElementById('s-info'), stats = document.getElementById('s-stats');
+      liveSession = on !== null && w.now < on + SESSION;
+      document.getElementById('s-live').style.display = liveSession ? '' : 'none';
+      if (on === null) {
+        document.getElementById('s-wrap').style.display = 'none';
+        info.textContent = 'Nessuna accensione registrata negli ultimi 7 giorni';
+        stats.innerHTML = '';
+        return;
+      }
+      document.getElementById('s-wrap').style.display = '';
+      const d = sessionSlice(w, on), b = build(d);
+      draw('chart-s', d, b, {
+        min: on, max: on + SESSION, now: liveSession ? w.now : null, step: 600,
+        tick: v => new Date(v).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }),
+      });
+
+      const hms = ts => new Date(ts * 1000).toLocaleTimeString('it-IT');
+      const ok = r => r.online !== 0;
+      const relayOn = d.prev && ok(d.prev) && d.prev.output === 1 ? on
+        : d.rows.find(r => ok(r) && r.output === 1)?.ts;
+      const relayOff = relayOn === undefined ? undefined
+        : d.rows.find(r => r.ts > relayOn && ok(r) && r.output === 0)?.ts;
+      const swOff = d.rows.find(r => ok(r) && r.input === 0)?.ts;
+
+      info.textContent = fmtFull(on * 1000) + (liveSession ? ` · ${fmtDur(w.now - on)} fa` : '');
+      const p = [];
+      p.push(relayOn === undefined ? 'Relè: <b>mai acceso</b>'
+        : `Relè ON <b>${hms(relayOn)}</b>` + (relayOn > on ? ` (dopo ${fmtDur(relayOn - on)})` : ''));
+      if (relayOff !== undefined) p.push(`Relè OFF <b>${hms(relayOff)}</b> (acceso ${fmtDur(relayOff - relayOn)})`);
+      p.push(swOff === undefined ? `Interruttore <b>ancora ON</b>`
+        : `Interruttore OFF <b>${hms(swOff)}</b> (dopo ${fmtDur(swOff - on)})`);
+      p.push(`Ventola accesa <b>${fmtDur(b.onSec)}</b>${liveSession ? ' finora' : ' nell\'ora'}`);
+      if (b.offSec > 0) p.push(`<span class="c-bad">Offline ${fmtDur(b.offSec)}</span>`);
+      stats.innerHTML = p.map(x => `<span>${x}</span>`).join('');
+    }
+
+    const charts = {};
+
+    // opt: x range {min, max} in s, tick formatter, optional tick step (s)
+    // and "now" marker (s).
+    function draw(id, d, b, opt) {
       const yLabel = v => ({ [OUT_LO]: 'Relè OFF', [OUT_HI]: 'Relè ON', [IN_LO]: 'Interr. OFF', [IN_HI]: 'Interr. ON' }[v] ?? '');
       const ds = [
         { label: 'Interruttore', data: b.ptsIn, borderColor: '#ca8a04', backgroundColor: 'rgba(202,138,4,.18)', fill: { value: IN_LO } },
         { label: 'Relè ventola', data: b.ptsOut, borderColor: '#0284c7', backgroundColor: 'rgba(2,132,199,.18)', fill: { value: OUT_LO } },
       ].map(x => ({ ...x, stepped: true, borderWidth: 2, pointRadius: 0, spanGaps: false }));
+      let chart = charts[id];
       if (chart) {
         chart.data.datasets.forEach((x, i) => x.data = ds[i].data);
-        chart.options.scales.x.min = d.from * 1000;
-        chart.options.scales.x.max = d.now * 1000;
+        chart.options.scales.x.min = opt.min * 1000;
+        chart.options.scales.x.max = opt.max * 1000;
         chart.$spans = b.spans;
+        chart.$now = opt.now;
         chart.update('none');
         return;
       }
-      chart = new Chart(document.getElementById('chart'), {
+      chart = charts[id] = new Chart(document.getElementById(id), {
         type: 'line',
         data: { datasets: ds },
         plugins: [shadePlugin],
@@ -376,8 +481,11 @@ if (isset($_GET['data'])) {
           },
           scales: {
             x: {
-              type: 'linear', min: d.from * 1000, max: d.now * 1000,
-              ticks: { callback: v => fmtTime(v), maxRotation: 0, autoSkipPadding: 20 },
+              type: 'linear', min: opt.min * 1000, max: opt.max * 1000,
+              ticks: {
+                callback: v => opt.tick(v), maxRotation: 0, autoSkipPadding: 20,
+                ...(opt.step ? { stepSize: opt.step * 1000 } : {}),
+              },
               grid: { color: '#f1f5f9' },
             },
             y: {
@@ -390,6 +498,7 @@ if (isset($_GET['data'])) {
         }
       });
       chart.$spans = b.spans;
+      chart.$now = opt.now;
       chart.update('none');
     }
 
@@ -420,7 +529,8 @@ if (isset($_GET['data'])) {
 
       const d = slice(w, hours);
       const b = build(d);
-      draw(d, b);
+      draw('chart', d, b, { min: d.from, max: d.now, tick: fmtTime });
+      renderSession(w);
       renderTable(w);
 
       const last = b.last;
@@ -451,13 +561,21 @@ if (isset($_GET['data'])) {
         hours = +btn.dataset.h;
         localStorage.setItem('bagnoHours', hours);
         document.querySelectorAll('#ranges button').forEach(x => x.classList.toggle('active', x === btn));
-        load();
+        tick();
       });
     });
     if (!document.querySelector('#ranges button.active')) { hours = 24; document.querySelector('#ranges [data-h="24"]').classList.add('active'); }
 
-    load();
-    setInterval(load, 30000);
+    // Every 5 s while the session hour is running (and the tab is visible),
+    // so a new switch-on or relay change shows up almost at once; 30 s otherwise.
+    let timer = null;
+    async function tick() {
+      clearTimeout(timer);
+      await load();
+      timer = setTimeout(tick, liveSession && !document.hidden ? 5000 : 30000);
+    }
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+    tick();
   </script>
 </body>
 
