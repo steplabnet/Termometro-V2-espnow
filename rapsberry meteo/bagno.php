@@ -135,16 +135,50 @@ if (isset($_GET['script'])) {
     exit;
 }
 
+/** Write endpoints: JSON error and exit unless this is a same-origin POST. */
+function bagno_fail(string $msg, int $code = 400): void
+{
+    http_response_code($code);
+    echo json_encode(['error' => $msg]);
+    exit;
+}
+function bagno_post_only(): void
+{
+    header('Content-Type: application/json');
+    header('Cache-Control: no-store');
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') bagno_fail('Solo POST', 405);
+    $origin = (string)($_SERVER['HTTP_ORIGIN'] ?? '');
+    if ($origin !== '' && parse_url($origin, PHP_URL_HOST) !== parse_url('http://' . ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST)) {
+        bagno_fail('Origine non ammessa', 403);
+    }
+}
+
+// Manual fan control: Switch.Set on switch:0. "on" always carries
+// toggle_after, so the Shelly itself turns the fan off when the time is up
+// (the running script adopts an external change as its own state and would
+// otherwise keep it on, cut only by its 50-min-per-hour limit).
+const FAN_MINUTES = [10, 20, 30];
+if (isset($_GET['setfan'])) {
+    bagno_post_only();
+    $act = (string)($_POST['act'] ?? '');
+    $min = (int)($_POST['min'] ?? 0);
+    if ($act === 'on' && in_array($min, FAN_MINUTES, true)) $params = ['id' => 0, 'on' => true, 'toggle_after' => $min * 60];
+    elseif ($act === 'off') $params = ['id' => 0, 'on' => false];
+    else bagno_fail('Comando non valido');
+    $host = bagno_host();
+    if (bagno_rpc($host, 'Switch.Set', $params) === null) bagno_fail('Shelly non raggiungibile', 502);
+    $st = bagno_rpc($host, 'Switch.GetStatus', ['id' => 0]) ?? [];
+    $end = isset($st['timer_started_at'], $st['timer_duration']) ? (int)round($st['timer_started_at'] + $st['timer_duration']) : null;
+    echo json_encode(['ok' => true, 'output' => $st['output'] ?? null, 'off_at' => $end]);
+    exit;
+}
+
 // Switch the active script: stop and disable every other one, then enable
 // (so it also starts after a reboot) and start the chosen one. POST only, and
 // only from this page (same Origin), so a link or another site can't do it.
 if (isset($_GET['setscript'])) {
-    header('Content-Type: application/json');
-    header('Cache-Control: no-store');
-    $fail = function (string $msg, int $code = 400) { http_response_code($code); echo json_encode(['error' => $msg]); exit; };
-    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') $fail('Solo POST', 405);
-    $origin = (string)($_SERVER['HTTP_ORIGIN'] ?? '');
-    if ($origin !== '' && parse_url($origin, PHP_URL_HOST) !== parse_url('http://' . ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST)) $fail('Origine non ammessa', 403);
+    bagno_post_only();
+    $fail = 'bagno_fail';
     $id = (int)($_POST['id'] ?? -1);
     $host = bagno_host();
     $cur = bagno_scripts($host);
@@ -293,6 +327,13 @@ if (isset($_GET['setscript'])) {
     tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
     .partial { display: block; font-size: .7rem; font-weight: 400; color: #94a3b8; }
 
+    .fan-btns { display: flex; gap: .5rem; flex-wrap: wrap; }
+    .fan-btns button { border: 1px solid #0284c7; border-radius: .5rem; padding: .55rem 1rem; font: inherit; font-size: .9rem; font-weight: 600; cursor: pointer; }
+    .fan-btns .fan-on { background: #0284c7; color: #fff; }
+    .fan-btns .fan-off { background: #fff; color: #475569; border-color: #cbd5e1; }
+    .fan-btns button:disabled { opacity: .5; cursor: default; }
+    #fan-msg.err { color: #dc2626; }
+
     table.scripts th, table.scripts td { text-align: left; }
     table.scripts tr.run td { color: #0284c7; font-weight: 600; }
     .sc-set { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin-top: .9rem; font-size: .85rem; }
@@ -336,6 +377,16 @@ if (isset($_GET['setscript'])) {
     <div class="card"><span class="label">Temp. Shelly</span><span class="value" id="c-temp">—</span><span class="sub">°C, ultimo valore</span></div>
     <div class="card"><span class="label">Script attivo</span><span class="value small" id="c-script">—</span><span class="sub" id="c-script-sub"></span></div>
     <div class="card"><span class="label">Interno</span><span class="value c-temp-in" id="c-int">—</span><span class="sub" id="c-int-sub"></span></div>
+  </div>
+
+  <div class="panel sess">
+    <div class="panel-head"><h2>Comando manuale ventola</h2><span class="sess-info" id="fan-msg"></span></div>
+    <div class="fan-btns">
+      <button type="button" class="fan-on" data-act="on" data-min="10">Accendi 10 min</button>
+      <button type="button" class="fan-on" data-act="on" data-min="20">Accendi 20 min</button>
+      <button type="button" class="fan-on" data-act="on" data-min="30">Accendi 30 min</button>
+      <button type="button" class="fan-off" data-act="off">Spegni</button>
+    </div>
   </div>
 
   <div class="panel sess">
@@ -921,6 +972,28 @@ if (isset($_GET['setscript'])) {
         btn.disabled = false;
       }
     });
+
+    // Manual fan buttons: the Shelly answers at once; the relay change reaches
+    // the history over MQTT a moment later, so the page reloads shortly after.
+    document.querySelectorAll('.fan-btns button').forEach(btn => btn.addEventListener('click', async () => {
+      const msg = document.getElementById('fan-msg');
+      const all = document.querySelectorAll('.fan-btns button');
+      all.forEach(b => b.disabled = true);
+      msg.className = 'sess-info'; msg.textContent = 'Invio allo Shelly…';
+      try {
+        const body = new URLSearchParams({ act: btn.dataset.act, min: btn.dataset.min || '' });
+        const r = await (await fetch('bagno.php?setfan=1', { method: 'POST', body, cache: 'no-store' })).json();
+        if (r.error) throw new Error(r.error);
+        const hm = ts => new Date(ts * 1000).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+        msg.textContent = r.output ? 'Ventola accesa' + (r.off_at ? `, si spegne alle ${hm(r.off_at)}` : '')
+          : r.output === false ? 'Ventola spenta' : 'Comando inviato';
+      } catch (e) {
+        msg.className = 'sess-info err'; msg.textContent = 'Errore: ' + e.message;
+      } finally {
+        all.forEach(b => b.disabled = false);
+        setTimeout(tick, 1500);
+      }
+    }));
 
     document.querySelectorAll('#ranges button').forEach(btn => {
       if (+btn.dataset.h === hours) btn.classList.add('active');
