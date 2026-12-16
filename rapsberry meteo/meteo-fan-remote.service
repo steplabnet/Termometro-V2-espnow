@@ -1,0 +1,23 @@
+# systemd unit for fan_remote.py (Pi <-> remote ventole.php bridge).
+#
+#   sudo cp /var/www/html/meteo-fan-remote.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now meteo-fan-remote
+#   journalctl -u meteo-fan-remote -f
+
+[Unit]
+Description=Fan remote bridge (bagno.php / ventola_ufficio.php <-> mqtt1.steplab.net)
+After=network-online.target apache2.service meteo-receiver.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=admin
+WorkingDirectory=/var/www/html
+ExecStart=/usr/bin/python3 /var/www/html/fan_remote.py
+Restart=always
+RestartSec=10
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

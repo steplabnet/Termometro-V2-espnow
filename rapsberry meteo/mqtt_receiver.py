@@ -183,23 +183,16 @@ battery_fields = {}
 battery_last_seen = 0.0
 battery_last_write = 0.0
 
-# ── Bagno fan (Shelly 1 Mini Gen3, MQTT prefix "bagno") ──────────────────────
-# A script on the Shelly reads the wall switch (input:0, detached) and drives
-# the fan relay (switch:0). bagno.php plots both. The Shelly notifies only on
-# change, so a row is written whenever the switch, the relay or the online flag
-# changes, plus a heartbeat so a quiet week still shows the device was alive.
-# Kept in its own tmpfs file (never flash) and pruned to BAGNO_KEEP_DAYS.
-MQTT_TOPIC_BAGNO = "bagno/#"
-BAGNO_DB_PATH = "/dev/shm/bagno.db"
-BAGNO_KEEP_DAYS = 7
-BAGNO_HEARTBEAT = 600        # seconds: re-log an unchanged state this often
-BAGNO_PRUNE_INTERVAL = 3600  # seconds between retention passes
-
-# Current state: input / output are True/False/None (unknown), online likewise.
-bagno_state = {"input": None, "output": None, "online": None}
-bagno_last_write = 0.0
-bagno_last_prune = 0.0
-bagno_lock = threading.Lock()
+# ── Shelly fan relays (Shelly 1 Mini Gen3) ──────────────────────────────────
+# Each fan Shelly publishes under its own prefix: the wall switch (input:0) and
+# the fan relay (switch:0). The Shelly notifies only on change, so a row is
+# written whenever the switch, the relay or the online flag changes, plus a
+# heartbeat so a quiet week still shows the device was alive. Each device has
+# its own tmpfs file (never flash), pruned to its keep_days.
+#   bagno           bathroom fan, a Shelly script drives the relay (bagno.php)
+#   ventolaufficio  office fan, relay follows the switch (ventola_ufficio.php)
+FAN_HEARTBEAT = 600        # seconds: re-log an unchanged state this often
+FAN_PRUNE_INTERVAL = 3600  # seconds between retention passes
 
 
 def init_db():
@@ -669,33 +662,142 @@ def handle_battery(payload):
           f"(soc={row['soc']}, power={row['battery_power']})")
 
 
-def bagno_init_db():
-    con = sqlite3.connect(BAGNO_DB_PATH)
-    # ts is unix seconds (UTC); input / output / online are 0, 1 or NULL.
-    con.execute("""
-        CREATE TABLE IF NOT EXISTS bagno (
-            ts     INTEGER NOT NULL,
-            input  INTEGER,
-            output INTEGER,
-            online INTEGER,
-            temp   REAL
-        )
-    """)
-    con.execute("CREATE INDEX IF NOT EXISTS bagno_ts ON bagno(ts)")
-    con.commit()
-    # Carry the switch / relay state across a receiver restart: the Shelly
-    # sends them only on change, so without this they stay unknown (a blank
-    # lane on bagno.php) until the next flip. online is left to the retained
-    # bagno/online message that arrives on subscribe.
-    for col in ("input", "output"):
-        last = con.execute(f"SELECT {col} FROM bagno WHERE {col} IS NOT NULL "
-                           "ORDER BY ts DESC LIMIT 1").fetchone()
-        if last:
-            bagno_state[col] = bool(last[0])
-    con.close()
+class FanLog:
+    """Change log of one fan Shelly: topics <prefix>/#, rows in <table> of
+    <db_path> (ts unix seconds UTC; input / output / online 0, 1 or NULL)."""
+
+    def __init__(self, prefix, db_path, table, keep_days, label):
+        self.prefix = prefix
+        self.topic = prefix + "/#"
+        self.db_path = db_path
+        self.table = table
+        self.keep_days = keep_days
+        self.label = label
+        # input / output / online are True/False/None (unknown).
+        self.state = {"input": None, "output": None, "online": None}
+        self.last_write = 0.0
+        self.last_prune = 0.0
+        self.lock = threading.Lock()
+
+    def init_db(self):
+        con = sqlite3.connect(self.db_path)
+        con.execute(f"""
+            CREATE TABLE IF NOT EXISTS {self.table} (
+                ts     INTEGER NOT NULL,
+                input  INTEGER,
+                output INTEGER,
+                online INTEGER,
+                temp   REAL
+            )
+        """)
+        con.execute(f"CREATE INDEX IF NOT EXISTS {self.table}_ts ON {self.table}(ts)")
+        con.commit()
+        # Carry the switch / relay state across a receiver restart: the Shelly
+        # sends them only on change, so without this they stay unknown (a blank
+        # lane on the page) until the next flip. online is left to the retained
+        # <prefix>/online message that arrives on subscribe.
+        for col in ("input", "output"):
+            last = con.execute(f"SELECT {col} FROM {self.table} WHERE {col} IS NOT NULL "
+                               "ORDER BY ts DESC LIMIT 1").fetchone()
+            if last:
+                self.state[col] = bool(last[0])
+        con.close()
+
+    def handle(self, topic, raw):
+        """Fold one <prefix>/* message into the state and log it if anything
+        changed (or the heartbeat is due)."""
+        leaf = topic[len(self.prefix) + 1:]
+        upd = {}
+        temp = None
+        if leaf == "online":
+            b = fan_bool(raw)
+            if b is not None:
+                upd["online"] = b
+        else:
+            try:
+                payload = json.loads(raw)
+            except json.JSONDecodeError:
+                return
+            if not isinstance(payload, dict):
+                return
+            if leaf == "status/switch:0":
+                sw, inp = payload, None
+            elif leaf == "status/input:0":
+                sw, inp = None, payload
+            elif leaf == "events/rpc" and payload.get("method") == "NotifyStatus":
+                params = payload.get("params") or {}
+                sw, inp = params.get("switch:0"), params.get("input:0")
+            elif leaf == "pi/rpc" and isinstance(payload.get("result"), dict):
+                # Answer to the Shelly.GetStatus asked in request_status().
+                res = payload["result"]
+                sw, inp = res.get("switch:0"), res.get("input:0")
+            else:
+                return
+            if isinstance(sw, dict):
+                if isinstance(sw.get("output"), bool):
+                    upd["output"] = sw["output"]
+                t = (sw.get("temperature") or {}).get("tC")
+                if isinstance(t, (int, float)):
+                    temp = float(t)
+            if isinstance(inp, dict) and isinstance(inp.get("state"), bool):
+                upd["input"] = inp["state"]
+            # Any status message means the device is connected.
+            if upd:
+                upd["online"] = True
+        if not upd and temp is None:
+            return
+        self.log(upd, temp)
+
+    def request_status(self, client):
+        """Ask the Shelly for its full status over MQTT RPC. It notifies only
+        on change, so without this a fresh log stays unknown until the switch
+        is next flipped. The answer comes back on <prefix>/pi/rpc."""
+        client.publish(self.prefix + "/rpc", json.dumps(
+            {"id": 1, "src": self.prefix + "/pi", "method": "Shelly.GetStatus"}))
+
+    def log(self, upd, temp=None):
+        """Apply `upd` to the state and write a row if it changed something or
+        the heartbeat is due. Called with {} by fan_heartbeat_loop, so an idle
+        Shelly (it notifies only on change, and nothing at all while offline)
+        still gets a row every FAN_HEARTBEAT: a gap in the log then means the
+        receiver itself was down, which the page shades as "no data"."""
+        with self.lock:
+            changed = any(self.state.get(k) != v for k, v in upd.items())
+            self.state.update(upd)
+            mono = monotonic()
+            if not changed and mono - self.last_write < FAN_HEARTBEAT:
+                return
+            if all(v is None for v in self.state.values()):
+                return
+            self.last_write = mono
+            row = {k: (None if v is None else int(v)) for k, v in self.state.items()}
+            row["ts"] = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+            row["temp"] = temp
+            try:
+                con = sqlite3.connect(self.db_path)
+                con.execute(f"INSERT INTO {self.table} (ts, input, output, online, temp) "
+                            "VALUES (:ts, :input, :output, :online, :temp)", row)
+                if mono - self.last_prune > FAN_PRUNE_INTERVAL or self.last_prune == 0.0:
+                    self.last_prune = mono
+                    con.execute(f"DELETE FROM {self.table} WHERE ts < ?",
+                                (row["ts"] - self.keep_days * 86400,))
+                con.commit()
+                con.close()
+            except Exception as e:
+                print(f"DB write error ({self.prefix}):", e)
+                return
+        if changed:
+            print(f"[{now()}] {self.label}: input={row['input']} output={row['output']} "
+                  f"online={row['online']}")
 
 
-def bagno_bool(v):
+FAN_LOGS = [
+    FanLog("bagno", "/dev/shm/bagno.db", "bagno", 7, "Bagno"),
+    FanLog("ventolaufficio", "/dev/shm/ventolaufficio.db", "ventola", 31, "Ventola ufficio"),
+]
+
+
+def fan_bool(v):
     if isinstance(v, bool):
         return v
     if isinstance(v, str):
@@ -707,92 +809,14 @@ def bagno_bool(v):
     return None
 
 
-def handle_bagno(topic, raw):
-    """Fold one bagno/* message into bagno_state and log it if anything
-    changed (or the heartbeat is due)."""
-    leaf = topic[len("bagno/"):]
-    upd = {}
-    temp = None
-    if leaf == "online":
-        b = bagno_bool(raw)
-        if b is not None:
-            upd["online"] = b
-    else:
-        try:
-            payload = json.loads(raw)
-        except json.JSONDecodeError:
-            return
-        if not isinstance(payload, dict):
-            return
-        if leaf == "status/switch:0":
-            sw, inp = payload, None
-        elif leaf == "status/input:0":
-            sw, inp = None, payload
-        elif leaf == "events/rpc" and payload.get("method") == "NotifyStatus":
-            params = payload.get("params") or {}
-            sw, inp = params.get("switch:0"), params.get("input:0")
-        else:
-            return
-        if isinstance(sw, dict):
-            if isinstance(sw.get("output"), bool):
-                upd["output"] = sw["output"]
-            t = (sw.get("temperature") or {}).get("tC")
-            if isinstance(t, (int, float)):
-                temp = float(t)
-        if isinstance(inp, dict) and isinstance(inp.get("state"), bool):
-            upd["input"] = inp["state"]
-        # Any status message means the device is connected.
-        if upd:
-            upd["online"] = True
-    if not upd and temp is None:
-        return
-    bagno_log(upd, temp)
-
-
-def bagno_log(upd, temp=None):
-    """Apply `upd` to bagno_state and write a row if it changed something or
-    the heartbeat is due. Called with {} by bagno_heartbeat_loop, so an idle
-    Shelly (it notifies only on change, and nothing at all while offline)
-    still gets a row every BAGNO_HEARTBEAT: a gap in the log then means the
-    receiver itself was down, which is what bagno.php shades as "no data"."""
-    global bagno_last_write, bagno_last_prune
-    with bagno_lock:
-        changed = any(bagno_state.get(k) != v for k, v in upd.items())
-        bagno_state.update(upd)
-        mono = monotonic()
-        if not changed and mono - bagno_last_write < BAGNO_HEARTBEAT:
-            return
-        if all(v is None for v in bagno_state.values()):
-            return
-        bagno_last_write = mono
-        row = {k: (None if v is None else int(v)) for k, v in bagno_state.items()}
-        row["ts"] = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
-        row["temp"] = temp
-        try:
-            con = sqlite3.connect(BAGNO_DB_PATH)
-            con.execute("INSERT INTO bagno (ts, input, output, online, temp) "
-                        "VALUES (:ts, :input, :output, :online, :temp)", row)
-            if mono - bagno_last_prune > BAGNO_PRUNE_INTERVAL or bagno_last_prune == 0.0:
-                bagno_last_prune = mono
-                con.execute("DELETE FROM bagno WHERE ts < ?",
-                            (row["ts"] - BAGNO_KEEP_DAYS * 86400,))
-            con.commit()
-            con.close()
-        except Exception as e:
-            print("DB write error (bagno):", e)
-            return
-    if changed:
-        print(f"[{now()}] Bagno: input={row['input']} output={row['output']} "
-              f"online={row['online']}")
-
-
-def bagno_heartbeat_loop():
+def fan_heartbeat_loop():
     while True:
         sleep(30)
-        try:
-            bagno_log({})
-        except Exception as e:
-            print("Bagno heartbeat error:", e)
+        for f in FAN_LOGS:
+            try:
+                f.log({})
+            except Exception as e:
+                print(f"{f.label} heartbeat error:", e)
 
 
 def on_connect(client, userdata, flags, reason_code, properties):
@@ -804,10 +828,13 @@ def on_connect(client, userdata, flags, reason_code, properties):
         client.subscribe(MQTT_TOPIC_EM_GRID)
         client.subscribe(MQTT_TOPIC_BATTERY)
         client.subscribe(MQTT_TOPIC_BATTERY_FIELDS)
-        client.subscribe(MQTT_TOPIC_BAGNO)
+        for f in FAN_LOGS:
+            client.subscribe(f.topic)
+            f.request_status(client)
         print(f"[{now()}] Subscribed to topics: {MQTT_TOPIC}, {MQTT_TOPIC_UFFICIO}, "
               f"{MQTT_TOPIC_EM_PV}, {MQTT_TOPIC_EM_GRID}, "
-              f"{MQTT_TOPIC_BATTERY}, {MQTT_TOPIC_BATTERY_FIELDS}, {MQTT_TOPIC_BAGNO}")
+              f"{MQTT_TOPIC_BATTERY}, {MQTT_TOPIC_BATTERY_FIELDS}, "
+              + ", ".join(f.topic for f in FAN_LOGS))
     else:
         print(f"[{now()}] Connection failed, reason code: {reason_code}")
 
@@ -830,12 +857,13 @@ def topic_matches(topic, pattern):
 
 def on_message(client, userdata, msg):
     timestamp = now()
-    if topic_matches(msg.topic, MQTT_TOPIC_BAGNO):
-        try:
-            handle_bagno(msg.topic, msg.payload.decode("utf-8", errors="replace"))
-        except Exception as e:
-            print("Bagno handler error:", e)
-        return
+    for f in FAN_LOGS:
+        if topic_matches(msg.topic, f.topic):
+            try:
+                f.handle(msg.topic, msg.payload.decode("utf-8", errors="replace"))
+            except Exception as e:
+                print(f"{f.label} handler error:", e)
+            return
     # Energy and battery messages arrive every couple of seconds, so they are
     # handled quietly (their handlers log only the row actually stored) and the
     # journal stays readable for the sensor topics.
@@ -889,9 +917,10 @@ def main():
     client.on_message = on_message
 
     init_db()
-    bagno_init_db()
+    for f in FAN_LOGS:
+        f.init_db()
     threading.Thread(target=shelly_poll_loop, daemon=True).start()
-    threading.Thread(target=bagno_heartbeat_loop, daemon=True).start()
+    threading.Thread(target=fan_heartbeat_loop, daemon=True).start()
     print(f"[{now()}] Connecting to {MQTT_HOST}:{MQTT_PORT}...")
     client.connect(MQTT_HOST, MQTT_PORT, keepalive=60)
     client.loop_forever()

@@ -55,6 +55,9 @@ TARGETS=(
   "radioscan.php|/var/www/html|"
   "sensori.php|/var/www/html|"
   "bagno.php|/var/www/html|"
+  "ventola_ufficio.php|/var/www/html|"
+  "fan_remote.py|/var/www/html|meteo-fan-remote.service"
+  "meteo-fan-remote.service|/var/www/html|"
   "bagno_humidity.py|/var/www/html|meteo-bagno-hum.service"
   "meteo-bagno-hum.service|/var/www/html|"
   # rtl433-collector.py / rtl433-collector.service go to /usr/local/bin and
@@ -138,7 +141,7 @@ done
 if [ -n "${present:-}" ]; then
   echo
   sh_remote "systemctl --no-pager --property=Id,ActiveState,SubState show$present | grep -v '^$'" || true
-  sh_remote "pgrep -af 'meteo.py|bagno_humidity.py|mqtt_receiver.py|alarm_watcher.py|crono_watcher.py|crono_remote.py|battery_bridge.py'"
+  sh_remote "pgrep -af 'meteo.py|bagno_humidity.py|mqtt_receiver.py|alarm_watcher.py|crono_watcher.py|crono_remote.py|fan_remote.py|battery_bridge.py'"
 fi
 
 echo

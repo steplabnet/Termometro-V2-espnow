@@ -29,6 +29,7 @@ declare(strict_types=1);
 const VISITE_PAGES = [
   '/', '/index.php', '/grafico.php', '/previsioni.php', '/energia_giorni.php',
   '/rendimento_classi.php', '/crono.php', '/temp_stats.php', '/dashboard.php',
+  '/ventole.php',
 ];
 // Query keys kept in the stored page name (which chart / which sensor / which day).
 const VISITE_KEEP_QUERY = ['var', 'd'];

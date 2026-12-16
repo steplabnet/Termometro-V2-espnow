@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Bridge between the Pi's two fan pages and their remote view on cesana.
+
+The Pi stays in charge: the Shellys are reached only from the local network,
+through the local pages. This script lets the remote ventole.php see and drive
+them, over the same public broker crono_remote.py uses:
+
+  casa/ventole/req        remote page -> Pi: {"id", "ts"}, asks for the state
+  casa/ventole/resp/<id>  Pi -> remote page: JSON snapshot (both fans, 48 h log)
+  casa/ventole/cmd        remote page -> Pi: {"id", "ts", "fan", "act", "min"}
+  casa/ventole/ack/<id>   Pi -> remote page: {"ok", "msg"}
+
+Nothing is retained and nothing is stored off the Pi: the remote page asks
+for the state on every load and the broker only passes the answer along (a
+retained message could end up in the broker's persistence file). No answer
+within a few seconds means the Pi is not reachable. On the Pi the log itself
+lives in /dev/shm.
+
+A command is replayed as the same POST the local page's buttons send
+(bagno.php?setfan=1 / ventola_ufficio.php?setfan=1), so a remote action goes
+through exactly the code a tap on the local page does, including the end of
+a forced humidity run on a manual "Spegni" in the bathroom.
+
+Kept out of mqtt_receiver.py on purpose: if the internet or this bridge
+misbehaves, the local logging and pages are not affected.
+"""
+
+import json
+import os
+import queue
+import re
+import sqlite3
+import time
+from collections import deque
+
+import paho.mqtt.client as mqtt
+import requests
+
+# ── Remote broker (same account crono_remote.py uses) ───────────────────────
+MQTT_HOST = "mqtt1.steplab.net"
+MQTT_PORT = 1883
+MQTT_USER = "mark"
+MQTT_PASSWORD = "78f25d"
+TOPIC_REQ = "casa/ventole/req"
+TOPIC_RESP = "casa/ventole/resp/"
+TOPIC_CMD = "casa/ventole/cmd"
+TOPIC_ACK = "casa/ventole/ack/"
+
+# ── Local sources ───────────────────────────────────────────────────────────
+# key: (sqlite file, table, local page with ?setfan=1, minutes it accepts for "on")
+FANS = {
+    "bagno": ("/dev/shm/bagno.db", "bagno", "http://127.0.0.1/bagno.php", (10, 20, 30)),
+    "ufficio": ("/dev/shm/ventolaufficio.db", "ventola", "http://127.0.0.1/ventola_ufficio.php",
+                (0, 30, 60, 120, 240)),
+}
+HUM_CFG = "/var/www/html/bagno_hum.json"
+HUM_STATE = "/dev/shm/bagno_hum_state.json"
+SCRIPT_CACHE = "/dev/shm/bagno_scripts.json"
+METEO_DB = "/dev/shm/meteo.db"
+
+# ── Tuning ──────────────────────────────────────────────────────────────────
+HISTORY = 48 * 3600        # seconds of log sent in the snapshot
+SNAPSHOT_CACHE = 2         # seconds a read snapshot is reused for further requests
+CMD_MAX_AGE = 120          # drop commands older than this (delayed by an outage)
+CMD_MAX_SKEW = 60          # ...or stamped this far in the future
+
+commands: "queue.Queue[dict]" = queue.Queue()
+requests_q: "queue.Queue[str]" = queue.Queue()
+seen_ids = deque(maxlen=200)
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            v = json.load(f)
+        return v if isinstance(v, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def fan_log(db_path, table, since):
+    """Rows [ts, input, output, online] since `since`, the last row before it
+    (state at the left edge) and the oldest ts; None if there is no log."""
+    if not os.path.exists(db_path):
+        return None
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2)
+    try:
+        cols = "ts, input, output, online"
+        prev = con.execute(f"SELECT {cols} FROM {table} WHERE ts < ? ORDER BY ts DESC LIMIT 1",
+                           (since,)).fetchone()
+        rows = con.execute(f"SELECT {cols} FROM {table} WHERE ts >= ? ORDER BY ts",
+                           (since,)).fetchall()
+        oldest = con.execute(f"SELECT MIN(ts) FROM {table}").fetchone()[0]
+        temp = con.execute(f"SELECT temp FROM {table} WHERE temp IS NOT NULL "
+                           "ORDER BY ts DESC LIMIT 1").fetchone()
+    finally:
+        con.close()
+    return {
+        "rows": [list(r) for r in rows],
+        "prev": list(prev) if prev else None,
+        "oldest": oldest,
+        "temp": temp[0] if temp else None,
+    }
+
+
+def interior():
+    """Last interior reading (tMobile / hMobile) from meteo.db."""
+    try:
+        con = sqlite3.connect(f"file:{METEO_DB}?mode=ro", uri=True, timeout=2)
+        try:
+            r = con.execute("SELECT CAST(strftime('%s', timestamp) AS INTEGER), tMobile, hMobile "
+                            "FROM meteo WHERE tMobile > -99 ORDER BY id DESC LIMIT 1").fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    if not r:
+        return None
+    return {"ts": r[0], "temp": r[1], "hum": r[2] if r[2] is not None and r[2] >= 0 else None}
+
+
+def read_snapshot():
+    since = int(time.time()) - HISTORY
+    fans = {}
+    for key, (db, table, _url, minutes) in FANS.items():
+        try:
+            fans[key] = fan_log(db, table, since)
+        except sqlite3.Error as e:
+            fans[key] = {"error": str(e)}
+        if fans[key] is not None:
+            fans[key]["minutes"] = list(minutes)
+    b = fans.get("bagno")
+    if b is not None:
+        hum = read_json(HUM_STATE) or {}
+        cfg = read_json(HUM_CFG) or {}
+        b["hum"] = {
+            "enabled": bool(cfg.get("enabled")), "h_max": cfg.get("h_max"), "h_min": cfg.get("h_min"),
+            "ts": hum.get("ts"), "status": hum.get("status"), "forced": hum.get("forced"),
+            "since": hum.get("since"),
+        }
+        sc = read_json(SCRIPT_CACHE) or {}
+        b["script"] = [s.get("name") or f"Script {s.get('id')}" for s in sc.get("scripts", []) if s.get("running")]
+    return {"fans": fans, "interior": interior()}
+
+
+def on_connect(client, userdata, flags, reason_code, properties):
+    if reason_code != 0:
+        log(f"[mqtt] connect refused: {reason_code}")
+        return
+    log(f"[mqtt] connected to {MQTT_HOST}")
+    client.subscribe([(TOPIC_CMD, 1), (TOPIC_REQ, 0)])
+
+
+def on_disconnect(client, userdata, flags, reason_code, properties):
+    log(f"[mqtt] disconnected: {reason_code}")
+
+
+def on_message(client, userdata, msg):
+    try:
+        cmd = json.loads(msg.payload.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        log("[cmd] ignoring unparseable message")
+        return
+    if not isinstance(cmd, dict):
+        return
+    cid = str(cmd.get("id", ""))
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", cid):
+        log("[cmd] ignoring message without a valid id")
+        return
+    if msg.topic == TOPIC_REQ:
+        requests_q.put(cid)
+        return
+    if cid in seen_ids:
+        return
+    seen_ids.append(cid)
+    try:
+        age = time.time() - float(cmd.get("ts", 0))
+    except (TypeError, ValueError):
+        age = float("inf")
+    if age > CMD_MAX_AGE or age < -CMD_MAX_SKEW:
+        log(f"[cmd] {cid}: dropped, {int(age)}s old")
+        ack(client, cid, False, "Comando scaduto, non applicato")
+        return
+    commands.put(cmd)
+
+
+def ack(client, cid, ok, text):
+    client.publish(TOPIC_ACK + cid, json.dumps({"ok": ok, "msg": text}), qos=1)
+
+
+def apply_command(cmd):
+    """Replay one remote command as the local page's button POST; returns (ok, msg)."""
+    fan = FANS.get(str(cmd.get("fan")))
+    act = cmd.get("act")
+    if not fan or act not in ("on", "off"):
+        return False, "Comando non valido"
+    form = {"act": act}
+    if act == "on":
+        try:
+            minutes = int(cmd.get("min", -1))
+        except (TypeError, ValueError):
+            minutes = -1
+        if minutes not in fan[3]:
+            return False, "Durata non ammessa"
+        form["min"] = str(minutes)
+    try:
+        r = requests.post(fan[2], params={"setfan": 1}, data=form, timeout=15)
+        res = r.json()
+    except Exception as e:
+        return False, f"Errore sul Pi: {e}"
+    if res.get("error"):
+        ok, text = False, str(res["error"])
+    elif res.get("output") is True:
+        off_at = res.get("off_at")
+        ok, text = True, "Ventola accesa" + (time.strftime(", si spegne alle %H:%M", time.localtime(off_at))
+                                             if off_at else "")
+    elif res.get("output") is False:
+        ok, text = True, "Ventola spenta"
+    else:
+        ok, text = True, "Comando inviato"
+    log(f"[cmd] {cmd['id']} {cmd.get('fan')} {form} -> {'ok' if ok else 'FAIL'}: {text}")
+    return ok, text
+
+
+class Snapshots:
+    """Answers state requests, reusing a read for SNAPSHOT_CACHE seconds so a
+    burst of page loads costs one read of the local files."""
+
+    def __init__(self, client):
+        self.client = client
+        self.body = None
+        self.read_at = 0.0
+
+    def answer(self, rid, fresh=False):
+        now = time.time()
+        if fresh or self.body is None or now - self.read_at > SNAPSHOT_CACHE:
+            try:
+                snap = read_snapshot()
+            except Exception as e:
+                log(f"[snapshot] {e}")
+                snap = {"error": f"Errore sul Pi: {e}"}
+            snap["ts"] = int(now)
+            self.body, self.read_at = json.dumps(snap, separators=(",", ":")), now
+        self.client.publish(TOPIC_RESP + rid, self.body, qos=0, retain=False)
+
+
+def main():
+    log("Fan remote bridge starting…")
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="fan-remote-pi")
+    client.username_pw_set(MQTT_USER, MQTT_PASSWORD)
+    client.on_connect = on_connect
+    client.on_disconnect = on_disconnect
+    client.on_message = on_message
+    client.reconnect_delay_set(min_delay=2, max_delay=60)
+    client.connect_async(MQTT_HOST, MQTT_PORT, keepalive=60)
+    client.loop_start()
+
+    snaps = Snapshots(client)
+    while True:
+        # Commands first: they are rare and someone is waiting on the ack.
+        try:
+            cmd = commands.get_nowait()
+        except queue.Empty:
+            cmd = None
+        if cmd:
+            ok, text = apply_command(cmd)
+            # The relay change reaches the local log over MQTT a moment after
+            # the Shelly answers: wait, so the page's next request sees it.
+            time.sleep(1.5)
+            snaps.body = None
+            ack(client, cmd["id"], ok, text)
+            continue
+        try:
+            rid = requests_q.get(timeout=0.2)
+        except queue.Empty:
+            continue
+        snaps.answer(rid)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        log("Stopped.")
