@@ -40,6 +40,43 @@ if (isset($_GET['data'])) {
     echo json_encode($out);
     exit;
 }
+
+// Interior sensor (the "Temperatura Interno" of the dashboards: tMobile /
+// hMobile), logged once a minute by meteo.py into /dev/shm/meteo.db with a UTC
+// ISO timestamp. Averaged into buckets so the 7-day view stays small;
+// sentinels (tMobile <= -99, hMobile < 0) mean "sensor not heard".
+define('METEO_DB', '/dev/shm/meteo.db');
+if (isset($_GET['clima'])) {
+    header('Content-Type: application/json');
+    header('Cache-Control: no-store');
+    $hours = (int)($_GET['hours'] ?? 24);
+    if (!in_array($hours, RANGES, true)) $hours = 24;
+    $bucket = $hours <= 6 ? 60 : ($hours <= 24 ? 180 : 600);
+    $now = time();
+    $out = ['now' => $now, 'bucket' => $bucket, 'rows' => [], 'last' => null];
+    if (!is_file(METEO_DB)) { $out['error'] = 'nodb'; echo json_encode($out); exit; }
+    try {
+        $db = new PDO('sqlite:' . METEO_DB, null, null, [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_NUM,
+        ]);
+        $db->exec('PRAGMA busy_timeout = 2000');
+        $st = $db->prepare("SELECT (CAST(strftime('%s', timestamp) AS INTEGER) / :b1) * :b2 AS t,
+              AVG(CASE WHEN tMobile > -99 THEN tMobile END), AVG(CASE WHEN hMobile >= 0 THEN hMobile END)
+            FROM meteo WHERE timestamp >= :f GROUP BY t ORDER BY t");
+        $st->execute([':b1' => $bucket, ':b2' => $bucket, ':f' => gmdate('Y-m-d\TH:i:s\Z', $now - $hours * 3600)]);
+        foreach ($st as [$t, $te, $hu]) {
+            $out['rows'][] = [(int)$t, $te === null ? null : round((float)$te, 1), $hu === null ? null : (int)round((float)$hu)];
+        }
+        $r = $db->query("SELECT CAST(strftime('%s', timestamp) AS INTEGER), tMobile, hMobile FROM meteo
+            WHERE tMobile > -99 ORDER BY id DESC LIMIT 1")->fetch();
+        if ($r) $out['last'] = ['ts' => (int)$r[0], 'temp' => (float)$r[1], 'hum' => $r[2] === null || $r[2] < 0 ? null : (int)$r[2]];
+    } catch (Exception $e) {
+        $out['error'] = $e->getMessage();
+    }
+    echo json_encode($out);
+    exit;
+}
 ?>
 <!DOCTYPE html>
 <html lang="it">
@@ -103,6 +140,8 @@ if (isset($_GET['data'])) {
     .c-off { color: #475569; }
     .c-ok { color: #16a34a; }
     .c-bad { color: #dc2626; }
+    .c-temp-in { color: #ea580c; }
+    .c-temp-in small { font-size: .9rem; font-weight: 600; color: #6366f1; margin-left: .35rem; }
 
     .panel {
       background: #fff;
@@ -194,6 +233,7 @@ if (isset($_GET['data'])) {
     <div class="card"><span class="label">Ventola accesa</span><span class="value c-on" id="c-ontime">—</span><span class="sub" id="c-ontime-sub"></span></div>
     <div class="card"><span class="label">Accensioni</span><span class="value" id="c-starts">—</span><span class="sub" id="c-starts-sub"></span></div>
     <div class="card"><span class="label">Temp. Shelly</span><span class="value" id="c-temp">—</span><span class="sub">°C, ultimo valore</span></div>
+    <div class="card"><span class="label">Interno</span><span class="value c-temp-in" id="c-int">—</span><span class="sub" id="c-int-sub"></span></div>
   </div>
 
   <div class="panel sess">
@@ -226,6 +266,15 @@ if (isset($_GET['data'])) {
       <span><i style="background:#0284c7"></i>Relè ventola</span>
       <span><i style="background:rgba(220,38,38,.15)"></i>Shelly offline</span>
       <span><i style="background:rgba(148,163,184,.25)"></i>Nessun dato</span>
+    </div>
+  </div>
+
+  <div class="panel act">
+    <div class="panel-head"><h2>Temperatura e umidità interno</h2><span class="sess-info" id="clima-info"></span></div>
+    <div class="chart-wrap short"><canvas id="chart-c"></canvas></div>
+    <div class="legend">
+      <span><i style="background:#ea580c"></i>Temperatura (°C)</span>
+      <span><i style="background:#6366f1"></i>Umidità (%)</span>
     </div>
   </div>
 
@@ -597,6 +646,82 @@ if (isset($_GET['data'])) {
 
       document.getElementById('last-update').textContent = 'Aggiornato ' + new Date().toLocaleTimeString('it-IT') +
         (d.oldest ? ' · dati dal ' + fmtFull(d.oldest * 1000) : '');
+      xRange = { min: d.from, max: d.now };
+    }
+
+    // Interior sensor (tMobile / hMobile from meteo.db): a reading a minute,
+    // so it is fetched at most once a minute, on the main chart's x range.
+    let xRange = null, climaAt = 0, climaHours = null, climaChart = null;
+
+    async function loadClima() {
+      let c;
+      try {
+        c = await (await fetch(`bagno.php?clima=1&hours=${hours}`, { cache: 'no-store' })).json();
+      } catch (e) { return; }
+      climaAt = Date.now(); climaHours = hours;
+      const info = document.getElementById('clima-info');
+      if (c.error) info.textContent = c.error === 'nodb' ? 'meteo.db non trovato' : 'Errore: ' + c.error;
+
+      const l = c.last;
+      const el = document.getElementById('c-int');
+      if (l) {
+        el.innerHTML = `${l.temp.toFixed(1)}°` + (l.hum !== null ? `<small>${l.hum}%</small>` : '');
+        document.getElementById('c-int-sub').textContent = 'temp. · umidità, ' + (c.now - l.ts < 90 ? 'adesso' : fmtDur(c.now - l.ts) + ' fa');
+        if (!c.error) info.textContent = `ora ${l.temp.toFixed(1)} °C` + (l.hum !== null ? ` · ${l.hum}%` : '');
+      } else {
+        el.textContent = '—';
+        document.getElementById('c-int-sub').textContent = 'sensore non ricevuto';
+      }
+
+      // Break the lines where readings are missing for more than ~2 buckets.
+      const pT = [], pH = [];
+      let prevT = null;
+      for (const [t, te, hu] of c.rows) {
+        if (prevT !== null && t - prevT > c.bucket * 2.5) { pT.push({ x: (prevT + c.bucket) * 1000, y: null }); pH.push({ x: (prevT + c.bucket) * 1000, y: null }); }
+        pT.push({ x: t * 1000, y: te });
+        pH.push({ x: t * 1000, y: hu });
+        prevT = t;
+      }
+      const r = xRange || { min: c.now - hours * 3600, max: c.now };
+      if (climaChart) {
+        climaChart.data.datasets[0].data = pT;
+        climaChart.data.datasets[1].data = pH;
+        climaChart.options.scales.x.min = r.min * 1000;
+        climaChart.options.scales.x.max = r.max * 1000;
+        climaChart.update('none');
+        return;
+      }
+      climaChart = new Chart(document.getElementById('chart-c'), {
+        type: 'line',
+        data: {
+          datasets: [
+            { label: 'Temperatura', data: pT, yAxisID: 'y', borderColor: '#ea580c', backgroundColor: '#ea580c' },
+            { label: 'Umidità', data: pH, yAxisID: 'y1', borderColor: '#6366f1', backgroundColor: '#6366f1' },
+          ].map(x => ({ ...x, borderWidth: 2, pointRadius: 0, tension: 0.25, spanGaps: false })),
+        },
+        options: {
+          animation: false, maintainAspectRatio: false, parsing: false,
+          interaction: { mode: 'nearest', axis: 'x', intersect: false },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                title: it => it.length ? fmtFull(it[0].parsed.x) : '',
+                label: it => it.datasetIndex === 0 ? `Temperatura: ${it.parsed.y.toFixed(1)} °C` : `Umidità: ${it.parsed.y} %`,
+              }
+            }
+          },
+          scales: {
+            x: {
+              type: 'linear', min: r.min * 1000, max: r.max * 1000,
+              ticks: { callback: v => fmtTime(v), maxRotation: 0, autoSkipPadding: 20 },
+              grid: { color: '#f1f5f9' },
+            },
+            y: { position: 'left', grace: '10%', ticks: { callback: v => v + '°', color: '#ea580c' }, grid: { color: '#f1f5f9' } },
+            y1: { position: 'right', grace: '10%', ticks: { callback: v => v + '%', color: '#6366f1' }, grid: { display: false } },
+          }
+        }
+      });
     }
 
     document.querySelectorAll('#ranges button').forEach(btn => {
@@ -616,6 +741,7 @@ if (isset($_GET['data'])) {
     async function tick() {
       clearTimeout(timer);
       await load();
+      if (climaHours !== hours || Date.now() - climaAt > 55000) await loadClima();
       timer = setTimeout(tick, liveSession && !document.hidden ? 5000 : 30000);
     }
     document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
