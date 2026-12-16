@@ -86,30 +86,85 @@ if (isset($_GET['clima'])) {
 define('BAGNO_MAC', '4c:11:ae:1d:ca:98');
 define('BAGNO_HOST', 'shelly1minig3-4c11ae1dca98.local');
 define('BAGNO_SCRIPT_CACHE', '/dev/shm/bagno_scripts.json');
+function bagno_host(): string
+{
+    foreach (@file('/proc/net/arp', FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+        $f = preg_split('~\s+~', trim($line));
+        if (isset($f[3]) && strtolower($f[3]) === BAGNO_MAC && $f[2] !== '0x0') return $f[0];
+    }
+    return BAGNO_HOST;
+}
+
+/** One RPC call to the Shelly (POST /rpc); the result, or null on any failure. */
+function bagno_rpc(string $host, string $method, array $params = []): ?array
+{
+    $ctx = stream_context_create(['http' => [
+        'method' => 'POST', 'timeout' => 4, 'ignore_errors' => true,
+        'header' => "Content-Type: application/json\r\n",
+        'content' => json_encode(['id' => 1, 'method' => $method, 'params' => (object)$params]),
+    ]]);
+    $raw = @file_get_contents("http://$host/rpc", false, $ctx);
+    $j = $raw === false ? null : json_decode($raw, true);
+    return is_array($j) && array_key_exists('result', $j) ? (array)$j['result'] : null;
+}
+
+/** Script.List, normalised and written to the cache; null if the Shelly does not answer. */
+function bagno_scripts(string $host): ?array
+{
+    $list = bagno_rpc($host, 'Script.List');
+    if (!isset($list['scripts'])) return null;
+    $out = ['ts' => time(), 'scripts' => array_map(fn($s) => [
+        'id' => (int)$s['id'], 'name' => (string)($s['name'] ?? ''), 'enable' => !empty($s['enable']), 'running' => !empty($s['running']),
+    ], $list['scripts'])];
+    @file_put_contents(BAGNO_SCRIPT_CACHE, json_encode($out), LOCK_EX);
+    return $out;
+}
+
 if (isset($_GET['script'])) {
     header('Content-Type: application/json');
     header('Cache-Control: no-store');
     $cached = is_file(BAGNO_SCRIPT_CACHE) ? json_decode((string)@file_get_contents(BAGNO_SCRIPT_CACHE), true) : null;
     if ($cached && time() - ($cached['ts'] ?? 0) < 60) { echo json_encode($cached); exit; }
-    $host = BAGNO_HOST;
-    foreach (@file('/proc/net/arp', FILE_IGNORE_NEW_LINES) ?: [] as $line) {
-        $f = preg_split('~\s+~', trim($line));
-        if (isset($f[3]) && strtolower($f[3]) === BAGNO_MAC && $f[2] !== '0x0') { $host = $f[0]; break; }
-    }
-    $ctx = stream_context_create(['http' => ['timeout' => 4]]);
-    $raw = @file_get_contents("http://$host/rpc/Script.List", false, $ctx);
-    $list = $raw === false ? null : json_decode($raw, true);
-    if (!is_array($list) || !isset($list['scripts'])) {
+    $out = bagno_scripts(bagno_host());
+    if ($out === null) {
         $out = $cached ?: ['scripts' => []];
         $out['error'] = 'Shelly non raggiungibile';
         $out['stale'] = (bool)$cached;
-        echo json_encode($out);
-        exit;
     }
-    $out = ['ts' => time(), 'scripts' => array_map(fn($s) => [
-        'id' => (int)$s['id'], 'name' => (string)($s['name'] ?? ''), 'enable' => !empty($s['enable']), 'running' => !empty($s['running']),
-    ], $list['scripts'])];
-    @file_put_contents(BAGNO_SCRIPT_CACHE, json_encode($out), LOCK_EX);
+    echo json_encode($out);
+    exit;
+}
+
+// Switch the active script: stop and disable every other one, then enable
+// (so it also starts after a reboot) and start the chosen one. POST only, and
+// only from this page (same Origin), so a link or another site can't do it.
+if (isset($_GET['setscript'])) {
+    header('Content-Type: application/json');
+    header('Cache-Control: no-store');
+    $fail = function (string $msg, int $code = 400) { http_response_code($code); echo json_encode(['error' => $msg]); exit; };
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') $fail('Solo POST', 405);
+    $origin = (string)($_SERVER['HTTP_ORIGIN'] ?? '');
+    if ($origin !== '' && parse_url($origin, PHP_URL_HOST) !== parse_url('http://' . ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST)) $fail('Origine non ammessa', 403);
+    $id = (int)($_POST['id'] ?? -1);
+    $host = bagno_host();
+    $cur = bagno_scripts($host);
+    if ($cur === null) $fail('Shelly non raggiungibile', 502);
+    $ids = array_column($cur['scripts'], 'id');
+    if (!in_array($id, $ids, true)) $fail('Script inesistente');
+    $steps = [];
+    foreach ($cur['scripts'] as $s) {
+        if ($s['id'] === $id) continue;
+        if ($s['running']) $steps[] = ['Script.Stop', ['id' => $s['id']]];
+        if ($s['enable']) $steps[] = ['Script.SetConfig', ['id' => $s['id'], 'config' => ['enable' => false]]];
+    }
+    $steps[] = ['Script.SetConfig', ['id' => $id, 'config' => ['enable' => true]]];
+    $target = current(array_filter($cur['scripts'], fn($s) => $s['id'] === $id));
+    if (!$target['running']) $steps[] = ['Script.Start', ['id' => $id]];
+    foreach ($steps as [$m, $p]) {
+        if (bagno_rpc($host, $m, $p) === null) $fail("Fallito $m (id {$p['id']})", 502);
+    }
+    $out = bagno_scripts($host) ?? $cur;
+    $out['ok'] = true;
     echo json_encode($out);
     exit;
 }
@@ -238,6 +293,15 @@ if (isset($_GET['script'])) {
     tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
     .partial { display: block; font-size: .7rem; font-weight: 400; color: #94a3b8; }
 
+    table.scripts th, table.scripts td { text-align: left; }
+    table.scripts tr.run td { color: #0284c7; font-weight: 600; }
+    .sc-set { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin-top: .9rem; font-size: .85rem; }
+    .sc-set select { padding: .3rem .4rem; border: 1px solid #cbd5e1; border-radius: .4rem; font: inherit; max-width: 100%; }
+    .sc-set button { border: 1px solid #0284c7; background: #0284c7; color: #fff; border-radius: .4rem; padding: .3rem .8rem; font: inherit; cursor: pointer; }
+    .sc-set button:disabled { opacity: .5; cursor: default; }
+    #sc-msg { color: #64748b; }
+    #sc-msg.err { color: #dc2626; }
+
     .note { font-size: .75rem; color: #94a3b8; margin-top: 1rem; }
     .warn { background: #fef2f2; color: #991b1b; border-radius: .5rem; padding: .6rem .8rem; font-size: .85rem; margin-bottom: 1rem; display: none; }
   </style>
@@ -330,6 +394,22 @@ if (isset($_GET['script'])) {
         </thead>
         <tbody id="act-body"></tbody>
       </table>
+    </div>
+  </div>
+
+  <div class="panel act">
+    <div class="panel-head"><h2>Script Shelly</h2><span class="sess-info" id="sc-info"></span></div>
+    <div class="table-wrap">
+      <table class="scripts">
+        <thead><tr><th>ID</th><th>Nome</th><th>Abilitato</th><th>Stato</th></tr></thead>
+        <tbody id="sc-body"><tr><td colspan="4">Caricamento…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="sc-set">
+      <label for="sc-select">Cambia script attivo</label>
+      <select id="sc-select"></select>
+      <button id="sc-apply" type="button">Attiva</button>
+      <span id="sc-msg"></span>
     </div>
   </div>
 
@@ -780,7 +860,67 @@ if (isset($_GET['script'])) {
       if (off.length) parts.push(`${off.length} abilitat${off.length > 1 ? 'i' : 'o'} ma ferm${off.length > 1 ? 'i' : 'o'}`);
       if (s.error) parts.push(s.stale ? 'Shelly non raggiungibile, dato del ' + new Date(s.ts * 1000).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : s.error);
       sub.textContent = parts.join(' · ');
+      renderScripts(s);
     }
+
+    // Script panel: the list, and a select to switch the active one.
+    let scList = [];
+    const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const scName = x => x.name || `Script ${x.id}`;
+
+    function renderScripts(s) {
+      scList = s.scripts || [];
+      document.getElementById('sc-body').innerHTML = scList.length ? scList.map(x => `<tr class="${x.running ? 'run' : ''}">
+          <td>${x.id}</td><td>${esc(scName(x))}</td><td>${x.enable ? 'sì' : 'no'}</td>
+          <td>${x.running ? 'in esecuzione' : 'fermo'}</td></tr>`).join('')
+        : `<tr><td colspan="4">${esc(s.error || 'Nessuno script sullo Shelly')}</td></tr>`;
+      document.getElementById('sc-info').textContent = s.ts
+        ? 'letto alle ' + new Date(s.ts * 1000).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) + (s.stale ? ' (Shelly non raggiungibile)' : '')
+        : '';
+      // Rebuild the options only when the list changes, keeping the user's pick.
+      const sel = document.getElementById('sc-select');
+      const sig = scList.map(x => x.id + ':' + x.name).join('|');
+      if (sel.dataset.sig !== sig) {
+        const keep = sel.value;
+        sel.innerHTML = scList.map(x => `<option value="${x.id}">${x.id} · ${esc(scName(x))}</option>`).join('');
+        sel.dataset.sig = sig;
+        const run = scList.find(x => x.running);
+        sel.value = keep && scList.some(x => String(x.id) === keep) ? keep : (run ? String(run.id) : sel.value);
+      }
+      document.getElementById('sc-apply').disabled = !scList.length || (s.error && !s.stale);
+    }
+
+    document.getElementById('sc-apply').addEventListener('click', async () => {
+      const sel = document.getElementById('sc-select'), msg = document.getElementById('sc-msg');
+      const target = scList.find(x => String(x.id) === sel.value);
+      if (!target) return;
+      const running = scList.filter(x => x.running && x.id !== target.id);
+      if (target.running && !running.length) { msg.className = ''; msg.textContent = `"${scName(target)}" è già quello attivo.`; return; }
+      const text = (running.length ? `Fermare "${running.map(scName).join('", "')}" e attivare` : 'Attivare') +
+        ` "${scName(target)}"?\n\nGli altri script vengono disabilitati e quello scelto resta attivo anche dopo un riavvio dello Shelly. ` +
+        'I timer in corso dello script attuale vanno persi.';
+      if (!confirm(text)) return;
+      const btn = document.getElementById('sc-apply');
+      btn.disabled = true; msg.className = ''; msg.textContent = 'Invio allo Shelly…';
+      try {
+        const body = new URLSearchParams({ id: target.id });
+        const r = await (await fetch('bagno.php?setscript=1', { method: 'POST', body, cache: 'no-store' })).json();
+        if (r.error) throw new Error(r.error);
+        const now = (r.scripts || []).find(x => x.running);
+        msg.textContent = now && now.id === target.id ? `Attivo: "${scName(now)}".` : 'Comando inviato, ma lo script scelto non risulta in esecuzione.';
+        if (!now || now.id !== target.id) msg.className = 'err';
+        r.ts = r.ts || Math.floor(Date.now() / 1000);
+        scriptAt = Date.now();
+        const el = document.getElementById('c-script');
+        el.textContent = now ? scName(now) : 'Nessuno';
+        document.getElementById('c-script-sub').textContent = now ? `id ${now.id} · in esecuzione` : '';
+        renderScripts(r);
+      } catch (e) {
+        msg.className = 'err'; msg.textContent = 'Errore: ' + e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
 
     document.querySelectorAll('#ranges button').forEach(btn => {
       if (+btn.dataset.h === hours) btn.classList.add('active');
