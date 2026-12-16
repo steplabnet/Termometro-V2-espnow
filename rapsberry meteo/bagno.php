@@ -153,6 +153,48 @@ function bagno_post_only(): void
     }
 }
 
+// Forced run on humidity: bagno_humidity.py (service meteo-bagno-hum) does
+// the work in the background; the page only sets its thresholds (a JSON on
+// the SD, changed rarely) and shows the state it writes to RAM.
+define('HUM_CFG', '/var/www/html/bagno_hum.json');
+define('HUM_STATE', '/dev/shm/bagno_hum_state.json');
+define('HUM_CMD', '/dev/shm/bagno_hum_cmd.json');
+const HUM_DEFAULT = ['enabled' => false, 'h_max' => 75, 'h_min' => 65, 'max_min' => 180];
+function hum_cfg(): array
+{
+    $c = is_file(HUM_CFG) ? json_decode((string)@file_get_contents(HUM_CFG), true) : null;
+    return array_merge(HUM_DEFAULT, is_array($c) ? $c : []);
+}
+function hum_write(string $path, array $v): bool
+{
+    $tmp = $path . '.tmp';
+    return @file_put_contents($tmp, json_encode($v), LOCK_EX) !== false && @rename($tmp, $path);
+}
+
+if (isset($_GET['hum'])) {
+    header('Content-Type: application/json');
+    header('Cache-Control: no-store');
+    $st = is_file(HUM_STATE) ? json_decode((string)@file_get_contents(HUM_STATE), true) : null;
+    echo json_encode(['now' => time(), 'cfg' => hum_cfg(), 'state' => $st]);
+    exit;
+}
+
+if (isset($_GET['sethum'])) {
+    bagno_post_only();
+    $c = [
+        'enabled' => ($_POST['enabled'] ?? '') === '1',
+        'h_max' => (int)($_POST['h_max'] ?? 0),
+        'h_min' => (int)($_POST['h_min'] ?? 0),
+        'max_min' => (int)($_POST['max_min'] ?? 0),
+    ];
+    if ($c['h_max'] < 31 || $c['h_max'] > 95) bagno_fail('Soglia massima fuori intervallo (31–95 %)');
+    if ($c['h_min'] < 30 || $c['h_min'] > $c['h_max'] - 3) bagno_fail('La soglia minima deve stare tra 30 % e 3 punti sotto la massima');
+    if ($c['max_min'] < 30 || $c['max_min'] > 480) bagno_fail('Durata massima fuori intervallo (30–480 min)');
+    if (!hum_write(HUM_CFG, $c)) bagno_fail('Impossibile salvare la configurazione', 500);
+    echo json_encode(['ok' => true, 'cfg' => $c]);
+    exit;
+}
+
 // Manual fan control: Switch.Set on switch:0. "on" always carries
 // toggle_after, so the Shelly itself turns the fan off when the time is up
 // (the running script adopts an external change as its own state and would
@@ -167,6 +209,9 @@ if (isset($_GET['setfan'])) {
     else bagno_fail('Comando non valido');
     $host = bagno_host();
     if (bagno_rpc($host, 'Switch.Set', $params) === null) bagno_fail('Shelly non raggiungibile', 502);
+    // A manual off also ends a forced humidity run (until the humidity has
+    // gone back under the threshold), or the service would restart the fan.
+    if ($act === 'off') hum_write(HUM_CMD, ['cancel_at' => time()]);
     $st = bagno_rpc($host, 'Switch.GetStatus', ['id' => 0]) ?? [];
     $end = isset($st['timer_started_at'], $st['timer_duration']) ? (int)round($st['timer_started_at'] + $st['timer_duration']) : null;
     echo json_encode(['ok' => true, 'output' => $st['output'] ?? null, 'off_at' => $end]);
@@ -334,6 +379,18 @@ if (isset($_GET['setscript'])) {
     .fan-btns button:disabled { opacity: .5; cursor: default; }
     #fan-msg.err { color: #dc2626; }
 
+    .hum-state { font-size: .9rem; margin-bottom: .8rem; }
+    .hum-state b { font-weight: 700; }
+    .hum-set { display: flex; align-items: center; gap: .6rem 1.2rem; flex-wrap: wrap; font-size: .85rem; }
+    .hum-set label { display: flex; align-items: center; gap: .35rem; }
+    .hum-set input[type=number] { width: 4.2rem; padding: .3rem .4rem; border: 1px solid #cbd5e1; border-radius: .4rem; font: inherit; }
+    .hum-set button { border: 1px solid #0284c7; background: #0284c7; color: #fff; border-radius: .4rem; padding: .3rem .8rem; font: inherit; cursor: pointer; }
+    .hum-set button:disabled { opacity: .5; cursor: default; }
+    #hum-msg { color: #64748b; }
+    #hum-msg.err { color: #dc2626; }
+    .hum-log { list-style: none; margin-top: .8rem; font-size: .78rem; color: #64748b; display: grid; gap: .15rem; }
+    .hum-log time { font-variant-numeric: tabular-nums; color: #94a3b8; margin-right: .5rem; }
+
     table.scripts th, table.scripts td { text-align: left; }
     table.scripts tr.run td { color: #0284c7; font-weight: 600; }
     .sc-set { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin-top: .9rem; font-size: .85rem; }
@@ -390,6 +447,24 @@ if (isset($_GET['setscript'])) {
   </div>
 
   <div class="panel sess">
+    <div class="panel-head"><h2>Avvio forzato per umidità</h2><span class="sess-info" id="hum-info"></span></div>
+    <div class="hum-state" id="hum-state">Caricamento…</div>
+    <form class="hum-set" id="hum-form">
+      <label><input type="checkbox" id="hum-en"> Abilitato</label>
+      <label>Accendi da <input type="number" id="hum-max" min="31" max="95" required> %</label>
+      <label>Spegni a <input type="number" id="hum-min" min="30" max="92" required> %</label>
+      <label>Durata massima <input type="number" id="hum-dur" min="30" max="480" step="10" required> min</label>
+      <button type="submit" id="hum-save">Salva</button>
+      <span id="hum-msg"></span>
+    </form>
+    <ul class="hum-log" id="hum-log"></ul>
+    <p class="note">Gira sul Raspberry (servizio meteo-bagno-hum) anche a pagina chiusa, sull&#39;umidità del sensore interno.
+      Interviene solo con la ventola spenta: se è già accesa (interruttore, script, comando manuale) aspetta.
+      Accende con spegnimento automatico dello Shelly a 15 min, rinnovato finché serve: se il Raspberry si ferma, la ventola si spegne da sola.
+      &laquo;Spegni&raquo; qui sopra interrompe l&#39;avvio forzato fino a quando l&#39;umidità non scende sotto la soglia di accensione.</p>
+  </div>
+
+  <div class="panel sess">
     <div class="panel-head">
       <h2>Ultima accensione interruttore<span class="live" id="s-live" style="display:none">LIVE</span></h2>
       <span class="sess-info" id="s-info"></span>
@@ -428,6 +503,8 @@ if (isset($_GET['setscript'])) {
     <div class="legend">
       <span><i style="background:#ea580c"></i>Temperatura (°C)</span>
       <span><i style="background:#6366f1"></i>Umidità (%)</span>
+      <span><i style="background:rgba(220,38,38,.6)"></i>Soglia accensione forzata</span>
+      <span><i style="background:rgba(22,163,74,.6)"></i>Soglia spegnimento</span>
     </div>
   </div>
 
@@ -852,9 +929,14 @@ if (isset($_GET['setscript'])) {
         prevT = t;
       }
       const r = xRange || { min: c.now - hours * 3600, max: c.now };
+      // Forced-run thresholds, dashed on the humidity axis (when enabled).
+      const level = v => humCfg && humCfg.enabled ? [{ x: r.min * 1000, y: v }, { x: r.max * 1000, y: v }] : [];
+      const pMax = level(humCfg?.h_max), pMin = level(humCfg?.h_min);
       if (climaChart) {
         climaChart.data.datasets[0].data = pT;
         climaChart.data.datasets[1].data = pH;
+        climaChart.data.datasets[2].data = pMax;
+        climaChart.data.datasets[3].data = pMin;
         climaChart.options.scales.x.min = r.min * 1000;
         climaChart.options.scales.x.max = r.max * 1000;
         climaChart.update('none');
@@ -866,7 +948,10 @@ if (isset($_GET['setscript'])) {
           datasets: [
             { label: 'Temperatura', data: pT, yAxisID: 'y', borderColor: '#ea580c', backgroundColor: '#ea580c' },
             { label: 'Umidità', data: pH, yAxisID: 'y1', borderColor: '#6366f1', backgroundColor: '#6366f1' },
-          ].map(x => ({ ...x, borderWidth: 2, pointRadius: 0, tension: 0.25, spanGaps: false })),
+          ].map(x => ({ ...x, borderWidth: 2, pointRadius: 0, tension: 0.25, spanGaps: false })).concat([
+            { label: 'Accensione forzata', data: pMax, borderColor: 'rgba(220,38,38,.6)' },
+            { label: 'Spegnimento', data: pMin, borderColor: 'rgba(22,163,74,.6)' },
+          ].map(x => ({ ...x, yAxisID: 'y1', borderWidth: 1.5, borderDash: [5, 4], pointRadius: 0 }))),
         },
         options: {
           animation: false, maintainAspectRatio: false, parsing: false,
@@ -874,6 +959,7 @@ if (isset($_GET['setscript'])) {
           plugins: {
             legend: { display: false },
             tooltip: {
+              filter: it => it.datasetIndex < 2,
               callbacks: {
                 title: it => it.length ? fmtFull(it[0].parsed.x) : '',
                 label: it => it.datasetIndex === 0 ? `Temperatura: ${it.parsed.y.toFixed(1)} °C` : `Umidità: ${it.parsed.y} %`,
@@ -973,6 +1059,72 @@ if (isset($_GET['setscript'])) {
       }
     });
 
+    // Forced run on humidity: the config and the service's state. The form
+    // is filled from the server only while the user is not editing it.
+    let humCfg = null, humDirty = false;
+    const hmOf = ts => new Date(ts * 1000).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+
+    function fillHumForm(c) {
+      document.getElementById('hum-en').checked = !!c.enabled;
+      document.getElementById('hum-max').value = c.h_max;
+      document.getElementById('hum-min').value = c.h_min;
+      document.getElementById('hum-dur').value = c.max_min;
+      humDirty = false;
+    }
+
+    async function loadHum() {
+      let h;
+      try {
+        h = await (await fetch('bagno.php?hum=1', { cache: 'no-store' })).json();
+      } catch (e) { return; }
+      humCfg = h.cfg;
+      if (!humDirty) fillHumForm(h.cfg);
+      const s = h.state, el = document.getElementById('hum-state');
+      const c = h.cfg;
+      document.getElementById('hum-info').textContent = c.enabled ? `accende da ${c.h_max}% · spegne a ${c.h_min}%` : 'disabilitato';
+      if (!s || h.now - s.ts > 120) {
+        el.innerHTML = '<b class="c-bad">Servizio non attivo</b>' + (s ? ` · ultimo segnale ${fmtDur(h.now - s.ts)} fa` : '');
+      } else {
+        const hum = s.hum !== null && s.hum_ts !== null && h.now - s.hum_ts < 300 ? ` · umidità <b>${Math.round(s.hum)}%</b>` : '';
+        let txt = esc(s.status);
+        if (s.forced && s.since) txt += ` dalle ${hmOf(s.since)} (${fmtDur(h.now - s.since)})`;
+        if (s.cool_until) txt += ` fino alle ${hmOf(s.cool_until)}`;
+        el.innerHTML = `<b class="${s.forced ? 'c-on' : (c.enabled ? '' : 'c-off')}">${txt}</b>${hum}`;
+      }
+      const ev = (s && s.events) || [];
+      document.getElementById('hum-log').innerHTML = ev.slice(0, 6).map(e => {
+        const d = new Date(e.ts * 1000);
+        const when = d.toDateString() === new Date().toDateString() ? hmOf(e.ts) : fmtFull(e.ts * 1000).replace(/:\d\d$/, '');
+        return `<li><time>${when}</time>${esc(e.msg)}</li>`;
+      }).join('');
+    }
+
+    document.getElementById('hum-form').addEventListener('input', () => { humDirty = true; });
+    document.getElementById('hum-form').addEventListener('submit', async ev => {
+      ev.preventDefault();
+      const msg = document.getElementById('hum-msg'), btn = document.getElementById('hum-save');
+      const v = id => document.getElementById(id).value;
+      if (+v('hum-min') > +v('hum-max') - 3) { msg.className = 'err'; msg.textContent = 'La soglia di spegnimento deve stare almeno 3 punti sotto quella di accensione.'; return; }
+      btn.disabled = true; msg.className = ''; msg.textContent = 'Salvataggio…';
+      try {
+        const body = new URLSearchParams({
+          enabled: document.getElementById('hum-en').checked ? '1' : '0',
+          h_max: v('hum-max'), h_min: v('hum-min'), max_min: v('hum-dur'),
+        });
+        const r = await (await fetch('bagno.php?sethum=1', { method: 'POST', body, cache: 'no-store' })).json();
+        if (r.error) throw new Error(r.error);
+        fillHumForm(r.cfg);
+        humCfg = r.cfg;
+        msg.textContent = 'Salvato: il servizio lo applica entro 30 s.';
+        climaAt = 0;    // redraw the threshold lines
+        setTimeout(tick, 1000);
+      } catch (e) {
+        msg.className = 'err'; msg.textContent = 'Errore: ' + e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
     // Manual fan buttons: the Shelly answers at once; the relay change reaches
     // the history over MQTT a moment later, so the page reloads shortly after.
     document.querySelectorAll('.fan-btns button').forEach(btn => btn.addEventListener('click', async () => {
@@ -1012,6 +1164,7 @@ if (isset($_GET['setscript'])) {
     async function tick() {
       clearTimeout(timer);
       await load();
+      await loadHum();
       if (climaHours !== hours || Date.now() - climaAt > 55000) await loadClima();
       if (Date.now() - scriptAt > 55000) await loadScript();
       timer = setTimeout(tick, liveSession && !document.hidden ? 5000 : 30000);

@@ -27,7 +27,7 @@
 
 set -u
 
-SERVICES="meteo meteo-receiver meteo-alarms meteo-crono meteo-crono-remote meteo-battery mosquitto apache2 brickd tailscaled"
+SERVICES="meteo meteo-receiver meteo-alarms meteo-crono meteo-crono-remote meteo-battery meteo-bagno-hum mosquitto apache2 brickd tailscaled"
 WIFI_IF="wlan0"
 
 BOOT_GRACE=300          # seconds after boot before any check

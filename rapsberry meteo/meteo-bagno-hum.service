@@ -1,0 +1,23 @@
+# systemd unit for bagno_humidity.py (bagno fan forced run on humidity).
+#
+#   sudo cp /var/www/html/meteo-bagno-hum.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now meteo-bagno-hum
+#   journalctl -u meteo-bagno-hum -f
+
+[Unit]
+Description=Bagno fan forced run on interior humidity
+After=network-online.target meteo.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=admin
+WorkingDirectory=/var/www/html
+ExecStart=/usr/bin/python3 /var/www/html/bagno_humidity.py
+Restart=always
+RestartSec=10
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
