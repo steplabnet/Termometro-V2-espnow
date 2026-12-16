@@ -441,7 +441,7 @@ function hist(array $h, int $cls, string $color, string $aria): string
       document.addEventListener('visibilitychange', function () { if (!document.hidden) load(); });
     })();
   </script>
-<script src="visite.js?v=1" defer></script>
+<script src="visite.js?v=2" defer></script>
 </body>
 
 </html>

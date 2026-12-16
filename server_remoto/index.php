@@ -3756,7 +3756,7 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       setInterval(function () { if (!document.hidden) load(); }, REFRESH_MS);
     })();
   </script>
-<script src="visite.js?v=1" defer></script>
+<script src="visite.js?v=2" defer></script>
 </body>
 </html>
 <?php

@@ -488,7 +488,7 @@ $serYest = series($rows, $now - 2 * 86400, $now - 86400, 86400);
     })();
   </script>
   <?php endif; ?>
-<script src="visite.js?v=1" defer></script>
+<script src="visite.js?v=2" defer></script>
 </body>
 
 </html>

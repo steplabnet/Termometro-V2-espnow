@@ -298,6 +298,58 @@ date_default_timezone_set('Europe/Rome');
 
       function hhmm(s) { return s.slice(11, 16); }
 
+      /** "2026-08-29T14:00" (Europe/Rome wall time) -> epoch ms, using the
+       *  offset the API reports, so it is right whatever the browser's zone. */
+      function epoch(s) {
+        var off = (data && data.utc_offset_seconds) || 0;
+        return Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10),
+          +s.slice(11, 13), +s.slice(14, 16)) - off * 1000;
+      }
+
+      /** Vertical dashed line at the current time, on both charts.
+       *  The x axis is a category axis (one label per hour), so the position
+       *  is interpolated between the two hours around now. The chart's hour
+       *  strings are kept on chart.$times; nothing is drawn when now falls
+       *  outside the plotted range (e.g. a future day is selected). */
+      var nowLine = {
+        id: 'nowLine',
+        afterDatasetsDraw: function (c) {
+          var t = c.$times;
+          if (!t || t.length < 2) return;
+          var now = Date.now(), i0 = epoch(t[0]), iN = epoch(t[t.length - 1]);
+          if (now < i0 || now > iN) return;
+          var i = 0;
+          while (i < t.length - 2 && epoch(t[i + 1]) <= now) i++;
+          var a = epoch(t[i]), b = epoch(t[i + 1]);
+          var xs = c.scales.x;
+          var x = xs.getPixelForValue(i) +
+            (xs.getPixelForValue(i + 1) - xs.getPixelForValue(i)) * (now - a) / (b - a);
+          var area = c.chartArea, ctx = c.ctx;
+          ctx.save();
+          ctx.strokeStyle = 'rgba(17, 24, 39, 0.75)';
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          ctx.moveTo(x, area.top);
+          ctx.lineTo(x, area.bottom);
+          ctx.stroke();
+          if (c.$nowLabel) {
+            var txt = 'ora ' + new Date(now).toLocaleTimeString('it-IT',
+              { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' });
+            ctx.setLineDash([]);
+            ctx.font = '600 10px Inter, sans-serif';
+            var w = ctx.measureText(txt).width + 8;
+            var lx = Math.min(x + 4, area.right - w);
+            ctx.fillStyle = 'rgba(17, 24, 39, 0.8)';
+            ctx.fillRect(lx, area.top + 2, w, 15);
+            ctx.fillStyle = '#fff';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(txt, lx + 4, area.top + 9.5);
+          }
+          ctx.restore();
+        }
+      };
+
       /** Mean of the hourly total cloud cover over one calendar day, or null.
        *  Computed here rather than asking for a daily aggregate, so the request
        *  only uses variables the hourly grid is known to publish. */
@@ -451,7 +503,11 @@ date_default_timezone_set('Europe/Rome');
         };
 
         if (chart) chart.destroy();
+        cfg.plugins = [nowLine];
         chart = new Chart(document.getElementById('chart'), cfg);
+        chart.$times = times;
+        chart.$nowLabel = true;
+        chart.draw();
 
         drawCloudChart(times, labels, whole, cfg.options.plugins.tooltip.callbacks.title);
       }
@@ -498,6 +554,7 @@ date_default_timezone_set('Europe/Rome');
         });
 
         cloudChart = new Chart(document.getElementById('chart-cloud'), {
+          plugins: [nowLine],
           data: { labels: labels, datasets: datasets },
           options: {
             responsive: true, maintainAspectRatio: false,
@@ -523,6 +580,9 @@ date_default_timezone_set('Europe/Rome');
             },
             scales: {
               x: {
+                // Same half-slot padding the bar dataset gives the main chart,
+                // so hours (and the "now" line) line up between the two.
+                offset: true,
                 ticks: {
                   color: '#6b7280', maxRotation: 0, autoSkip: true,
                   maxTicksLimit: whole ? 14 : 12, font: { size: 10 }
@@ -551,6 +611,8 @@ date_default_timezone_set('Europe/Rome');
             }
           }
         });
+        cloudChart.$times = times;
+        cloudChart.draw();
       }
 
       function load() {
@@ -577,9 +639,15 @@ date_default_timezone_set('Europe/Rome');
 
       load();
       setInterval(function () { if (!document.hidden) load(); }, REFRESH_MS);
+      // Move the "now" line along between forecast refreshes.
+      setInterval(function () {
+        if (document.hidden) return;
+        if (chart) chart.draw();
+        if (cloudChart) cloudChart.draw();
+      }, 60 * 1000);
     })();
   </script>
-<script src="visite.js?v=1" defer></script>
+<script src="visite.js?v=2" defer></script>
 </body>
 
 </html>
