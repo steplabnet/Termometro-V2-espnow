@@ -316,6 +316,8 @@ if ($api !== '') {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      flex-wrap: wrap;
+      gap: .75rem;
       margin-bottom: 1.5rem;
     }
 
@@ -333,7 +335,8 @@ if ($api !== '') {
     .header-meta {
       display: flex;
       align-items: center;
-      gap: 1rem;
+      flex-wrap: wrap;
+      gap: .5rem 1rem;
     }
 
     .header-link {
@@ -520,7 +523,7 @@ if ($api !== '') {
     /* ── Charts ── */
     .charts {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(480px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(min(480px, 100%), 1fr));
       gap: 1rem;
       margin-bottom: 1.5rem;
     }
@@ -547,7 +550,7 @@ if ($api !== '') {
     /* ── Grouped panels ── */
     .groups {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(480px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(480px, 100%), 1fr));
       gap: 1rem;
       margin-bottom: 1.5rem;
     }
@@ -874,6 +877,33 @@ if ($api !== '') {
       font-weight: 700;
       font-size: 1rem;
     }
+
+    /* ── Phones ── */
+    @media (max-width: 640px) {
+      body { padding: .75rem; }
+      header { margin-bottom: 1rem; }
+      header h1 { font-size: 1.25rem; }
+      /* Header links as touch-sized chips that wrap onto several rows. */
+      .header-meta { gap: .4rem; }
+      .header-link {
+        background: #ffffff;
+        border-radius: 999px;
+        padding: .4rem .7rem;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, .06);
+      }
+      #last-update { width: 100%; }
+      .alarms-panel, .group, .chart-box { padding: .85rem .9rem; }
+      .alarms-panel, .groups, .charts, .cards { margin-bottom: 1rem; }
+      .alarm-item { flex-wrap: wrap; }
+      .alarm-item .alarm-when { margin-left: 0; }
+      .group-stats { gap: .6rem 1.2rem; flex-wrap: wrap; }
+      .stat .value { font-size: 1.45rem; }
+      .group[data-compare]:hover { transform: none; }
+      /* Wide tables scroll sideways inside the page instead of widening it. */
+      table { display: block; overflow-x: auto; white-space: nowrap; -webkit-overflow-scrolling: touch; }
+      th, td { padding: .45rem .6rem; }
+      .modal-content { width: 100vw; max-height: 100vh; height: 100%; border-radius: 0; padding: 1rem; }
+    }
   </style>
 </head>
 
@@ -936,6 +966,15 @@ if ($api !== '') {
           <path d="M12 12c-1.5 3.3-5.3 4.7-7 2.6-1.6-2 .6-4.6 3.7-4L12 12z" />
         </svg>
         Bagno
+      </a>
+      <a class="header-link" href="ventola_ufficio.php" title="Ventola ufficio: tempo di accensione e comando">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+          stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 12c-2-3-1.5-7 1-8 2.5-1 4 2 2 4.5L12 12z" />
+          <path d="M12 12c3.5.5 6 3.5 5 6-1 2.4-4.3 1.6-5-1.5L12 12z" />
+          <path d="M12 12c-1.5 3.3-5.3 4.7-7 2.6-1.6-2 .6-4.6 3.7-4L12 12z" />
+        </svg>
+        Ufficio
       </a>
       <a class="header-link" href="radioscan.php" title="Tutti i dispositivi ricevuti a 433 MHz">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
