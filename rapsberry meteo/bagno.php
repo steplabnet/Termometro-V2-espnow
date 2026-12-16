@@ -77,6 +77,42 @@ if (isset($_GET['clima'])) {
     echo json_encode($out);
     exit;
 }
+
+// Scripts on the Shelly (Script.List over HTTP), to show which one is driving
+// the fan. Its IP comes from DHCP, so it is looked up by MAC in the Pi's ARP
+// table (the Shelly is an MQTT client of this Pi, so it is always there),
+// falling back to its mDNS name. Cached 60 s in RAM: the page asks every
+// minute and the Shelly's Wi-Fi is weak; a stale copy is served if it fails.
+define('BAGNO_MAC', '4c:11:ae:1d:ca:98');
+define('BAGNO_HOST', 'shelly1minig3-4c11ae1dca98.local');
+define('BAGNO_SCRIPT_CACHE', '/dev/shm/bagno_scripts.json');
+if (isset($_GET['script'])) {
+    header('Content-Type: application/json');
+    header('Cache-Control: no-store');
+    $cached = is_file(BAGNO_SCRIPT_CACHE) ? json_decode((string)@file_get_contents(BAGNO_SCRIPT_CACHE), true) : null;
+    if ($cached && time() - ($cached['ts'] ?? 0) < 60) { echo json_encode($cached); exit; }
+    $host = BAGNO_HOST;
+    foreach (@file('/proc/net/arp', FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+        $f = preg_split('~\s+~', trim($line));
+        if (isset($f[3]) && strtolower($f[3]) === BAGNO_MAC && $f[2] !== '0x0') { $host = $f[0]; break; }
+    }
+    $ctx = stream_context_create(['http' => ['timeout' => 4]]);
+    $raw = @file_get_contents("http://$host/rpc/Script.List", false, $ctx);
+    $list = $raw === false ? null : json_decode($raw, true);
+    if (!is_array($list) || !isset($list['scripts'])) {
+        $out = $cached ?: ['scripts' => []];
+        $out['error'] = 'Shelly non raggiungibile';
+        $out['stale'] = (bool)$cached;
+        echo json_encode($out);
+        exit;
+    }
+    $out = ['ts' => time(), 'scripts' => array_map(fn($s) => [
+        'id' => (int)$s['id'], 'name' => (string)($s['name'] ?? ''), 'enable' => !empty($s['enable']), 'running' => !empty($s['running']),
+    ], $list['scripts'])];
+    @file_put_contents(BAGNO_SCRIPT_CACHE, json_encode($out), LOCK_EX);
+    echo json_encode($out);
+    exit;
+}
 ?>
 <!DOCTYPE html>
 <html lang="it">
@@ -134,6 +170,7 @@ if (isset($_GET['clima'])) {
     .card .label { font-size: .7rem; text-transform: uppercase; color: #94a3b8; letter-spacing: .05em; }
     .card .value { font-size: 1.5rem; font-weight: 700; }
     .card .sub { font-size: .72rem; color: #94a3b8; }
+    .card .value.small { font-size: 1rem; line-height: 1.3; }
 
     .c-on { color: #0284c7; }
     .c-sw { color: #ca8a04; }
@@ -233,6 +270,7 @@ if (isset($_GET['clima'])) {
     <div class="card"><span class="label">Ventola accesa</span><span class="value c-on" id="c-ontime">—</span><span class="sub" id="c-ontime-sub"></span></div>
     <div class="card"><span class="label">Accensioni</span><span class="value" id="c-starts">—</span><span class="sub" id="c-starts-sub"></span></div>
     <div class="card"><span class="label">Temp. Shelly</span><span class="value" id="c-temp">—</span><span class="sub">°C, ultimo valore</span></div>
+    <div class="card"><span class="label">Script attivo</span><span class="value small" id="c-script">—</span><span class="sub" id="c-script-sub"></span></div>
     <div class="card"><span class="label">Interno</span><span class="value c-temp-in" id="c-int">—</span><span class="sub" id="c-int-sub"></span></div>
   </div>
 
@@ -724,6 +762,26 @@ if (isset($_GET['clima'])) {
       });
     }
 
+    // Which Shelly script is running (the server caches Script.List for 60 s).
+    let scriptAt = 0;
+    async function loadScript() {
+      let s;
+      try {
+        s = await (await fetch('bagno.php?script=1', { cache: 'no-store' })).json();
+      } catch (e) { return; }
+      scriptAt = Date.now();
+      const el = document.getElementById('c-script'), sub = document.getElementById('c-script-sub');
+      const run = (s.scripts || []).filter(x => x.running);
+      el.className = 'value small ' + (run.length ? 'c-on' : 'c-off');
+      el.textContent = run.length ? run.map(x => x.name || `Script ${x.id}`).join(', ') : (s.error && !s.stale ? '—' : 'Nessuno');
+      const parts = [];
+      if (run.length) parts.push(run.map(x => 'id ' + x.id).join(', ') + ' · in esecuzione');
+      const off = (s.scripts || []).filter(x => x.enable && !x.running);
+      if (off.length) parts.push(`${off.length} abilitat${off.length > 1 ? 'i' : 'o'} ma ferm${off.length > 1 ? 'i' : 'o'}`);
+      if (s.error) parts.push(s.stale ? 'Shelly non raggiungibile, dato del ' + new Date(s.ts * 1000).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : s.error);
+      sub.textContent = parts.join(' · ');
+    }
+
     document.querySelectorAll('#ranges button').forEach(btn => {
       if (+btn.dataset.h === hours) btn.classList.add('active');
       btn.addEventListener('click', () => {
@@ -742,6 +800,7 @@ if (isset($_GET['clima'])) {
       clearTimeout(timer);
       await load();
       if (climaHours !== hours || Date.now() - climaAt > 55000) await loadClima();
+      if (Date.now() - scriptAt > 55000) await loadScript();
       timer = setTimeout(tick, liveSession && !document.hidden ? 5000 : 30000);
     }
     document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
