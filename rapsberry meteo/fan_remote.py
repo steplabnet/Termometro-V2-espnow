@@ -52,7 +52,7 @@ TOPIC_ACK = "casa/ventole/ack/"
 FANS = {
     "bagno": ("/dev/shm/bagno.db", "bagno", "http://127.0.0.1/bagno.php", (10, 20, 30)),
     "ufficio": ("/dev/shm/ventolaufficio.db", "ventola", "http://127.0.0.1/ventola_ufficio.php",
-                (0, 30, 60, 120, 240)),
+                (10, 20, 30)),
 }
 HUM_CFG = "/var/www/html/bagno_hum.json"
 HUM_STATE = "/dev/shm/bagno_hum_state.json"

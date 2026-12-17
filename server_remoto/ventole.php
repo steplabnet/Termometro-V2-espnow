@@ -237,10 +237,9 @@ header('Cache-Control: no-store');
       <div class="extra"></div>
       <div class="chart-wrap"><canvas></canvas></div>
       <div class="btns">
-        <button data-act="on" data-min="0">Accendi</button>
+        <button data-act="on" data-min="10">10 min</button>
+        <button data-act="on" data-min="20">20 min</button>
         <button data-act="on" data-min="30">30 min</button>
-        <button data-act="on" data-min="60">1 h</button>
-        <button data-act="on" data-min="120">2 h</button>
         <button data-act="off" class="off">Spegni</button>
       </div>
       <div class="msg"></div>
@@ -249,7 +248,8 @@ header('Cache-Control: no-store');
 
   <p class="note">Dati e comandi passano dal Raspberry di casa: se non è in linea i pulsanti non hanno effetto.
     Grafico: ultime 24 ore (blu ventola, giallo interruttore; grigio = nessun dato, rosso = Shelly offline).
-    Ufficio: il relè segue l&#39;interruttore a muro, un comando da qui vale fino al prossimo azionamento.</p>
+    Ogni accensione da qui si spegne da sola allo scadere del tempo (lo fa lo Shelly).
+    Ufficio: il relè segue anche l&#39;interruttore a muro.</p>
 
   <script>
     const HEARTBEAT = 600, GAP = HEARTBEAT * 2.5, DAY = 86400;

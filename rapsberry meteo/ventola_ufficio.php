@@ -129,10 +129,10 @@ if (isset($_GET['live'])) {
 }
 
 // Manual control: Switch.Set on switch:0, POST from this page only (same
-// Origin), so a link or another site can't do it. "on" may carry
+// Origin), so a link or another site can't do it. "on" always carries
 // toggle_after: the Shelly itself turns the fan off when the time is up, even
-// if the Pi is down.
-const FAN_MINUTES = [0, 30, 60, 120, 240];   // 0 = no limit
+// if the Pi is down, so a run started from here can never be left on.
+const FAN_MINUTES = [10, 20, 30];
 if (isset($_GET['setfan'])) {
     header('Content-Type: application/json');
     header('Cache-Control: no-store');
@@ -145,7 +145,7 @@ if (isset($_GET['setfan'])) {
     $act = (string)($_POST['act'] ?? '');
     $min = (int)($_POST['min'] ?? 0);
     if ($act === 'on' && in_array($min, FAN_MINUTES, true)) {
-        $params = ['id' => 0, 'on' => true] + ($min ? ['toggle_after' => $min * 60] : []);
+        $params = ['id' => 0, 'on' => true, 'toggle_after' => $min * 60];
     } elseif ($act === 'off') {
         $params = ['id' => 0, 'on' => false];
     } else {
@@ -320,15 +320,13 @@ if (isset($_GET['setfan'])) {
   <div class="panel">
     <div class="panel-head"><h2>Comando ventola</h2><span class="info" id="fan-msg"></span></div>
     <div class="fan-btns">
-      <button type="button" class="fan-on" data-act="on" data-min="0">Accendi</button>
+      <button type="button" class="fan-on" data-act="on" data-min="10">10 min</button>
+      <button type="button" class="fan-on" data-act="on" data-min="20">20 min</button>
       <button type="button" class="fan-on" data-act="on" data-min="30">30 min</button>
-      <button type="button" class="fan-on" data-act="on" data-min="60">1 h</button>
-      <button type="button" class="fan-on" data-act="on" data-min="120">2 h</button>
-      <button type="button" class="fan-on" data-act="on" data-min="240">4 h</button>
       <button type="button" class="fan-off" data-act="off">Spegni</button>
     </div>
     <p class="note">Il relè segue l&#39;interruttore a muro: un comando da qui vale fino al prossimo azionamento dell&#39;interruttore.
-      Con una durata è lo Shelly stesso a spegnere la ventola allo scadere, anche se il Raspberry è fermo.</p>
+      È lo Shelly stesso a spegnere la ventola allo scadere del tempo, anche se il Raspberry è fermo.</p>
   </div>
 
   <div class="panel">
@@ -781,7 +779,7 @@ if (isset($_GET['setfan'])) {
       all.forEach(b => b.disabled = true);
       msg.className = 'info'; msg.textContent = 'Invio allo Shelly…';
       try {
-        const body = new URLSearchParams({ act: btn.dataset.act, min: btn.dataset.min || '0' });
+        const body = new URLSearchParams({ act: btn.dataset.act, min: btn.dataset.min || '' });
         const r = await (await fetch('ventola_ufficio.php?setfan=1', { method: 'POST', body, cache: 'no-store' })).json();
         if (r.error) throw new Error(r.error);
         msg.textContent = r.output ? 'Ventola accesa' + (r.off_at ? `, si spegne alle ${hm(r.off_at)}` : '')

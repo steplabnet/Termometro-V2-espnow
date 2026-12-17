@@ -439,9 +439,9 @@ if (isset($_GET['setscript'])) {
   <div class="panel sess">
     <div class="panel-head"><h2>Comando manuale ventola</h2><span class="sess-info" id="fan-msg"></span></div>
     <div class="fan-btns">
-      <button type="button" class="fan-on" data-act="on" data-min="10">Accendi 10 min</button>
-      <button type="button" class="fan-on" data-act="on" data-min="20">Accendi 20 min</button>
-      <button type="button" class="fan-on" data-act="on" data-min="30">Accendi 30 min</button>
+      <button type="button" class="fan-on" data-act="on" data-min="10">10 min</button>
+      <button type="button" class="fan-on" data-act="on" data-min="20">20 min</button>
+      <button type="button" class="fan-on" data-act="on" data-min="30">30 min</button>
       <button type="button" class="fan-off" data-act="off">Spegni</button>
     </div>
   </div>
