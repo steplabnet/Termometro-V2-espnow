@@ -2638,6 +2638,21 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
         <?php endforeach; ?>
       </div>
     <?php endif; ?>
+
+    <!-- Casa: ingresso ai comandi di casa (cronotermostato e ventole), dietro
+         la stessa password di crono.php. La card e' solo un link: qui non si
+         legge nessun dato della casa. -->
+    <div class="card border-house" data-card="home">
+      <a href="casa.php">
+        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-house" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 3 2 12h3v9h6v-6h2v6h6v-9h3L12 3z" />
+        </svg>
+        <div class="card-label">Casa</div>
+        <div class="card-value" style="font-size:1.6rem;">Comandi</div>
+        <div class="rain-chart-caption" style="margin-top:10px; font-size:0.8rem;">Cronotermostato &middot; Ventole</div>
+        <div class="rain-chart-caption" style="margin-top:6px;">&#128274; accesso con password</div>
+      </a>
+    </div>
   </div>
 
   <footer>

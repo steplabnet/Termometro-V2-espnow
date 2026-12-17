@@ -206,7 +206,7 @@ header('Cache-Control: no-store');
 <body>
   <header>
     <h1>Ventole</h1>
-    <div><a href="index.php">Meteo</a><a href="crono.php">Crono</a><span id="upd">Caricamento…</span></div>
+    <div><a href="casa.php">Casa</a><a href="index.php">Meteo</a><a href="crono.php">Crono</a><span id="upd">Caricamento…</span></div>
   </header>
   <div class="warn" id="warn"></div>
 
