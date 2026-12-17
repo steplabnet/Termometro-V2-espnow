@@ -124,6 +124,23 @@ def interior():
     return {"ts": r[0], "temp": r[1], "hum": r[2] if r[2] is not None and r[2] >= 0 else None}
 
 
+def office():
+    """Last office reading (temp / hum) from the ufficio table of meteo.db:
+    the Termometro V2 board crono.php regulates on."""
+    try:
+        con = sqlite3.connect(f"file:{METEO_DB}?mode=ro", uri=True, timeout=2)
+        try:
+            r = con.execute("SELECT CAST(strftime('%s', timestamp) AS INTEGER), temp, hum "
+                            "FROM ufficio WHERE temp IS NOT NULL ORDER BY id DESC LIMIT 1").fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    if not r:
+        return None
+    return {"ts": r[0], "temp": r[1], "hum": round(r[2]) if r[2] is not None else None}
+
+
 def read_snapshot():
     since = int(time.time()) - HISTORY
     fans = {}
@@ -145,7 +162,7 @@ def read_snapshot():
         }
         sc = read_json(SCRIPT_CACHE) or {}
         b["script"] = [s.get("name") or f"Script {s.get('id')}" for s in sc.get("scripts", []) if s.get("running")]
-    return {"fans": fans, "interior": interior()}
+    return {"fans": fans, "interior": interior(), "office": office()}
 
 
 def on_connect(client, userdata, flags, reason_code, properties):

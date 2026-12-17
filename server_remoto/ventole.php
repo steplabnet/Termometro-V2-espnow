@@ -412,6 +412,12 @@ header('Cache-Control: no-store');
         }
         if (f.script && f.script.length) ex.push(`Script Shelly: <b>${esc(f.script.join(', '))}</b>`);
       }
+      if (key === 'ufficio' && snap.office) {
+        // Same sensor crono.php regulates on.
+        const o = snap.office;
+        ex.push(`Ufficio: <b>${(+o.temp).toFixed(1)} °C</b>` + (o.hum !== null ? ` · <b>${o.hum}%</b>` : '') +
+          (now - o.ts > 300 ? ` (${fmtDur(now - o.ts)} fa)` : '') + ' <span style="opacity:.7">· sensore crono</span>');
+      }
       if (f.temp != null) ex.push(`Temperatura Shelly: ${(+f.temp).toFixed(1)} °C`);
       el.querySelector('.extra').innerHTML = ex.map(x => `<div>${x}</div>`).join('');
 
