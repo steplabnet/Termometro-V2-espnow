@@ -6,3 +6,6 @@
 server_remoto/crono_secret.php
 # Pi backups: databases, Wi-Fi passwords, bot tokens
 rapsberry meteo/backup_pi_*/
+# Python bytecode
+__pycache__/
+*.pyc
