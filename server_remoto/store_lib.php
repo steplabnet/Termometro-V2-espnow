@@ -138,10 +138,10 @@ function store_portata(): string
 /**
  * Rebuild icache.html, at most once per ICACHE_INTERVAL.
  *
- * index.php writes that file as a side effect of rendering, so a loopback
+ * fulldata.php writes that file as a side effect of rendering, so a loopback
  * request is all it takes. Throttled because the MQTT feed would otherwise
  * trigger a full page render several times a minute for a file almost nobody
- * reads (the live dashboard is served by index.php + live.php).
+ * reads (the live dashboard is served by fulldata.php + live.php).
  */
 function store_refresh_icache(): void
 {
@@ -155,7 +155,7 @@ function store_refresh_icache(): void
   $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
   $host = $_SERVER['HTTP_HOST'] ?? 'cesana.steplab.net';
   $ctx = stream_context_create(['http' => ['timeout' => 15]]);
-  @file_get_contents("{$scheme}://{$host}/index.php", false, $ctx);
+  @file_get_contents("{$scheme}://{$host}/fulldata.php", false, $ctx);
 }
 
 /** Recompute the 24h extremes file (only worth doing when history changed). */

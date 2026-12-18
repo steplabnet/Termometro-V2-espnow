@@ -27,7 +27,8 @@ const DEV_ICON = ['mobile' => '📱', 'tablet' => '📲', 'desktop' => '🖥️'
 const DEV_NAME = ['mobile' => 'Telefono', 'tablet' => 'Tablet', 'desktop' => 'Computer'];          // s: heartbeat every 30 s, so seen in the last 75 s = online
 
 const PAGE_NAMES = [
-  '/index.php' => 'Dashboard',
+  '/index.php' => 'Home',   // the full dashboard until 2026-12-18, the weather page since
+  '/fulldata.php' => 'Tutti i dati',
   '/grafico.php' => 'Grafico',
   '/previsioni.php' => 'Previsioni',
   '/energia_giorni.php' => 'Energia giorno per giorno',
@@ -349,7 +350,7 @@ function ago(int $t, int $now, int $today0): string
 <body>
   <div class="wrap">
     <header>
-      <a class="icon-btn" href="index.php" aria-label="Torna alla dashboard">
+      <a class="icon-btn" href="fulldata.php" aria-label="Torna alla dashboard">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M19 12H5M12 19l-7-7 7-7" />
         </svg>

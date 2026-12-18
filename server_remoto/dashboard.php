@@ -878,7 +878,7 @@ function cardHead(string $icon, string $tone, string $title, string $sub = '', b
         <a href="previsioni.php">Previsioni</a>
         <a href="grafico.php?var=temperatura">Grafici</a>
         <a href="energia_giorni.php">Energia</a>
-        <a href="index.php">Vista classica</a>
+        <a href="fulldata.php">Vista classica</a>
       </nav>
       <!-- Two clocks: the reading's (server, in the payload) and the last
            answer from live.php (this browser's own clock). -->

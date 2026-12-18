@@ -207,7 +207,7 @@ date_default_timezone_set('Europe/Rome');
 </head>
 
 <body>
-  <a href="index.php" class="home-btn"><i class="fa-solid fa-house"></i> Dashboard</a>
+  <a href="fulldata.php" class="home-btn"><i class="fa-solid fa-house"></i> Dashboard</a>
 
   <h1>Previsioni 7 giorni &mdash; Cesana</h1>
   <div class="subtitle" id="subtitle">Modello Open-Meteo &middot; risoluzione oraria</div>

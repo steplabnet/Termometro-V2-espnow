@@ -791,7 +791,7 @@ if ($variable === 'battSoc' && !$isMulti && !isset($_GET['ieri'])) {
 <body>
 
   <!-- Home Button -->
-  <a href="index.php" class="home-btn">
+  <a href="fulldata.php" class="home-btn">
     <i class="fas fa-home me-2"></i>Home
   </a>
 

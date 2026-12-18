@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * meteo_api.php — numeric, read-only JSON for meteo.html.
+ * meteo_api.php — numeric, read-only JSON for index.php.
  *
  *   GET meteo_api.php                    -> the current reading
  *   GET meteo_api.php?giorno=2026-12-18  -> that day: statistics + 10-min curve

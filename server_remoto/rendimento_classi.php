@@ -359,7 +359,7 @@ function hist(array $h, int $cls, string $color, string $aria): string
   <div class="wrap">
     <header>
       <h1><?php echo $cfg['title']; ?></h1>
-      <a class="btn" href="index.php">Home</a>
+      <a class="btn" href="fulldata.php">Home</a>
     </header>
 
     <div class="nav">

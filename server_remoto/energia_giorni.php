@@ -255,7 +255,7 @@ $titolo = $giorni[(int) date('w', $t0)] . ' ' . $g . ' ' . $mesi[$m] . ' ' . $y;
   <div class="wrap">
     <header>
       <h1>Energia giorno per giorno</h1>
-      <a class="btn" href="index.php">Home</a>
+      <a class="btn" href="fulldata.php">Home</a>
     </header>
 
     <div class="nav">

@@ -1,3806 +1,1112 @@
-<?php
-declare(strict_types=1);
-
-ini_set('display_errors', '1');
-ini_set('display_startup_errors', '1');
-error_reporting(E_ALL);
-
-date_default_timezone_set('Europe/Rome');
-
-$file_path = rtrim($_SERVER['DOCUMENT_ROOT'] ?? '', '/') . "/icache.html";
-
-ob_start();
-
-require_once 'funzioni.php';
-require_once 'connessione.php'; // Defines $link
-require_once __DIR__ . '/instant_lib.php';
-require_once __DIR__ . '/pv_learn_lib.php';
-
-/**
- * Every number on this page comes from ONE render-ready snapshot kept in RAM
- * (/dev/shm/thermo_data/instant.json — see instant_store.php). carica_dati.php
- * rebuilds it on each upload from the Raspberry, so a normal page load costs
- * zero MySQL queries; we only rebuild here when the snapshot is missing or has
- * aged out. live.php serves the very same structure to the browser, which is
- * why the AJAX refresh can never disagree with this first paint.
- */
-$p = meteo_payload_get($link instanceof mysqli ? $link : null);
-
-if ($p === null) {
-  http_response_code(503);
-  exit('Dati non disponibili');
-}
-
-$emAvailable = !empty($p['emAvailable']);
-$rev = (int) ($p['rev'] ?? 0);
-
-/**
- * Inline `display:none` for the markup variants that are rendered but inactive
- * (forecast icons, the river's dry/wet glyph, blocks with nothing to say).
- * All variants stay in the DOM so the poller can swap them without a reload.
- */
-function showStyle($cond): string
-{
-  return $cond ? '' : 'display:none;';
-}
-
-// Consumo casa leads to its hourly bar chart further down the page; to the
-// line chart only when the bar chart is not there.
-$casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var=casa';
-?>
-<!doctype html>
-<html lang="it">
-
+<!DOCTYPE html>
+<html lang="it" data-theme="light">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#f1f5f9">
-  <meta name="theme-color" media="(max-width: 600px)" content="#f9f9ff">
-  <title>Dashboard Meteo Cesana</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-  <!-- Material 3 phone layout only: the font is fetched only where a rule uses it. -->
-  <link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wght@8..144,400..700&display=swap" rel="stylesheet">
-  <style>
-    :root {
-      --bg-color: #f1f5f9;
-      --card-bg: #ffffff;
-      --text-main: #0f172a;
-      --text-muted: #64748b;
-      --text-faint: #94a3b8;
-      --line: #e2e8f0;
-      --track: #e2e8f0;
-      --card-border: rgba(15, 23, 42, 0.06);
-      --radius: 20px;
-      --gap: 18px;
-      --accent-blue: #3b82f6;
-      --accent-orange: #f59e0b;
-      --accent-red: #ef4444;
-      --accent-yellow: #eab308;
-      --accent-teal: #14b8a6;
-      --accent-ice: #0ea5e9;
-      --accent-purple: #8b5cf6;
-      --accent-dry: #92400e;
-      --accent-green: #16a34a;
-      --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 28px -14px rgba(15, 23, 42, 0.18);
-      --shadow-hover: 0 1px 2px rgba(15, 23, 42, 0.05), 0 18px 36px -16px rgba(15, 23, 42, 0.28);
-    }
-
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-
-    html {
-      -webkit-text-size-adjust: 100%;
-      -webkit-tap-highlight-color: transparent;
-    }
-
-    body {
-      font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
-      background: radial-gradient(1200px 600px at 10% -10%, #e0f2fe 0%, transparent 60%),
-        radial-gradient(900px 500px at 100% 0%, #fef3c7 0%, transparent 55%),
-        var(--bg-color);
-      background-attachment: fixed;
-      color: var(--text-main);
-      padding: 0 20px 28px;
-      padding-left: max(20px, env(safe-area-inset-left));
-      padding-right: max(20px, env(safe-area-inset-right));
-      -webkit-font-smoothing: antialiased;
-      font-feature-settings: 'cv11', 'ss01';
-    }
-
-    a {
-      text-decoration: none !important;
-      color: inherit;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      width: 100%;
-      height: 100%;
-    }
-
-    /* Testata fissa e traslucida: titolo a sinistra, i due orologi a destra.
-       Su telefono va su due righe centrate (vedi la media query in fondo). */
-    header {
-      position: sticky;
-      top: 0;
-      z-index: 10;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px 16px;
-      flex-wrap: wrap;
-      max-width: 1240px;
-      margin: 0 auto 22px;
-      padding: 14px 4px;
-      padding-top: max(14px, env(safe-area-inset-top));
-      background: rgba(241, 245, 249, 0.72);
-      -webkit-backdrop-filter: saturate(180%) blur(14px);
-      backdrop-filter: saturate(180%) blur(14px);
-      border-bottom: 1px solid var(--card-border);
-    }
-
-    header h1 {
-      font-weight: 800;
-      font-size: 1.35rem;
-      letter-spacing: -0.02em;
-    }
-
-    .dashboard-grid {
-      display: grid;
-      gap: var(--gap);
-      max-width: 1240px;
-      margin: 0 auto;
-      grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
-    }
-
-    /* Il colore della card resta nel bordo alto (le classi border-* e gli
-       stati discharging/exporting/drawing lo cambiano), solo piu' sottile. */
-    .card {
-      position: relative;
-      background: var(--card-bg);
-      border-radius: var(--radius);
-      padding: 20px 18px 16px;
-      box-shadow: var(--shadow);
-      border: 1px solid var(--card-border);
-      border-top: 3px solid transparent;
-      transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.3s ease;
-      min-height: 240px;
-      min-width: 0;   /* senza, il contenuto largo allarga la colonna della griglia */
-      overflow: hidden;
-    }
-
-    @media (hover: hover) {
-      .card:hover {
-        transform: translateY(-2px);
-        box-shadow: var(--shadow-hover);
-      }
-    }
-
-    .card > a:active {
-      opacity: 0.85;
-    }
-
-    /* L'icona sta in una pastiglia tinta del suo stesso colore. */
-    .card-icon {
-      width: 46px;
-      height: 46px;
-      padding: 10px;
-      margin-bottom: 12px;
-      border-radius: 14px;
-      fill: currentColor;
-      background: color-mix(in srgb, currentColor 12%, transparent);
-      flex-shrink: 0;
-    }
-
-    .icon-temp {
-      color: var(--accent-red);
-    }
-
-    .icon-power {
-      color: var(--accent-orange);
-    }
-
-    .icon-humi {
-      color: var(--accent-teal);
-    }
-
-    .icon-water {
-      color: var(--accent-blue);
-    }
-
-    .icon-cold {
-      display: none;
-    }
-
-    .card.freezing .icon-warm {
-      display: none;
-    }
-
-    .card.freezing .icon-cold {
-      display: block;
-      color: var(--accent-ice);
-      fill: none;
-      stroke: var(--accent-ice);
-      stroke-width: 2;
-    }
-
-    .icon-night {
-      display: none;
-    }
-
-    .card.night-mode .icon-day {
-      display: none;
-    }
-
-    .card.night-mode .icon-night {
-      display: block;
-    }
-
-    .card-label {
-      font-size: 0.7rem;
-      font-weight: 600;
-      color: var(--text-muted);
-      text-transform: uppercase;
-      letter-spacing: 0.07em;
-      margin-bottom: 6px;
-      text-align: center;
-    }
-
-    .card-value {
-      font-size: 2.4rem;
-      font-weight: 800;
-      line-height: 1;
-      letter-spacing: -0.03em;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .card-unit {
-      font-size: 0.95rem;
-      font-weight: 600;
-      letter-spacing: 0;
-      color: var(--text-muted);
-      margin-left: 4px;
-    }
-
-    .minmax-row {
-      display: flex;
-      justify-content: center;
-      width: 100%;
-      padding-top: 12px;
-      border-top: 1px solid var(--line);
-      margin-top: auto;
-    }
-
-    .minmax-row + .minmax-row {
-      margin-top: 10px;
-    }
-
-    .minmax-item {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      text-align: center;
-      font-size: 0.78rem;
-      font-variant-numeric: tabular-nums;
-      min-width: 0;
-    }
-
-    .minmax-item + .minmax-item {
-      border-left: 1px solid var(--line);
-    }
-
-    .minmax-label {
-      display: block;
-      color: var(--text-faint);
-      font-size: 0.6rem;
-      font-weight: 600;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      margin-bottom: 3px;
-    }
-
-    .ice-prediction {
-      font-size: 0.65rem;
-      color: var(--accent-ice);
-      margin-top: 2px;
-      text-align: center;
-      width: 100%;
-    }
-
-    .minmax-val {
-      font-weight: 700;
-    }
-
-    /* La riga di testa della card Statistiche: stessa struttura delle altre,
-       un filo piu' grande perche' e' il numero che si guarda per primo. */
-    .minmax-lead .minmax-val {
-      font-size: 1.15rem;
-    }
-
-    /* Seconda riga sotto un valore: i kWh che vanno con le ore di Statistiche. */
-    .minmax-sub {
-      color: var(--text-faint);
-      font-size: 0.68rem;
-      font-weight: 600;
-      margin-top: 1px;
-    }
-
-    .val-min {
-      color: var(--accent-blue);
-    }
-
-    .val-max {
-      color: var(--accent-red);
-    }
-
-    .trend-up {
-      color: var(--accent-red);
-    }
-
-    .trend-down {
-      color: var(--accent-blue);
-    }
-
-    .border-temp {
-      border-top-color: var(--accent-red);
-    }
-
-    .border-pres {
-      border-top-color: var(--accent-purple);
-    }
-
-    .border-rain {
-      border-top-color: var(--accent-blue);
-    }
-
-    .icon-rain {
-      color: var(--accent-blue);
-    }
-
-    /* Six 15-minute buckets in one row: same idea as .minmax-row but tighter,
-       since six clock times have to fit on a phone without wrapping. */
-    .rain-row {
-      display: flex;
-      justify-content: space-between;
-      width: 100%;
-      padding-top: 15px;
-      border-top: 1px solid var(--line);
-      margin-top: auto;
-      gap: 2px;
-    }
-
-    .rain-item {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      text-align: center;
-      min-width: 0;
-    }
-
-    .rain-when {
-      color: var(--text-faint);
-      font-size: 0.6rem;
-      font-variant-numeric: tabular-nums;
-      text-transform: uppercase;
-      margin-bottom: 3px;
-      white-space: nowrap;
-    }
-
-    .rain-mm {
-      font-weight: 700;
-      font-size: 0.8rem;
-      font-variant-numeric: tabular-nums;
-      color: var(--text-muted);
-    }
-
-    .rain-prob {
-      font-size: 0.6rem;
-      color: var(--text-faint);
-      font-variant-numeric: tabular-nums;
-      margin-top: 1px;
-    }
-
-    /* While it is raining the 90' total gives way to twelve hourly bars:
-       sized to sit where the big .card-value number normally is. */
-    .rain-chart {
-      width: 100%;
-      margin-top: 4px;
-    }
-
-    .rain-bars {
-      display: flex;
-      align-items: flex-end;
-      gap: 2px;
-      height: 44px;
-      border-bottom: 1px solid var(--line);
-    }
-
-    .rain-bar {
-      flex: 1;
-      min-width: 0;
-      border-radius: 2px 2px 0 0;
-      background: var(--accent-blue);
-    }
-
-    .rain-hours {
-      display: flex;
-      gap: 2px;
-      margin-top: 2px;
-    }
-
-    .rain-hours span {
-      flex: 1;
-      min-width: 0;
-      font-size: 0.5rem;
-      color: var(--text-faint);
-      font-variant-numeric: tabular-nums;
-      text-align: center;
-      white-space: nowrap;
-      overflow: visible;
-      letter-spacing: -0.02em;
-    }
-
-    .rain-chart-caption {
-      font-size: 0.68rem;
-      color: var(--text-muted);
-      margin-top: 2px;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .border-power {
-      border-top-color: var(--accent-orange);
-    }
-
-    .border-humi {
-      border-top-color: var(--accent-teal);
-    }
-
-    .border-sky {
-      border-top-color: var(--accent-blue);
-    }
-
-    /* Emoji instead of an SVG: same pastille, glyph centred in it. */
-    .sky-icon {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 1.5rem;
-      line-height: 1;
-      color: var(--accent-blue);
-    }
-
-    .sky-value {
-      font-size: 1.5rem;
-      letter-spacing: -0.01em;
-      text-align: center;
-    }
-
-    /* Humidity sharing the pressure card's big number. */
-    .pres-humi-sep {
-      margin: 0 8px;
-      color: var(--text-faint);
-      font-weight: 400;
-    }
-
-    .pres-humi {
-      color: var(--accent-teal);
-      cursor: pointer;
-    }
-
-    .border-water {
-      border-top-color: var(--accent-blue);
-    }
-
-    .river-dry {
-      border-top-color: var(--accent-dry);
-    }
-
-    .border-multi {
-      border-top-color: var(--accent-teal);
-    }
-
-    .border-grid {
-      border-top-color: var(--accent-blue);
-    }
-
-    .border-grid.exporting {
-      border-top-color: var(--accent-green);
-    }
-
-    .border-house {
-      border-top-color: var(--accent-purple);
-    }
-
-    /* Prelievo: verde quando e' zero (tutto da fotovoltaico), rosso quando
-       stiamo comprando dalla rete. */
-    .border-draw {
-      border-top-color: var(--accent-green);
-    }
-
-    .border-draw.drawing {
-      border-top-color: var(--accent-red);
-    }
-
-    .icon-draw {
-      color: var(--accent-green);
-    }
-
-    .border-draw.drawing .icon-draw {
-      color: var(--accent-red);
-    }
-
-    .icon-grid {
-      color: var(--accent-blue);
-    }
-
-    .border-grid.exporting .icon-grid {
-      color: var(--accent-green);
-    }
-
-    .icon-house {
-      color: var(--accent-purple);
-    }
-
-    /* Statistiche: viola come le altre letture derivate. */
-    .border-stats {
-      border-top-color: var(--accent-purple);
-    }
-
-    .icon-stats {
-      color: var(--accent-purple);
-    }
-
-    .state-row {
-      display: flex;
-      justify-content: center;
-      padding: 6px 0 2px;
-    }
-
-    .state-icon {
-      width: 26px;
-      height: 26px;
-    }
-
-    /* Inizio carica: viola come le altre letture "derivate", per non farla
-       sembrare la misura diretta di uno strumento. */
-    .border-inizio {
-      border-top-color: var(--accent-purple);
-    }
-
-    .icon-inizio {
-      color: var(--accent-purple);
-    }
-
-    .border-casabatt {
-      border-top-color: var(--accent-teal);
-    }
-
-    .icon-casabatt {
-      color: var(--accent-teal);
-    }
-
-    /* Batteria: verde mentre carica o riposa, arancione mentre scarica --
-       stessa logica del bordo e dell'icona, cosi' il colore si legge da lontano. */
-    .border-batt {
-      border-top-color: var(--accent-green);
-    }
-
-    .border-batt.discharging {
-      border-top-color: var(--accent-orange);
-    }
-
-    .icon-batt {
-      color: var(--accent-green);
-    }
-
-    .border-batt.discharging .icon-batt {
-      color: var(--accent-orange);
-    }
-
-    /* Dati Venus E: i valori grezzi del pacco, stessa griglia della
-       diagnostica. Grigio perche' non interpreta niente: e' la fonte. */
-    .border-raw {
-      border-top-color: var(--text-muted);
-    }
-
-    .icon-raw {
-      color: var(--text-muted);
-    }
-
-    /* Quadro principale: stessa griglia della diagnostica batteria (riusa
-       .diag-group / .diag-rows), altro colore perche' guarda l'impianto e non
-       il pacco. Nessun valore e' un link: queste letture non sono storicizzate,
-       quindi non c'e' grafico da aprire. */
-    .border-quadro {
-      border-top-color: var(--accent-purple);
-    }
-
-    .icon-quadro {
-      color: var(--accent-purple);
-    }
-
-    /* Energia: stessa griglia della diagnostica (.diag-group / .diag-rows),
-       giallo come il sole da cui arriva quasi tutta. */
-    .border-energy {
-      border-top-color: var(--accent-yellow);
-    }
-
-    .icon-energy {
-      color: var(--accent-yellow);
-    }
-
-    /* Produzione FV oraria: card a tutta larghezza, barre disegnate in JS. */
-    .card-wide {
-      grid-column: 1 / -1;
-      min-height: 0;
-    }
-
-    .hourly-chart {
-      width: 100%;
-      height: 220px;
-      display: block;
-    }
-
-    .hourly-chart text {
-      font-size: 11px;
-      fill: var(--text-muted);
-    }
-
-    .hourly-block {
-      width: 100%;
-    }
-
-    .hourly-totals-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
-      gap: 12px 24px;
-      margin-top: 14px;
-    }
-
-    .hourly-totals-title {
-      font-size: 0.8rem;
-      font-weight: 600;
-      color: var(--text-muted);
-      margin-bottom: 4px;
-    }
-
-    .hourly-totals {
-      width: 100%;
-      display: block;
-    }
-
-    .hourly-totals text {
-      font-size: 12px;
-      fill: var(--text-muted);
-    }
-
-    .hourly-more {
-      text-align: right;
-      margin-top: 10px;
-    }
-
-    .hourly-more a {
-      display: inline-block;
-      padding: 8px 14px;
-      border-radius: 999px;
-      border: 1px solid var(--line);
-      font-size: 0.85rem;
-      font-weight: 600;
-      color: var(--accent-blue);
-      text-decoration: none;
-    }
-
-    .hourly-more a:hover {
-      border-color: var(--accent-blue);
-    }
-
-    /* Arrivati dal link di Consumo casa: un lampo per dire quale grafico. */
-    .hourly-block {
-      scroll-margin-top: 90px;   /* sotto la testata fissa */
-      border-radius: 12px;
-    }
-
-    .hourly-block:target {
-      animation: hourly-flash 1.6s ease-out;
-    }
-
-    @keyframes hourly-flash {
-      from { background: rgba(139, 92, 246, 0.15); }
-      to { background: transparent; }
-    }
-
-    .hourly-block + .hourly-block {
-      margin-top: 18px;
-    }
-
-    .hourly-legend {
-      display: flex;
-      gap: 16px;
-      flex-wrap: wrap;
-      justify-content: center;
-      font-size: 0.8rem;
-      color: var(--text-muted);
-      margin-top: 6px;
-    }
-
-    .hourly-legend i {
-      display: inline-block;
-      width: 10px;
-      height: 10px;
-      border-radius: 2px;
-      margin-right: 5px;
-      vertical-align: -1px;
-    }
-
-    .diag-group .src {
-      text-transform: none;
-      letter-spacing: 0;
-      font-weight: 400;
-    }
-
-    .diag-rows .v .dir {
-      font-weight: 600;
-      color: var(--text-muted);
-    }
-
-    .diag-group {
-      width: 100%;
-      font-size: 0.62rem;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      color: var(--text-faint);
-      margin: 10px 0 3px;
-      text-align: left;
-    }
-
-    .diag-rows {
-      width: 100%;
-      display: grid;
-      grid-template-columns: 1fr auto;
-      gap: 1px 8px;
-      font-size: 0.72rem;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .diag-rows .k {
-      color: var(--text-muted);
-      text-align: left;
-    }
-
-    .diag-rows .v {
-      font-weight: 700;
-      text-align: right;
-    }
-
-    /* Ogni valore e' un link al proprio grafico. La regola globale su <a> in
-       cima al file li stira a colonna a piena altezza (serve alle card, che
-       sono interamente cliccabili): qui va annullata, altrimenti la griglia
-       si sfascia. */
-    .diag-rows a {
-      display: inline;
-      width: auto;
-      height: auto;
-      border-bottom: 1px dotted rgba(107, 114, 128, 0.5);
-    }
-
-    .diag-rows a:hover {
-      border-bottom-style: solid;
-      color: var(--accent-ice);
-    }
-
-    .diag-rows .v.warn {
-      color: var(--accent-orange);
-    }
-
-    /* Livello di carica: la barra dice a colpo d'occhio cio' che la percentuale
-       dice con precisione. La larghezza arriva dal payload (batt.fill). */
-    .batt-bar {
-      width: 100%;
-      height: 8px;
-      margin-top: 10px;
-      border-radius: 999px;
-      background: var(--track);
-      overflow: hidden;
-    }
-
-    .batt-fill {
-      height: 100%;
-      border-radius: 999px;
-      transition: width 0.4s ease, background-color 0.4s ease;
-    }
-
-    /* Barra a tre segmenti del Consumo Casa: verde fotovoltaico, giallo
-       batteria, rosso rete. Stessa altezza e stesso raggio di .batt-bar --
-       sono due letture diverse dello stesso impianto e non devono sembrare due
-       componenti diversi. */
-    .mix-bar {
-      display: flex;
-      width: 100%;
-      height: 8px;
-      margin-top: 10px;
-      border-radius: 999px;
-      background: var(--track);
-      overflow: hidden;
-    }
-
-    .mix-seg {
-      height: 100%;
-      transition: width 0.4s ease;
-    }
-
-    .mix-legend {
-      display: flex;
-      justify-content: center;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-top: 6px;
-      font-size: 0.65rem;
-      font-weight: 700;
-    }
-
-    /* Card Carichi consigliati: un elettrodomestico per riga, nome in nero e
-       un pallino il cui colore arriva dal payload. */
-    .load-list {
-      margin-top: 8px;
-      font-size: 0.8rem;
-      font-weight: 700;
-      color: var(--text-main);
-    }
-
-    .load-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 2px 0;
-    }
-
-    .load-dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      flex-shrink: 0;
-    }
-
-    /* Ora consigliata per carico, dalla previsione di irraggiamento. */
-    .load-best {
-      margin-top: 8px;
-      padding-top: 6px;
-      border-top: 1px dashed var(--text-muted);
-      font-size: 0.72rem;
-      color: var(--text-muted);
-    }
-
-    .load-best-head {
-      font-weight: 800;
-      text-transform: uppercase;
-      font-size: 0.65rem;
-      margin-bottom: 2px;
-    }
-
-    .load-best-row {
-      display: flex;
-      justify-content: space-between;
-      gap: 8px;
-    }
-
-    .load-best-row b {
-      color: var(--text-main);
-    }
-
-    /* FV previsto: una riga per giorno, oggi + 6. */
-    .fc-rows {
-      margin-top: 10px;
-      display: grid;
-      gap: 5px;
-      font-size: 0.72rem;
-      color: var(--text-muted);
-      font-variant-numeric: tabular-nums;
-    }
-
-    .fc-row {
-      display: grid;
-      grid-template-columns: 3.4em 1fr 3em;
-      align-items: center;
-      gap: 6px;
-    }
-
-    .fc-row.fc-today {
-      font-weight: 800;
-      color: var(--text-main);
-    }
-
-    .fc-day {
-      text-align: left;
-      white-space: nowrap;
-    }
-
-    .fc-track {
-      height: 10px;
-      display: flex;
-      gap: 2px;
-    }
-
-    .fc-bar {
-      background: var(--accent-orange);
-      border-radius: 0 4px 4px 0;
-    }
-
-    .fc-bar:not(:last-child) {
-      border-radius: 0;
-    }
-
-    /* Oggi: la parte ancora da produrre, solo prevista. */
-    .fc-bar-rest {
-      opacity: 0.4;
-    }
-
-    .fc-val {
-      text-align: right;
-      color: var(--text-main);
-    }
-
-    /* Card Rendimento: le ultime 10 misure come barrette. */
-    .eff-bars {
-      display: flex;
-      align-items: flex-end;
-      gap: 3px;
-      height: 34px;
-      width: 100%;
-      max-width: 180px;
-      margin: 8px auto 0;
-      border-bottom: 1px solid var(--text-muted);
-      position: relative;
-    }
-
-    /* Rendimento per classe di potenza: 18 colonne, scala 0-100 %. */
-    .curve-chart {
-      display: flex;
-      align-items: flex-end;
-      gap: 3px;
-      height: 140px;
-      width: 100%;
-      margin-top: 10px;
-      border-bottom: 1px solid var(--text-muted);
-    }
-
-    /* L'altezza % della barra e' sull'area sotto il padding: l'etichetta
-       sta nel padding, cosi' non schiaccia la barra e 100 % e' tutta l'area. */
-    .curve-col {
-      flex: 1;
-      height: 100%;
-      box-sizing: border-box;
-      padding-top: 12px;
-      display: flex;
-      flex-direction: column;
-      justify-content: flex-end;
-      align-items: center;
-    }
-
-    .curve-val {
-      font-size: 0.6rem;
-      color: var(--text-muted);
-      line-height: 12px;
-      height: 12px;
-      margin-bottom: -12px;
-      transform: translateY(-12px);
-      flex-shrink: 0;
-    }
-
-    .curve-bar {
-      flex-shrink: 0;
-      width: 100%;
-      background: var(--accent-orange);
-      border-radius: 2px 2px 0 0;
-    }
-
-    .curve-bar.empty {
-      height: 2px;
-      background: var(--text-muted);
-      opacity: 0.3;
-    }
-
-    /* Il grafico porta alla pagina degli istogrammi per classe. */
-    .curve-link {
-      display: block;
-      width: 100%;
-      color: inherit;
-      text-decoration: none;
-      cursor: pointer;
-    }
-
-    .curve-axis {
-      position: relative;
-      width: 100%;
-      height: 14px;
-      font-size: 0.6rem;
-      color: var(--text-muted);
-    }
-
-    .curve-axis span {
-      position: absolute;
-      transform: translateX(-50%);
-    }
-
-    .curve-axis span:first-child {
-      transform: none;
-    }
-
-    .curve-axis span:last-child {
-      transform: translateX(-100%);
-    }
-
-    /* La media delle 10 misure, tratteggiata sopra le barre. */
-    .eff-avg {
-      position: absolute;
-      left: 0;
-      right: 0;
-      border-top: 1.5px dashed var(--text-main);
-      pointer-events: none;
-    }
-
-    .eff-bar {
-      flex: 1;
-      border-radius: 2px 2px 0 0;
-      min-height: 2px;
-    }
-
-    .flow-state {
-      font-weight: 800;
-      font-size: 0.78rem;
-      margin-top: 5px;
-      text-transform: uppercase;
-    }
-
-    .icon-multi {
-      color: var(--accent-teal);
-    }
-
-    /* Background blink when a value is patched in by the live poller: a single
-       fade was easy to miss on a dashboard nobody is staring at, so the changed
-       number flashes three times before settling. */
-    .pulse {
-      animation: pulse-blink 1.35s ease-in-out;
-    }
-
-    @keyframes pulse-blink {
-      0%   { background: transparent; }
-      8%   { background: rgba(59, 130, 246, 0.35); }
-      25%  { background: transparent; }
-      40%  { background: rgba(59, 130, 246, 0.35); }
-      55%  { background: transparent; }
-      70%  { background: rgba(59, 130, 246, 0.35); }
-      85%  { background: transparent; }
-      100% { background: transparent; }
-    }
-
-    /* The negative margin cancels the padding, so the highlight is wider than
-       the glyphs without nudging the layout when it appears. */
-    .card-value, .minmax-val, .flow-state, [data-live], [data-live-html] {
-      border-radius: 6px;
-      padding: 0 4px;
-      margin-left: -4px;
-      margin-right: -4px;
-    }
-
-    /* I due orologi in una pillola, con un pallino "live" che pulsa verde
-       finche' il poller riceve risposte e diventa rosso quando smette. */
-    .header-meta {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: center;
-      align-items: center;
-      gap: 6px;
-      padding: 6px 12px;
-      border-radius: 999px;
-      background: var(--card-bg);
-      border: 1px solid var(--card-border);
-      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-      font-size: 0.8rem;
-      font-weight: 600;
-      font-variant-numeric: tabular-nums;
-      color: var(--text-main);
-    }
-
-    .header-meta::before {
-      content: '';
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--accent-green);
-      box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.5);
-      animation: live-dot 2s infinite;
-    }
-
-    .header-meta:has(#live-updated.stale)::before {
-      background: var(--accent-red);
-      animation: none;
-    }
-
-    @keyframes live-dot {
-      0% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.45); }
-      70% { box-shadow: 0 0 0 7px rgba(22, 163, 74, 0); }
-      100% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0); }
-    }
-
-    .header-meta .meta-label {
-      font-size: 0.62rem;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      opacity: 0.7;
-    }
-
-    .header-meta .meta-sep {
-      opacity: 0.4;
-    }
-
-    /* The poller stopped getting answers: the time above is no longer current. */
-    #live-updated.stale {
-      color: var(--accent-red);
-      font-weight: 700;
-    }
-
-    footer {
-      margin-top: 36px;
-      text-align: center;
-      font-size: 0.75rem;
-      color: var(--text-faint);
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-      .card, .header-meta::before { transition: none; animation: none; }
-    }
-
-    /* Tablet: card un po' piu' strette, cosi' ne stanno due per riga. */
-    @media (max-width: 900px) {
-      :root { --gap: 14px; }
-
-      .dashboard-grid {
-        grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-      }
-    }
-
-    /* Telefono: due colonne. Le card da un numero solo (temperature, umidita',
-       Piave, potenze, i due link) stanno affiancate e compatte; tutte le altre
-       -- liste, griglie di valori, grafici -- prendono la riga intera. Il
-       flusso "dense" riempie i buchi che lasciano le card larghe. */
-    @media (max-width: 600px) {
-      :root { --gap: 10px; --radius: 18px; }
-
-      body {
-        padding: 0 10px 20px;
-        padding-left: max(10px, env(safe-area-inset-left));
-        padding-right: max(10px, env(safe-area-inset-right));
-      }
-
-      header {
-        justify-content: center;
-        text-align: center;
-        margin-bottom: 14px;
-        padding: 10px 0;
-        padding-top: max(10px, env(safe-area-inset-top));
-      }
-
-      header h1 { font-size: 1.1rem; width: 100%; }
-
-      html, body { overflow-x: clip; }
-
-      .header-meta { font-size: 0.72rem; padding: 4px 10px; }
-
-      .dashboard-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        grid-auto-flow: row dense;
-      }
-
-      .card {
-        grid-column: 1 / -1;
-        min-height: 0;
-        padding: 16px 14px 14px;
-      }
-
-      .card[data-card="tempSole"], .card[data-card="tempOmbra"],
-      .card[data-card="tempInterno"], .card[data-card="sky"],
-      .card[data-card="piave"], .card[data-card="pv"],
-      .card[data-card="grid"], .card[data-card="prelievo"],
-      .card.border-multi {
-        grid-column: auto;
-        padding: 14px 10px 12px;
-      }
-
-      .card-icon {
-        width: 40px;
-        height: 40px;
-        padding: 8px;
-        border-radius: 12px;
-        margin-bottom: 8px;
-      }
-
-      .card-value { font-size: 2rem; }
-
-      .card[data-card="tempSole"] .card-value, .card[data-card="tempOmbra"] .card-value,
-      .card[data-card="sky"] .card-value.sky-value { font-size: 1.15rem; }
-
-      .card[data-card="tempInterno"] .card-value,
-      .card[data-card="piave"] .card-value, .card[data-card="pv"] .card-value,
-      .card[data-card="grid"] .card-value, .card[data-card="prelievo"] .card-value {
-        font-size: 1.65rem;
-      }
-
-      .card.border-multi .card-value {
-        font-size: 1rem !important;
-      }
-
-      .card-label { font-size: 0.62rem; letter-spacing: 0.05em; }
-
-      .card-unit { font-size: 0.8rem; }
-
-      .minmax-item { font-size: 0.72rem; }
-
-      .minmax-label { font-size: 0.55rem; letter-spacing: 0.03em; }
-
-      .diag-rows { font-size: 0.78rem; gap: 3px 8px; }
-
-      .hourly-chart { height: 180px; }
-
-      .hourly-legend { gap: 6px 12px; font-size: 0.72rem; }
-    }
-
-    /* ── Material 3 (telefono) ───────────────────────────────────────────
-       Sopra i 600 px la pagina resta com'e'. Sotto, lo stesso markup prende
-       il linguaggio Material 3: token colore della baseline (seed blu),
-       Roboto Flex, card "filled" senza bordo colorato e tinte del proprio
-       colore (lo stato -- scarica, prelievo, export, Piave secco -- cambia la
-       tinta come prima cambiava il bordo), top app bar che si colora quando
-       la pagina scorre, orologi in un assist chip, state layer al tocco.
-       --c e' il colore di categoria di ogni card: definito qui accanto alle
-       classi border-* esistenti, lo usa solo il blocco del telefono. */
-    .card { --c: var(--text-muted); }
-    .border-temp { --c: var(--accent-red); }
-    .border-pres, .border-house, .border-stats, .border-inizio, .border-quadro { --c: var(--accent-purple); }
-    .border-rain, .border-sky, .border-water, .border-grid { --c: var(--accent-blue); }
-    .border-power { --c: var(--accent-orange); }
-    .border-humi, .border-multi, .border-casabatt { --c: var(--accent-teal); }
-    .border-energy { --c: var(--accent-yellow); }
-    .border-draw, .border-batt, .border-grid.exporting { --c: var(--accent-green); }
-    .border-draw.drawing { --c: var(--accent-red); }
-    .border-batt.discharging { --c: var(--accent-orange); }
-    .river-dry { --c: var(--accent-dry); }
-    .card.freezing { --c: var(--accent-ice); }
-
-    /* Prossimi giorni: esiste solo nel layout del telefono. */
-    .card[data-card="days"] { display: none; }
-
-    @media (max-width: 600px) {
-      :root {
-        --md-primary: #415f91;
-        --md-on-primary: #ffffff;
-        --md-primary-container: #d6e3ff;
-        --md-secondary-container: #dae2f9;
-        --md-on-secondary-container: #3e4759;
-        --md-surface: #f9f9ff;
-        --md-surface-container-lowest: #ffffff;
-        --md-surface-container-low: #f3f3fa;
-        --md-surface-container: #ededf4;
-        --md-surface-container-high: #e7e8ee;
-        --md-surface-container-highest: #e2e2e9;
-        --md-on-surface: #191c20;
-        --md-on-surface-variant: #44474e;
-        --md-outline: #74777f;
-        --md-outline-variant: #c4c6d0;
-        --md-easing: cubic-bezier(0.2, 0, 0, 1);
-
-        /* Le variabili che il resto del foglio gia' usa, rimappate sui token:
-           cosi' divisori, testi secondari e tracce seguono senza toccarli. */
-        --bg-color: var(--md-surface);
-        --card-bg: var(--md-surface-container-lowest);
-        --text-main: var(--md-on-surface);
-        --text-muted: var(--md-on-surface-variant);
-        --text-faint: var(--md-outline);
-        --line: var(--md-outline-variant);
-        --track: var(--md-surface-container-highest);
-        --card-border: transparent;
-        --radius: 16px;
-        --gap: 10px;
-      }
-
-      body {
-        font-family: 'Roboto Flex', Roboto, system-ui, sans-serif;
-        font-feature-settings: normal;
-        background: var(--md-surface);
-        padding: 0 12px 24px;
-        padding-left: max(12px, env(safe-area-inset-left));
-        padding-right: max(12px, env(safe-area-inset-right));
-      }
-
-      /* Top app bar: superficie piena, titolo title-large a sinistra, chip
-         sotto. Diventa surface-container quando il contenuto ci scorre sotto
-         (classe .scrolled dallo script in fondo). */
-      header {
-        justify-content: flex-start;
-        text-align: left;
-        gap: 6px;
-        margin: 0 -12px 12px;
-        padding: 12px 16px 10px;
-        padding-top: max(12px, env(safe-area-inset-top));
-        background: var(--md-surface);
-        -webkit-backdrop-filter: none;
-        backdrop-filter: none;
-        border-bottom: 0;
-        transition: background-color 0.25s var(--md-easing), box-shadow 0.25s var(--md-easing);
-      }
-
-      header.scrolled {
-        background: var(--md-surface-container);
-        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
-      }
-
-      header h1 {
-        font-size: 1.375rem;      /* title-large 22/28 */
-        line-height: 1.75rem;
-        font-weight: 400;
-        letter-spacing: 0;
-        width: 100%;
-      }
-
-      /* Assist chip: 32 px, angoli 8 px, contorno outline-variant. */
-      .header-meta {
-        height: 32px;
-        padding: 0 12px 0 10px;
-        gap: 6px;
-        border-radius: 8px;
-        background: transparent;
-        border: 1px solid var(--md-outline-variant);
-        box-shadow: none;
-        font-size: 0.875rem;      /* label-large */
-        font-weight: 500;
-        letter-spacing: 0.006em;
-        color: var(--md-on-surface-variant);
-      }
-
-      .header-meta .meta-label {
-        font-size: 0.75rem;
-        font-weight: 500;
-        text-transform: none;
-        letter-spacing: 0.03em;
-      }
-
-      /* Card "filled": niente ombra ne' bordo, la tinta del proprio colore
-         sulla superficie. Il bordo alto colorato del desktop qui non c'e'. */
-      .card {
-        border: 0;
-        box-shadow: none;
-        background: color-mix(in srgb, var(--c) 7%, var(--md-surface-container-lowest));
-        transition: background-color 0.3s var(--md-easing);
-        -webkit-tap-highlight-color: transparent;
-      }
-
-      /* State layer al tocco: on-surface al 10 %, sopra la tinta. */
-      .card::after {
-        content: '';
-        position: absolute;
-        inset: 0;
-        border-radius: inherit;
-        background: var(--md-on-surface);
-        opacity: 0;
-        pointer-events: none;
-        transition: opacity 0.15s var(--md-easing);
-      }
-
-      .card:active::after { opacity: 0.1; }
-      .card > a:active { opacity: 1; }
-
-      /* Icona in un contenitore tonale tondo, del colore della card. */
-      .card-icon {
-        border-radius: 50%;
-        background: color-mix(in srgb, currentColor 16%, transparent);
-      }
-
-      .card-label {
-        font-size: 0.75rem;       /* label-medium */
-        font-weight: 500;
-        text-transform: none;
-        letter-spacing: 0.03em;
-        color: var(--md-on-surface-variant);
-      }
-
-      /* Numeri: display/headline, peso regolare come vuole M3. */
-      .card-value {
-        font-weight: 400;
-        letter-spacing: -0.01em;
-      }
-
-      .card-unit {
-        font-weight: 500;
-        color: var(--md-on-surface-variant);
-      }
-
-      /* Le temperature attuali sono il dato che si cerca per primo: display-
-         small (40 px), le piu' grandi della pagina. La regola del telefono
-         piu' sopra le aveva ridotte a 1.15rem per Sole/Ombra. In mezza
-         larghezza "-12.5 °C" ci sta ancora (~125 px su ~158 utili a 360 px). */
-      .card[data-card="tempSole"] .card-value,
-      .card[data-card="tempOmbra"] .card-value,
-      .card[data-card="tempInterno"] .card-value {
-        font-size: 2.5rem;
-        font-weight: 500;
-        letter-spacing: -0.02em;
-        margin: 2px 0 4px;
-      }
-
-      /* Di notte la card FV e' nascosta e lascerebbe un buco accanto a Cielo:
-         il flusso "dense" ci tirerebbe su Fiume Piave, scombinando l'ordine
-         (Piave deve stare dopo Carichi, prima di Pressione). Cielo allora
-         prende la riga intera. "none" copre sia display:none del PHP sia
-         display: none messo dal poller. */
-      .dashboard-grid:has(> .card[data-card="pv"][style*="none"]) > .card[data-card="sky"] {
-        grid-column: 1 / -1;
-      }
-
-      /* Pioggia prevista: sul telefono solo quando c'e' qualcosa da dire
-         (classe gestita dallo script del nowcast). Sul desktop resta. */
-      .card.rain-zero { display: none; }
-
-      /* Prossimi giorni: striscia compatta, una colonna per giorno. */
-      .card[data-card="days"] {
-        display: block;
-        grid-column: 1 / -1;
-        padding: 12px 8px 10px;
-      }
-
-      .card[data-card="days"].days-empty { display: none; }
-
-      .card[data-card="days"] .card-label { margin-bottom: 8px; }
-
-      .days-row {
-        display: grid;
-        grid-template-columns: repeat(6, minmax(0, 1fr));
-        width: 100%;
-      }
-
-      .day {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 2px;
-        min-width: 0;
-        font-variant-numeric: tabular-nums;
-      }
-
-      .day + .day { border-left: 1px solid color-mix(in srgb, var(--md-outline-variant) 70%, transparent); }
-
-      .day-name {
-        font-size: 0.6875rem;     /* label-small */
-        font-weight: 500;
-        letter-spacing: 0.03em;
-        color: var(--md-on-surface-variant);
-        text-transform: capitalize;
-      }
-
-      .day-icon { font-size: 1.35rem; line-height: 1.3; }
-
-      .day-temp { font-size: 0.75rem; white-space: nowrap; }
-      .day-temp .max { color: var(--accent-red); font-weight: 500; }
-      .day-temp .min { color: var(--accent-blue); }
-
-      .day-rain {
-        font-size: 0.625rem;
-        font-weight: 500;
-        color: var(--accent-blue);
-        min-height: 0.75rem;
-      }
-
-      .card[data-card="tempSole"] .card-unit,
-      .card[data-card="tempOmbra"] .card-unit,
-      .card[data-card="tempInterno"] .card-unit {
-        font-size: 1rem;
-      }
-
-      .minmax-label, .rain-when {
-        font-size: 0.6875rem;     /* label-small */
-        font-weight: 500;
-        text-transform: none;
-        letter-spacing: 0.03em;
-      }
-
-      .minmax-val { font-weight: 500; }
-
-      .minmax-row, .rain-row {
-        border-top-color: color-mix(in srgb, var(--md-outline-variant) 70%, transparent);
-      }
-
-      .minmax-item + .minmax-item {
-        border-left-color: color-mix(in srgb, var(--md-outline-variant) 70%, transparent);
-      }
-
-      /* Intestazioni di sezione delle griglie di valori: label-large primary. */
-      .diag-group {
-        font-size: 0.8125rem;
-        font-weight: 500;
-        text-transform: none;
-        letter-spacing: 0.01em;
-        color: var(--md-primary);
-        margin: 14px 0 4px;
-      }
-
-      .diag-rows { gap: 4px 12px; }
-      .diag-rows .v { font-weight: 500; }
-
-      .flow-state {
-        font-weight: 500;
-        text-transform: none;
-        letter-spacing: 0.01em;
-      }
-
-      /* Linear progress M3: traccia tonale, segmenti separati da un varco. */
-      .batt-bar, .mix-bar {
-        height: 6px;
-        background: var(--md-secondary-container);
-      }
-
-      .mix-bar { gap: 3px; background: transparent; }
-      .mix-seg { border-radius: 999px; }
-      .mix-seg[style*="width:0%"], .mix-seg[style*="width: 0%"] { display: none; }
-
-      .mix-legend { font-weight: 500; }
-
-      /* "Altri grafici": filled tonal button, 40 px. */
-      .hourly-more a {
-        display: inline-flex;
-        width: auto;
-        flex-direction: row;
-        justify-content: center;
-        align-items: center;
-        height: 40px;
-        padding: 0 24px;
-        border: 0;
-        border-radius: 20px;
-        background: var(--md-secondary-container);
-        color: var(--md-on-secondary-container);
-        font-size: 0.875rem;
-        font-weight: 500;
-        letter-spacing: 0.006em;
-      }
-
-      .hourly-totals-title {
-        font-size: 0.875rem;      /* title-small */
-        font-weight: 500;
-        color: var(--md-on-surface);
-      }
-
-      /* La nota sotto i totali (stesso class, peso 400 inline): body-small. */
-      .hourly-totals-title[style*="font-weight:400"] {
-        font-size: 0.75rem;
-        color: var(--md-on-surface-variant);
-      }
-
-      .load-list { font-weight: 500; }
-      .load-best { border-top: 1px solid var(--md-outline-variant); }
-      .load-best-head { font-weight: 500; text-transform: none; font-size: 0.75rem; letter-spacing: 0.03em; }
-      .fc-row.fc-today { font-weight: 600; }
-
-      .pulse { animation-name: pulse-blink-m3; }
-
-      @keyframes pulse-blink-m3 {
-        0%, 25%, 55%, 85%, 100% { background: transparent; }
-        8%, 40%, 70% { background: color-mix(in srgb, var(--md-primary) 22%, transparent); }
-      }
-
-      footer {
-        font-size: 0.75rem;       /* body-small */
-        color: var(--md-on-surface-variant);
-        margin-top: 28px;
-      }
-    }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f8f9ff">
+<meta name="description" content="Temperatura, umidità, pressione, fiume Piave e previsioni a Cesana.">
+<title>Meteo Cesana</title>
+<link rel="manifest" href="meteo.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="meteo-icona-192.png">
+<link rel="apple-touch-icon" href="meteo-icona-180.png">
+<script>
+/* Prima del disegno: applica il tema salvato, così la pagina non lampeggia. */
+(function () {
+  var mq = window.matchMedia('(prefers-color-scheme: dark)');
+  function leggi(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  window.applicaTema = function () {
+    var t = leggi('energia-tema');
+    var scuro = t === 'dark' || (t !== 'light' && mq.matches);
+    document.documentElement.setAttribute('data-theme', scuro ? 'dark' : 'light');
+    document.querySelector('meta[name="theme-color"]').content = scuro ? '#111418' : '#f8f9ff';
+  };
+  window.applicaTema();
+  if (leggi('energia-animazioni') === 'no') document.documentElement.classList.add('ferme');
+  if (mq.addEventListener) mq.addEventListener('change', window.applicaTema);
+})();
+</script>
+<style>
+:root {
+  color-scheme: light;
+  --primary: #36618e; --on-primary: #ffffff;
+  --primary-c: #d1e4ff; --on-primary-c: #001d36;
+  --secondary-c: #d7e3f7; --on-secondary-c: #101c2b;
+  --bg: #f8f9ff; --card: #ffffff;
+  --sup: #eceef4; --sup-alta: #e6e8ee; --sup-altissima: #e1e2e8;
+  --testo: #191c20; --testo-2: #43474e;
+  --bordo: #73777f; --bordo-tenue: #c3c7cf; --linea: #e6e8ee;
+  --errore: #ba1a1a; --errore-c: #ffdad6; --on-errore-c: #410002;
+  --sole: #c77700; --sole-bg: #ffe3bf;
+  --batt: #0b8f6a; --batt-bg: #c5f0de;
+  --rete: #2a78d6; --rete-bg: #d6e6fb;
+  --nav: 80px; --sotto: env(safe-area-inset-bottom, 0px); --sopra: env(safe-area-inset-top, 0px);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --primary: #a0cafd; --on-primary: #003258;
+  --primary-c: #194975; --on-primary-c: #d1e4ff;
+  --secondary-c: #3b4858; --on-secondary-c: #d7e3f7;
+  --bg: #111418; --card: #1a1d21;
+  --sup: #1d2024; --sup-alta: #272a2f; --sup-altissima: #32353a;
+  --testo: #e1e2e8; --testo-2: #c3c7cf;
+  --bordo: #8d9199; --bordo-tenue: #43474e; --linea: #2c2f34;
+  --errore: #ffb4ab; --errore-c: #93000a; --on-errore-c: #ffdad6;
+  --sole: #c98500; --sole-bg: #452c00;
+  --batt: #199e70; --batt-bg: #003d2a;
+  --rete: #3987e5; --rete-bg: #0d335f;
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--testo);
+  font: 400 14px/20px Roboto, "Google Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  padding: calc(64px + var(--sopra)) env(safe-area-inset-right, 0px) calc(var(--nav) + 16px + var(--sotto)) env(safe-area-inset-left, 0px);
+}
+h1, h2, p, dl, dd { margin: 0; padding: 0; }
+svg { display: block; }
+.ico { width: 24px; height: 24px; fill: currentColor; flex: none; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Intestazione */
+.testata {
+  position: fixed; z-index: 5; top: 0; left: 0; right: 0; height: calc(64px + var(--sopra));
+  padding: var(--sopra) 16px 0; background: var(--bg);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+h1 { font-size: 22px; line-height: 28px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stato {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 8px; flex: none;
+  border: 1px solid var(--bordo-tenue); border-radius: 8px; color: var(--testo-2); font-weight: 500; white-space: nowrap;
+}
+.stato .ico { width: 18px; height: 18px; color: var(--primary); }
+.stato.guasto { border-color: var(--errore); }
+.stato.guasto .ico { color: var(--errore); }
+
+/* Navigazione */
+.nav {
+  position: fixed; z-index: 6; left: 0; right: 0; bottom: 0; height: calc(var(--nav) + var(--sotto));
+  padding: 12px env(safe-area-inset-right, 0px) var(--sotto) env(safe-area-inset-left, 0px);
+  background: var(--sup); display: flex; justify-content: space-around; align-items: flex-start;
+}
+.nav a {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px;
+  color: var(--testo-2); text-decoration: none; font-size: 12px; line-height: 16px; font-weight: 500; border-radius: 16px;
+}
+.nav .pillola { width: 64px; height: 32px; border-radius: 16px; display: grid; place-items: center; }
+.nav a:hover .pillola { background: var(--sup-altissima); }
+.nav a[aria-current] { color: var(--testo); }
+.nav a[aria-current] .pillola { background: var(--secondary-c); color: var(--on-secondary-c); }
+
+/* Griglia e card */
+main { max-width: 1120px; margin: 0 auto; padding: 0 16px; }
+.griglia { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+#avvisi:not(:empty) { margin-bottom: 12px; display: grid; gap: 12px; }
+.card { background: var(--card); border-radius: 20px; padding: 16px; min-width: 0; }
+h2 { font-size: 16px; line-height: 24px; font-weight: 500; }
+.sub { color: var(--testo-2); }
+/* Tocco sui dati: il pulsante copre tutta la scheda e porta al grafico */
+.card { scroll-margin-top: calc(72px + var(--sopra)); }
+.card.tocca { position: relative; }
+.apri { position: absolute; inset: 0; z-index: 1; border: 0; border-radius: inherit; background: none; color: inherit; padding: 16px 12px; display: flex; justify-content: flex-end; align-items: flex-start; }
+.apri .ico { color: var(--testo-2); }
+.eroe .apri .ico { color: inherit; }
+button.riq { border: 0; color: inherit; text-align: left; position: relative; }
+button.riq .ico { position: absolute; top: 8px; right: 4px; width: 20px; height: 20px; color: var(--testo-2); }
+.apri:active { background: color-mix(in srgb, currentColor 8%, transparent); }
+button.riq:active { background: var(--sup-alta); }
+@media (hover: hover) { .apri:hover { background: color-mix(in srgb, currentColor 5%, transparent); } button.riq:hover { background: var(--sup-alta); } }
+.card > h2 { margin-bottom: 12px; }
+.card > h2.con-sub { margin-bottom: 0; }
+.card > h2.con-sub + .sub { margin-bottom: 12px; }
+
+/* Card principale */
+.card.eroe { background: var(--primary-c); color: var(--on-primary-c); border-radius: 28px; padding: 20px; display: flex; flex-direction: column; }
+.card.eroe > h2 { margin: 0; }
+.grande { font-size: 52px; line-height: 60px; font-weight: 400; margin: 4px 0; }
+.grande span { font-size: 22px; line-height: 28px; margin-left: 6px; }
+.eroe .spiega { min-height: 40px; max-width: 46ch; }
+.scena { width: 100%; max-width: 460px; margin: auto auto 0; padding-top: 12px; }
+.scena svg { width: 100%; height: auto; }
+
+/* Scena meteo */
+.sc-terra { stroke: var(--on-primary-c); stroke-width: 2; stroke-linecap: round; opacity: .35; }
+.sc-monte-a { fill: var(--primary); opacity: .3; }
+.sc-monte-b { fill: var(--primary); opacity: .5; }
+.sc-neve-cima { fill: #ffffff; opacity: .85; }
+.sc-tetto { fill: var(--primary); }
+.sc-muro { fill: var(--card); }
+.sc-porta { fill: var(--primary); opacity: .55; }
+.sc-finestra { fill: #ffd257; animation: pulsa 4s ease-in-out infinite; }
+.sc-tronco { stroke: var(--on-primary-c); stroke-width: 4; stroke-linecap: round; opacity: .6; }
+.sc-chioma { fill: var(--batt); }
+.sc-albero { transform-box: fill-box; transform-origin: bottom; }
+.sc-albero.vento { animation: piega 2.4s ease-in-out infinite; }
+.sc-tubo { fill: var(--card); stroke: var(--on-primary-c); stroke-width: 2.4; }
+.sc-merc { fill: var(--rete); }
+.sc-col { transform-box: fill-box; transform-origin: bottom; transition: transform .8s ease; }
+.sc-tacca { stroke: var(--on-primary-c); stroke-width: 2; stroke-linecap: round; opacity: .6; }
+.sc-fiume { fill: none; stroke: var(--primary); stroke-width: 10; stroke-linecap: round; opacity: .35; }
+.k-prim { stroke: var(--primary); }
+.sc-fiume.via { opacity: .12; }
+.cielo > g { opacity: 0; transition: opacity .6s; }
+.cielo[data-c~="sole"] .c-sole, .cielo[data-c~="nuvola"] .c-nuvola, .cielo[data-c~="nuvole"] .c-nuvole, .cielo[data-c~="notte"] .c-notte,
+.cielo[data-c~="pioggia"] .c-pioggia, .cielo[data-c~="neve"] .c-neve, .cielo[data-c~="nebbia"] .c-nebbia, .cielo[data-c~="lampo"] .c-lampo { opacity: 1; }
+.c-raggi { transform-box: fill-box; transform-origin: center; animation: gira 24s linear infinite; }
+.c-nube { fill: #b9c3d0; animation: oscilla 7s ease-in-out infinite; }
+.c-nube.due { fill: #a3afbf; animation-duration: 9s; animation-direction: reverse; }
+.c-stella { animation: pulsa 3s ease-in-out infinite; }
+.c-stella:nth-of-type(2n) { animation-delay: -1.1s; }
+.c-stella:nth-of-type(3n) { animation-delay: -2s; }
+.c-goccia { stroke: var(--rete); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 8 20; fill: none; animation: cade .7s linear infinite; }
+.c-fiocco { stroke: #ffffff; stroke-width: 5; stroke-linecap: round; stroke-dasharray: 0 28; fill: none; animation: cade 3s linear infinite; }
+:root[data-theme="light"] .c-fiocco { stroke: #7d9cc0; }
+.c-banco { stroke: #b9c3d0; stroke-width: 7; stroke-linecap: round; opacity: .8; animation: oscilla 9s ease-in-out infinite; }
+.c-saetta { fill: #ffc53d; animation: lampo 3.5s linear infinite; }
+@keyframes cade { from { stroke-dashoffset: 28; } to { stroke-dashoffset: 0; } }
+@keyframes piega { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(5deg); } }
+@keyframes lampo { 0%, 60%, 70% { opacity: 1; } 65% { opacity: .2; } 85% { opacity: .5; } }
+.punti { fill: none; stroke-width: 5; stroke-linecap: round; stroke-dasharray: 1 13; opacity: 0; animation: scorri 1s linear infinite; }
+.punti.on { opacity: 1; }
+@keyframes scorri { from { stroke-dashoffset: 14; } to { stroke-dashoffset: 0; } }
+@keyframes gira { to { transform: rotate(360deg); } }
+@keyframes pulsa { 50% { opacity: .45; } }
+@keyframes oscilla { 0%, 100% { transform: translateX(-4px); } 50% { transform: translateX(6px); } }
+
+/* Temperature */
+.temp { display: grid; }
+.temp .voce { min-height: 72px; border-bottom: 1px solid var(--linea); }
+.temp .voce:last-child { border-bottom: 0; }
+.temp .voce .sub { display: block; font-size: 12px; line-height: 16px; }
+.temp .voce b { font-size: 20px; line-height: 28px; white-space: nowrap; }
+.tondo.neutro { background: var(--secondary-c); color: var(--on-secondary-c); }
+
+/* Prossimi giorni */
+.giorno { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; min-height: 64px; border-bottom: 1px solid var(--linea); }
+.giorno:last-child { border-bottom: 0; }
+.giorno .nome b { display: block; font-weight: 500; }
+.giorno .nome b::first-letter { text-transform: uppercase; }
+.giorno .acqua { color: var(--testo-2); display: flex; align-items: center; gap: 2px; min-width: 52px; justify-content: flex-end; }
+.giorno .acqua .ico { width: 16px; height: 16px; }
+.giorno .tt { min-width: 72px; text-align: right; white-space: nowrap; }
+.giorno .tt b { font-size: 16px; line-height: 24px; font-weight: 500; }
+.nota a { color: var(--primary); }
+@media (max-width: 359px) { .giorno { gap: 8px; } .giorno .tt { min-width: 62px; } .giorno .acqua { min-width: 46px; } }
+
+/* Righe con icona */
+.voce { display: flex; align-items: center; gap: 12px; min-height: 56px; }
+.tondo { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+.tondo.sole { background: var(--sole-bg); color: var(--sole); }
+.tondo.batt { background: var(--batt-bg); color: var(--batt); }
+.tondo.rete { background: var(--rete-bg); color: var(--rete); }
+.voce .nome { flex: 1; min-width: 0; }
+.voce b { font-size: 16px; line-height: 24px; font-weight: 500; }
+
+/* Riquadri */
+.riquadri { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.riq { background: var(--sup); border-radius: 12px; padding: 12px; min-width: 0; }
+.riq span { display: block; }
+.riq .e { font-size: 12px; line-height: 16px; color: var(--testo-2); }
+.riq .v { font-size: 20px; line-height: 28px; font-weight: 500; margin-top: 2px; }
+.riq .n { font-size: 12px; line-height: 16px; color: var(--testo-2); }
+
+/* Elenchi */
+.elenco > div { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--linea); }
+.elenco > div:last-child { border-bottom: 0; padding-bottom: 0; }
+.elenco dt { color: var(--testo-2); min-width: 0; }
+.elenco dd { font-weight: 500; text-align: right; flex: none; max-width: 60%; }
+.elenco a { color: var(--primary); }
+
+/* Anello */
+.anello-box { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+.anello { position: relative; width: 148px; height: 148px; flex: none; }
+.anello circle { fill: none; stroke-width: 12; }
+.anello .fondo { stroke: var(--sup-altissima); }
+.anello .arco { stroke: var(--batt); stroke-linecap: round; transform: rotate(-90deg); transform-origin: 74px 74px; transition: stroke-dashoffset .8s ease; }
+.anello .num { position: absolute; inset: 0; display: grid; place-items: center; font-size: 28px; line-height: 36px; }
+.anello-box .testo { flex: 1 1 130px; min-width: 0; }
+.anello-box .testo b { display: block; font-size: 20px; line-height: 28px; font-weight: 500; }
+
+/* Collegamento alla stazione meteo, in fondo a ogni sezione */
+.meteo { display: flex; align-items: center; gap: 12px; margin-top: 12px; color: var(--testo); text-decoration: none; }
+.meteo:hover { background: var(--sup-alta); }
+.meteo .tondo { background: var(--secondary-c); color: var(--on-secondary-c); }
+.meteo .nome { flex: 1; min-width: 0; }
+.meteo b { display: block; font-size: 16px; line-height: 24px; font-weight: 500; }
+.meteo > .ico { color: var(--testo-2); }
+
+/* Comandi */
+.tondino { width: 48px; height: 48px; border: 0; border-radius: 24px; background: none; color: var(--testo-2); display: grid; place-items: center; flex: none; }
+.tondino:hover:not(:disabled) { background: var(--sup-alta); }
+.tondino:disabled { opacity: .35; cursor: default; }
+.segmenti { display: flex; height: 40px; border: 1px solid var(--bordo); border-radius: 20px; overflow: hidden; }
+.segmenti button { flex: 1 1 auto; min-width: 0; border: 0; border-left: 1px solid var(--bordo); background: none; padding: 0 8px; font-weight: 500; display: flex; align-items: center; justify-content: center; gap: 6px; }
+.segmenti button:first-child { border-left: 0; }
+.segmenti button[aria-pressed="true"] { background: var(--secondary-c); color: var(--on-secondary-c); }
+.segmenti button:focus-visible { outline-offset: -4px; border-radius: 20px; }
+.segmenti .ico { width: 18px; height: 18px; display: none; }
+.segmenti button[aria-pressed="true"] .ico { display: block; }
+.riga-int { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 56px; margin-top: 12px; }
+.interr { position: relative; width: 52px; height: 32px; border-radius: 16px; border: 2px solid var(--bordo); background: var(--sup-altissima); padding: 0; flex: none; }
+.interr::after { content: ""; position: absolute; top: 6px; left: 6px; width: 16px; height: 16px; border-radius: 50%; background: var(--bordo); transition: transform .15s, background .15s; }
+.interr::before { content: ""; position: absolute; inset: -10px 0; }
+.interr[aria-checked="true"] { background: var(--primary); border-color: var(--primary); }
+.interr[aria-checked="true"]::after { background: var(--on-primary); transform: translateX(20px) scale(1.5); }
+
+/* Avvisi */
+.avviso { display: flex; gap: 12px; border-radius: 16px; padding: 16px; background: var(--sup-alta); }
+.avviso.guasto { background: var(--errore-c); color: var(--on-errore-c); }
+.avviso b { display: block; font-size: 16px; line-height: 24px; font-weight: 500; }
+
+/* Sezioni richiudibili */
+details > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; cursor: pointer; list-style: none; font-weight: 500; border-radius: 8px; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary .ico { color: var(--testo-2); transition: transform .15s; }
+details[open] > summary .ico { transform: rotate(180deg); }
+details.card { padding-top: 4px; padding-bottom: 4px; }
+details.card[open] { padding-bottom: 16px; }
+details.card > summary { font-size: 16px; line-height: 24px; }
+
+/* Periodo */
+.periodo { display: grid; gap: 4px; }
+.giorni { display: flex; align-items: center; justify-content: space-between; min-height: 48px; }
+.giorni .etich { flex: 1; text-align: center; font-size: 16px; line-height: 24px; font-weight: 500; }
+.giorni .etich::first-letter { text-transform: uppercase; }
+
+/* Grafici */
+.legenda { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 8px; font-size: 12px; line-height: 16px; color: var(--testo-2); }
+.legenda span { display: inline-flex; align-items: center; gap: 6px; }
+.legenda i { width: 12px; height: 12px; border-radius: 3px; }
+.legenda i.tratto { height: 3px; width: 16px; border-radius: 2px; }
+.grafico { position: relative; height: 220px; touch-action: pan-y; border-radius: 8px; }
+.grafico svg { width: 100%; height: 220px; }
+.grafico text { font-size: 11px; fill: var(--testo-2); }
+.g-linea { stroke: var(--linea); stroke-width: 1; }
+.g-mirino { stroke: var(--bordo); stroke-width: 1; }
+.vuoto { height: 220px; display: grid; place-items: center; text-align: center; color: var(--testo-2); padding: 0 24px; }
+.fumetto { position: absolute; z-index: 2; top: 0; pointer-events: none; background: var(--sup-altissima); border-radius: 12px; padding: 8px 12px; font-size: 12px; line-height: 18px; min-width: 132px; }
+.fumetto b { font-weight: 500; }
+.fumetto div { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.fumetto i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.fumetto span:last-child { margin-left: auto; padding-left: 8px; font-weight: 500; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; line-height: 16px; }
+th, td { padding: 8px 2px; text-align: right; border-bottom: 1px solid var(--linea); font-weight: 400; }
+thead th { color: var(--testo-2); font-weight: 500; }
+th:first-child { text-align: left; }
+.nota { font-size: 12px; line-height: 16px; color: var(--testo-2); }
+.card .nota { padding-top: 12px; }
+.carico { opacity: .5; transition: opacity .2s .25s; }
+
+@media (max-width: 359px) {
+  .stato { padding: 0 8px 0 6px; font-size: 12px; }
+  h1 { font-size: 20px; }
+  .segmenti button { padding: 0 4px; font-size: 13px; }
+}
+@media (min-width: 600px) {
+  .card { padding: 20px; }
+  .card.eroe { padding: 24px; }
+  .riquadri { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .segmenti { max-width: 400px; }
+}
+@media (min-width: 840px) {
+  body { padding-left: calc(88px + env(safe-area-inset-left, 0px)); padding-bottom: 24px; }
+  .nav {
+    top: 0; right: auto; width: calc(88px + env(safe-area-inset-left, 0px)); height: auto;
+    flex-direction: column; justify-content: flex-start; align-items: stretch; gap: 16px; padding-top: calc(72px + var(--sopra));
+  }
+  .nav a { flex: none; }
+  .testata { left: calc(88px + env(safe-area-inset-left, 0px)); padding: var(--sopra) max(16px, calc((100% - 88px - 1088px) / 2)) 0; }
+  .griglia { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+  .larga { grid-column: 1 / -1; }
+  .meteo { margin-top: 16px; }
+  #avvisi:not(:empty) { gap: 16px; margin-bottom: 16px; }
+  .periodo { display: flex; justify-content: space-between; align-items: center; }
+  .periodo .segmenti { width: 360px; }
+  .giorni { width: 380px; }
+}
+.ferme *, .ferme *::before, .ferme *::after { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
 </head>
-
 <body>
-  <header>
-    <h1>Stazione Meteo Cesana</h1>
-    <!-- Two different clocks: when the station took the reading (server time,
-         travels with the payload) and when this browser last heard back from
-         live.php (the visitor's own clock, filled in by the poller). -->
-    <p class="header-meta">
-      <span class="meta-label">Dato</span>
-      <span data-live="headerTime"><?php echo $p['headerTime']; ?></span>
-      <span class="meta-sep">&middot;</span>
-      <span class="meta-label">Aggiornato</span>
-      <span id="live-updated">&mdash;</span>
-    </p>
-  </header>
 
-  <div class="dashboard-grid">
-    <!-- 1. Temp Sole -->
-    <div class="card border-temp <?php echo $p['tempSole']['freezing'] ? 'freezing' : ''; ?>" data-card="tempSole">
-      <a href="temp_stats.php?var=temperatura">
-        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-temp icon-warm" viewBox="0 0 24 24">
-          <path
-            d="M14 2a5 5 0 0 0-5 5v8a5 5 0 0 0-2.15 4.096A5 5 0 0 0 12 24a5 5 0 0 0 5.15-4.904A5 5 0 0 0 15 15V7a5 5 0 0 0-1-3Z" />
-        </svg>
-        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-cold" viewBox="0 0 24 24">
-          <path d="M2 12h20M12 2v20M20 4l-8 8-8-8M4 20l8-8 8 8" />
-        </svg>
-        <div class="card-label">Temperatura Sole</div>
-        <div class="card-value"><span data-live="tempSole.val"><?php echo $p['tempSole']['val']; ?></span><span
-            class="card-unit">°C</span></div>
-        <div class="minmax-row">
-          <div class="minmax-item"><span class="minmax-label">Min</span><span class="minmax-val val-min"
-              data-live="tempSole.min" data-suffix="°"><?php echo $p['tempSole']['min']; ?>°</span></div>
-          <div class="minmax-item"><span class="minmax-label">Trend</span><span
-              data-live-html="tempSole.trend"><?php echo $p['tempSole']['trend']; ?></span></div>
-          <div class="minmax-item"><span class="minmax-label">Max</span><span class="minmax-val val-max"
-              data-live="tempSole.max" data-suffix="°"><?php echo $p['tempSole']['max']; ?>°</span></div>
-        </div>
-      </a>
-    </div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-casa" viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></symbol>
+  <symbol id="i-storico" viewBox="0 0 24 24"><path d="M5 9.2h3.4V19H5zM10.3 5h3.4v14h-3.4zm5.3 8H19v6h-3.4z"/></symbol>
+  <symbol id="i-ingr" viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></symbol>
+  <symbol id="i-sole" viewBox="0 0 24 24"><path d="M6.76 4.84l-1.8-1.79-1.41 1.41 1.79 1.79 1.42-1.41zM4 10.5H1v2h3v-2zm9-9.95h-2V3.5h2V.55zm7.45 3.91l-1.41-1.41-1.79 1.79 1.41 1.41 1.79-1.79zm-3.21 13.7l1.79 1.8 1.41-1.41-1.8-1.79-1.4 1.4zM20 10.5v2h3v-2h-3zm-8-5c-3.31 0-6 2.69-6 6s2.69 6 6 6 6-2.69 6-6-2.69-6-6-6zm-1 16.95h2V19.5h-2v2.95zm-7.45-3.91l1.41 1.41 1.79-1.8-1.41-1.41-1.79 1.8z"/></symbol>
+  <symbol id="i-avviso" viewBox="0 0 24 24"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></symbol>
+  <symbol id="i-spunta" viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></symbol>
+  <symbol id="i-attesa" viewBox="0 0 24 24"><path d="M6 2v6l4 4-4 4v6h12v-6l-4-4 4-4V2H6z"/></symbol>
+  <symbol id="i-nuvola-no" viewBox="0 0 24 24"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4c-1.48 0-2.85.43-4.01 1.17l1.46 1.46C10.21 6.23 11.08 6 12 6c3.04 0 5.5 2.46 5.5 5.5v.5H19c1.66 0 3 1.34 3 3 0 1.13-.64 2.11-1.56 2.62l1.45 1.45C23.16 18.16 24 16.68 24 15c0-2.64-2.05-4.78-4.65-4.96zM3 5.27l2.75 2.74C2.56 8.15 0 10.77 0 14c0 3.31 2.69 6 6 6h11.73l2 2L21 20.73 4.27 4 3 5.27zM7.73 10l8 8H6c-2.21 0-4-1.79-4-4s1.79-4 4-4h1.73z"/></symbol>
+  <symbol id="i-meteo" viewBox="0 0 24 24"><path d="M15 13V5c0-1.660-1.340-3-3-3S9 3.340 9 5v8c-1.210.910-2 2.370-2 4 0 2.760 2.240 5 5 5s5-2.240 5-5c0-1.630-.790-3.090-2-4zm-4-8c0-.550.450-1 1-1s1 .450 1 1h-1v1h1v2h-1v1h1v2h-2V5z"/></symbol>
+  <symbol id="i-nuvola" viewBox="0 0 24 24"><path d="M19.350 10.040C18.670 6.590 15.640 4 12 4 9.110 4 6.600 5.640 5.350 8.040 2.340 8.360 0 10.910 0 14c0 3.310 2.690 6 6 6h13c2.760 0 5-2.240 5-5 0-2.640-2.050-4.780-4.650-4.960z"/></symbol>
+  <symbol id="i-velato" viewBox="0 0 24 24"><path d="M9 1h2v3H9zM1 9h3v2H1zM3.300 4.700l1.400-1.400 2.100 2.100-1.400 1.400zM13.200 5.400l2.100-2.100 1.400 1.400-1.600 1.600A7 7 0 0 0 13.200 5.400zM10 5.500a4.500 4.500 0 0 1 2 .500A7.200 7.200 0 0 0 7.200 10 5.600 5.600 0 0 0 5.700 11.400 4.500 4.500 0 0 1 10 5.500zM19.900 13.100a5.800 5.800 0 0 0-11-1.200A4.600 4.600 0 0 0 9.400 21h9.800a4 4 0 0 0 .700-7.900z"/></symbol>
+  <symbol id="i-pioggia" viewBox="0 0 24 24"><path d="M18.200 7.100A6.500 6.500 0 0 0 5.800 5.700 5 5 0 0 0 6 15.500h11.500a4.200 4.200 0 0 0 .700-8.400z"/><path d="M8 17.500l-1.500 4M13 17.500l-1.500 4M18 17.500l-1.500 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-neve" viewBox="0 0 24 24"><path d="M18.200 7.100A6.500 6.500 0 0 0 5.800 5.700 5 5 0 0 0 6 15.500h11.500a4.200 4.200 0 0 0 .700-8.400z"/><circle cx="7" cy="18.500" r="1.400"/><circle cx="12" cy="18.500" r="1.400"/><circle cx="17" cy="18.500" r="1.400"/><circle cx="9.500" cy="22" r="1.400"/><circle cx="14.500" cy="22" r="1.400"/></symbol>
+  <symbol id="i-temporale" viewBox="0 0 24 24"><path d="M18.200 7.100A6.500 6.500 0 0 0 5.800 5.700 5 5 0 0 0 6 15.500h3.500l3-5h3.800l-1.800 3.500h3.500l-1.200 1.500h.700a4.200 4.200 0 0 0 .700-8.400z"/><path d="M13 11.500L9 18h3l-1.500 5.500L16 16h-3.200l1.700-4.500z"/></symbol>
+  <symbol id="i-nebbia" viewBox="0 0 24 24"><path d="M4 7h13M7 11h14M3 15h14M7 19h11" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"/></symbol>
+  <symbol id="i-goccia" viewBox="0 0 24 24"><path d="M12 2c-5.330 4.550-8 8.480-8 11.800 0 4.980 3.800 8.200 8 8.200s8-3.220 8-8.200c0-3.320-2.670-7.250-8-11.800z"/></symbol>
+  <symbol id="i-ombra" viewBox="0 0 24 24"><path d="M17 12h2L12 2 5.050 12H7l-3.900 6h6.920v4h3.950v-4H21z"/></symbol>
+  <symbol id="i-calendario" viewBox="0 0 24 24"><path d="M20 3h-1V1h-2v2H7V1H5v2H4c-1.100 0-2 .900-2 2v16c0 1.100.900 2 2 2h16c1.100 0 2-.900 2-2V5c0-1.100-.900-2-2-2zm0 18H4V8h16v13z"/></symbol>
+  <symbol id="i-fulmine" viewBox="0 0 24 24"><path d="M7 2v11h3v9l7-12h-4l4-8z"/></symbol>
+  <symbol id="i-sin" viewBox="0 0 24 24"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></symbol>
+  <symbol id="i-des" viewBox="0 0 24 24"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></symbol>
+  <symbol id="i-giu" viewBox="0 0 24 24"><path d="M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z"/></symbol>
+</svg>
 
-    <!-- 2. Temp Ombra (DB column: tombra) -->
-    <div class="card border-temp <?php echo $p['tempOmbra']['freezing'] ? 'freezing' : ''; ?>" data-card="tempOmbra">
-      <a href="temp_stats.php?var=tombra">
-        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-temp icon-warm" viewBox="0 0 24 24">
-          <path
-            d="M14 2a5 5 0 0 0-5 5v8a5 5 0 0 0-2.15 4.096A5 5 0 0 0 12 24a5 5 0 0 0 5.15-4.904A5 5 0 0 0 15 15V7a5 5 0 0 0-1-3Z" />
-        </svg>
-        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-cold" viewBox="0 0 24 24">
-          <path d="M2 12h20M12 2v20M20 4l-8 8-8-8M4 20l8-8 8 8" />
-        </svg>
-        <div class="card-label">Temperatura Ombra</div>
-        <div class="card-value"><span data-live="tempOmbra.val"><?php echo $p['tempOmbra']['val']; ?></span><span
-            class="card-unit">°C</span></div>
-        <div class="minmax-row">
-          <div class="minmax-item"><span class="minmax-label">Min</span><span class="minmax-val val-min"
-              data-live="tempOmbra.min" data-suffix="°"><?php echo $p['tempOmbra']['min']; ?>°</span></div>
-          <div class="minmax-item"><span class="minmax-label">Trend</span><span
-              data-live-html="tempOmbra.trend"><?php echo $p['tempOmbra']['trend']; ?></span></div>
-          <div class="minmax-item"><span class="minmax-label">Max</span><span class="minmax-val val-max"
-              data-live="tempOmbra.max" data-suffix="°"><?php echo $p['tempOmbra']['max']; ?>°</span></div>
-        </div>
-      </a>
-    </div>
+<header class="testata">
+  <h1 id="titolo">Meteo Cesana</h1>
+  <div class="stato" id="stato" role="status"><svg class="ico" aria-hidden="true"><use href="#i-attesa"/></svg><span>Mi collego…</span></div>
+</header>
 
-    <!-- 5. Cielo adesso (Open-Meteo `current`, lato browser come la pioggia):
-         weather code + nuvolosità. Riempita dallo script del nowcast. -->
-    <div class="card border-sky" data-card="sky">
-      <a href="previsioni.php">
-        <span class="card-icon sky-icon" id="sky-icon">&#9729;&#65039;</span>
-        <div class="card-label">Cielo</div>
-        <div class="card-value sky-value" id="sky-text">&mdash;</div>
-        <div id="sky-sub"
-          style="font-weight:800; font-size:0.75rem; color:var(--text-muted); margin-top:5px; text-transform:uppercase;">
-          Caricamento&hellip;
-        </div>
-        <div id="sky-layers" style="margin-top:3px; font-size:0.68rem; color:var(--text-muted);"></div>
-        <div class="minmax-row">
-          <div class="minmax-item"><span class="minmax-label">Nuvole</span><span class="minmax-val"
-              id="sky-cloud">&mdash;</span></div>
-          <div class="minmax-item"><span class="minmax-label">Prossime 12h</span><span class="minmax-val"
-              id="sky-cloud12">&mdash;</span></div>
-          <div class="minmax-item"><span class="minmax-label">Visibilità</span><span class="minmax-val"
-              id="sky-vis">&mdash;</span></div>
-        </div>
-        <!-- Irraggiamento previsto sul piano dei moduli (Open-Meteo
-             global_tilted_irradiance, 28° verso 30° est) e il FV che ne viene. -->
-        <div class="minmax-row">
-          <div class="minmax-item"><span class="minmax-label">Sole ora</span><span class="minmax-val"
-              id="sky-irr">&mdash;</span></div>
-          <div class="minmax-item"><span class="minmax-label" id="sky-irr-peak-label">Picco</span><span class="minmax-val"
-              id="sky-irr-peak">&mdash;</span></div>
-          <div class="minmax-item"><span class="minmax-label" id="sky-pv-label">FV previsto</span><span class="minmax-val"
-              id="sky-pv">&mdash;</span></div>
-        </div>
-        <div id="sky-pr" style="margin-top:3px; font-size:0.65rem; color:var(--text-muted);"></div>
-      </a>
-    </div>
+<nav class="nav" aria-label="Sezioni">
+  <a href="#adesso"><span class="pillola"><svg class="ico" aria-hidden="true"><use href="#i-casa"/></svg></span>Adesso</a>
+  <a href="#previsioni"><span class="pillola"><svg class="ico" aria-hidden="true"><use href="#i-calendario"/></svg></span>Previsioni</a>
+  <a href="#storico"><span class="pillola"><svg class="ico" aria-hidden="true"><use href="#i-storico"/></svg></span>Storico</a>
+  <a href="#impostazioni"><span class="pillola"><svg class="ico" aria-hidden="true"><use href="#i-ingr"/></svg></span>Impostazioni</a>
+</nav>
 
-    <!-- 5b. Prossimi giorni: solo telefono, striscia a tutta larghezza sotto
-         Cielo (che di giorno e' a mezza larghezza). Open-Meteo daily in ora
-         locale, riempita da renderDays(); resta nascosta (days-empty) finche'
-         non arrivano i dati o se la richiesta fallisce. -->
-    <div class="card border-sky days-empty" data-card="days">
-      <a href="previsioni.php">
-        <div class="card-label">Prossimi giorni</div>
-        <div class="days-row" id="days-row"></div>
-      </a>
-    </div>
+<main>
+  <div id="avvisi" role="alert"></div>
 
-    <!-- 3. Nowcast pioggia (Open-Meteo, lato browser: nessun dato nostro).
-         rain-zero: sul telefono la card sparisce finche' la previsione e'
-         0 mm nei prossimi 90' e nessuna pioggia nelle 12 h (vedi CSS). Parte
-         con la classe, cosi' non compare e poi sparisce: render() / fail() la
-         tolgono appena c'e' qualcosa da dire. -->
-    <div class="card border-rain rain-zero" data-card="rain">
-      <a href="previsioni.php">
-        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-rain" viewBox="0 0 24 24" fill="currentColor">
-          <path
-            d="M17.5 18c-3 0-5.5-2.5-5.5-5.5 0-3 2.5-5.5 5.5-5.5.4 0 .7 0 1.1.1C17.7 4.8 15 3 12 3 8.1 3 5 6.1 5 10c0 .1 0 .3 0 .4C3.3 11.3 2 13 2 15c0 2.8 2.2 5 5 5h10.5c2.5 0 4.5-2 4.5-4.5s-2-4.5-4.5-4.5" />
-          <g stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <line x1="8" y1="21" x2="8" y2="23" />
-            <line x1="12" y1="21" x2="12" y2="23" />
-            <line x1="16" y1="21" x2="16" y2="23" />
-          </g>
-        </svg>
-        <div class="card-label">Pioggia Prevista</div>
-        <div class="card-value" id="rain-value"><span id="rain-total">&mdash;</span><span class="card-unit">mm/90'</span></div>
-
-        <!-- Shown instead of the 90' total while it is actually raining:
-             mm/h for each of the next 12 hours, built by the nowcast script. -->
-        <div id="rain-chart" class="rain-chart" style="display:none;">
-          <div class="rain-bars" id="rain-bars"></div>
-          <div class="rain-hours" id="rain-hours"></div>
-          <div class="rain-chart-caption" id="rain-chart-caption"></div>
-        </div>
-
-        <div id="rain-summary"
-          style="font-weight:800; font-size:0.75rem; color:var(--text-muted); margin-top:5px; text-transform:uppercase;">
-          Caricamento&hellip;
-        </div>
-
-        <div id="rain-next" style="margin-top:3px; font-size:0.68rem; color:var(--text-muted); display:none;">
-          &#128337; <span id="rain-next-text"></span>
-        </div>
-
-        <!-- One column per native 15-minute bucket of the model, six of them:
-             the current one plus the next 90 minutes. Labels are filled in
-             with the bucket's own clock time, so the card never implies a
-             resolution the API does not have. -->
-        <div class="rain-row" id="rain-row">
-          <div class="rain-item"><span class="rain-when" data-rain-when="0">&nbsp;</span><span class="rain-mm"
-              data-rain="0">&mdash;</span><span class="rain-prob" data-rain-prob="0"></span></div>
-          <div class="rain-item"><span class="rain-when" data-rain-when="1">&nbsp;</span><span class="rain-mm"
-              data-rain="1">&mdash;</span><span class="rain-prob" data-rain-prob="1"></span></div>
-          <div class="rain-item"><span class="rain-when" data-rain-when="2">&nbsp;</span><span class="rain-mm"
-              data-rain="2">&mdash;</span><span class="rain-prob" data-rain-prob="2"></span></div>
-          <div class="rain-item"><span class="rain-when" data-rain-when="3">&nbsp;</span><span class="rain-mm"
-              data-rain="3">&mdash;</span><span class="rain-prob" data-rain-prob="3"></span></div>
-          <div class="rain-item"><span class="rain-when" data-rain-when="4">&nbsp;</span><span class="rain-mm"
-              data-rain="4">&mdash;</span><span class="rain-prob" data-rain-prob="4"></span></div>
-          <div class="rain-item"><span class="rain-when" data-rain-when="5">&nbsp;</span><span class="rain-mm"
-              data-rain="5">&mdash;</span><span class="rain-prob" data-rain-prob="5"></span></div>
-        </div>
-      </a>
-    </div>
-
-    <!-- 4. Produzione Fotovoltaico (Shelly Pro EM-50, canale em1:1).
-         Nascosta mentre la produzione e' 0 (notte, sotto PV_ZERO_THRESHOLD):
-         il poller la rimostra appena riparte (pvZero nello script). -->
-    <div class="card border-power <?php echo $p['pv']['night'] ? 'night-mode' : ''; ?>" data-card="pv"
-      style="<?php echo showStyle(!(is_numeric($p['pv']['val']) && (float) $p['pv']['val'] == 0)); ?>">
-      <a href="<?php echo $p['pv']['link']; ?>" data-live-href="pv.link">
-
-        <!-- Day icon: solar panel + lightning -->
-        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-power icon-day" viewBox="0 0 24 24"
-          fill="currentColor">
-          <!-- panel -->
-          <path d="M3 11h18l-1 8H4l-1-8zm2 2 .5 4h13L19 13H5z" opacity="0.9" />
-          <path d="M4 9h16v2H4V9z" />
-          <!-- panel grid -->
-          <path d="M8 11.5v7M12 11.5v7M16 11.5v7" opacity="0.35" />
-          <path d="M5.8 14.5h12.4" opacity="0.35" />
-          <!-- lightning -->
-          <path d="M13 2 8 12h4l-1 10 5-10h-4l1-10z" />
-        </svg>
-
-        <!-- Night icon: solar panel + moon -->
-        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-night" viewBox="0 0 24 24" fill="currentColor">
-          <!-- moon -->
-          <path
-            d="M18.5 2.5c-3.6.6-6.3 3.7-6.3 7.5 0 4.2 3.4 7.6 7.6 7.6 1.1 0 2.1-.2 3-.6-1.2 2.8-4 4.8-7.2 4.8-4.3 0-7.8-3.5-7.8-7.8 0-3.8 2.7-6.9 6.3-7.5-.6-.2-1.1-.3-1.6-.3z"
-            opacity="0.9" />
-          <!-- panel -->
-          <path d="M3 11h18l-1 8H4l-1-8zm2 2 .5 4h13L19 13H5z" opacity="0.55" />
-          <path d="M4 9h16v2H4V9z" opacity="0.55" />
-          <!-- panel grid -->
-          <path d="M8 11.5v7M12 11.5v7M16 11.5v7" opacity="0.25" />
-          <path d="M5.8 14.5h12.4" opacity="0.25" />
-        </svg>
-
-        <div class="card-label">Produzione Fotovoltaico</div>
-        <div class="card-value"><span data-live="pv.val"><?php echo $p['pv']['val']; ?></span><span
-            class="card-unit">W</span></div>
-        <!-- Le ultime 10 letture, come nella card Consumo Casa. -->
-        <div class="eff-bars" data-live-html="pv.bars"><?php echo $p['pv']['bars'] ?? ''; ?></div>
-        <div style="font-size:0.65rem; color:var(--text-muted); margin-top:2px;">
-          ultime 10 letture · max <span data-live="pv.barsMax"><?php echo $p['pv']['barsMax'] ?? ''; ?></span>
-        </div>
-
-        <div style="font-weight:800; font-size:0.75rem; color:<?php echo $p['pv']['skyColor']; ?>; margin-top:5px; text-transform:uppercase; <?php echo showStyle($p['pv']['skyText'] !== ''); ?>"
-          data-live-show="pv.skyText" data-live-color="pv.skyColor">
-          &#9728; <span data-live="pv.skyText"><?php echo $p['pv']['skyText']; ?></span>
-        </div>
-
-        <div class="minmax-row">
-          <div class="minmax-item">
-            <span class="minmax-label">Picco 24h</span>
-            <span class="minmax-val" data-live="pv.peak"><?php echo $p['pv']['peak']; ?></span>
-          </div>
-          <div class="minmax-item">
-            <span class="minmax-label">Ieri stessa ora</span>
-            <span class="minmax-val" data-live="pv.yesterday"><?php echo $p['pv']['yesterday']; ?></span>
-          </div>
-        </div>
-        <!-- [FV-TEO-W] Cielo sereno adesso (3 kWp, 30° verso est, 28°) e la resa. -->
-        <div class="minmax-row">
-          <div class="minmax-item">
-            <span class="minmax-label">Teorica sereno</span>
-            <span class="minmax-val" style="color:#f97316;" data-live="pv.teo"><?php echo $p['pv']['teo'] ?? '--'; ?></span>
-          </div>
-          <div class="minmax-item">
-            <span class="minmax-label">Resa</span>
-            <span class="minmax-val" data-live="pv.resa"><?php echo $p['pv']['resa'] ?? '--'; ?></span>
-          </div>
-        </div>
-      </a>
-    </div>
-
-    <?php if ($emAvailable && !empty($p['battAvailable'])): ?>
-      <!-- 4b. Carichi consigliati: via libera quando il FV supera il consumo
-           casa e il pacco e' almeno al 30%. Verde se l'avanzo FV, coi 800 W
-           della batteria, regge il carico; giallo se no. Nascosta, come la
-           card FV, mentre la produzione e' 0. -->
-      <div class="card border-power" data-card="carichi"
-        style="<?php echo showStyle(!(is_numeric($p['pv']['val']) && (float) $p['pv']['val'] == 0)); ?>">
-        <a href="<?php echo $p['pv']['link']; ?>" data-live-href="pv.link">
-          <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-power" viewBox="0 0 24 24"
-            fill="currentColor">
-            <!-- plug -->
-            <path d="M8 2h2v5H8V2zm6 0h2v5h-2V2z" />
-            <path d="M6 7h12v4a6 6 0 0 1-5 5.9V22h-2v-5.1A6 6 0 0 1 6 11V7z" />
-          </svg>
-          <div class="card-label">Carichi consigliati</div>
-          <div class="flow-state" style="font-size:1rem; color:<?php echo $p['carichi']['stateColor']; ?>;"
-            data-live="carichi.state" data-live-color="carichi.stateColor"><?php echo $p['carichi']['state']; ?></div>
-          <div style="font-size:0.7rem; color:var(--text-muted); margin-top:2px;"
-            data-live="carichi.why"><?php echo $p['carichi']['why']; ?></div>
-          <div class="load-list" data-live-html="carichi.list"><?php echo $p['carichi']['list']; ?></div>
-          <!-- Ora migliore per ogni carico, dall'irraggiamento previsto:
-               riempita dallo script del nowcast, non dal payload live. -->
-          <div id="carichi-best" class="load-best" style="display:none;"></div>
-          <div class="mix-legend">
-            <span style="color:var(--accent-green);">&#9679; FV + batteria</span>
-            <span style="color:var(--accent-yellow);">&#9679; poco FV</span>
-            <span style="color:var(--accent-red);">&#9679; niente avanzo FV</span>
-            <span style="color:var(--text-muted);">&#9679; batteria bassa</span>
-          </div>
-          <div class="minmax-row">
-            <div class="minmax-item"><span class="minmax-label"
-                data-live="carichi.surplusLabel"><?php echo $p['carichi']['surplusLabel'] ?? 'Avanzo FV'; ?></span><span class="minmax-val"
-                data-live="carichi.surplus"><?php echo $p['carichi']['surplus']; ?></span></div>
-            <div class="minmax-item"><span class="minmax-label">Batteria</span><span class="minmax-val"
-                data-live="carichi.residuo"><?php echo $p['carichi']['residuo']; ?></span></div>
-          </div>
-        </a>
-      </div>
-    <?php endif; ?>
-
-    <!-- 6. Piave -->
-    <div class="card border-water <?php echo ($p['piave']['status'] == 'dry' ? 'river-dry' : ''); ?>"
-      data-card="piave">
-      <a href="grafico.php?var=portata">
-        <svg viewBox="0 0 24 24" class="card-icon" fill="currentColor"
-          data-piave-icon="dry"
-          style="color:var(--accent-dry); <?php echo showStyle(($p['piave']['status'] == 'dry' ? 'dry' : 'wet') === 'dry'); ?>">
-          <path d="M2 13h20v2H2v-2zm2-4h16v2H4V9zm4-4h8v2H8V5z" opacity="0.3" />
-          <path
-            d="M12 22a9 9 0 0 1-9-9c0-1.5.5-3 1.5-4l1.5 1.5c-.6.7-1 1.6-1 2.5 0 3.9 3.1 7 7 7s7-3.1 7-7c0-.9-.4-1.8-1-2.5l1.5-1.5c1 1 1.5 2.5 1.5 4a9 9 0 0 1-9 9z" />
-        </svg>
-        <svg viewBox="0 0 24 24" class="card-icon" fill="currentColor"
-          data-piave-icon="wet"
-          style="color:var(--accent-blue); <?php echo showStyle(($p['piave']['status'] == 'dry' ? 'dry' : 'wet') === 'wet'); ?>">
-          <path d="M3 14c2 0 3-1 3-3s1-3 3-3 3 1 3 3 1 3 3 3 3-1 3-3 1-3 3-3 3 1 3 3-1 3-3 3H3z" />
-          <path d="M3 19c2 0 3-1 3-3s1-3 3-3 3 1 3 3 1 3 3 3 3-1 3-3 1-3 3-3 3 1 3 3-1 3-3 3H3z" opacity="0.4" />
-          <path d="M12 2l-4 4h8l-4-4z" style="color:var(--accent-red); <?php echo showStyle($p['piave']['rising']); ?>"
-            data-live-show="piave.rising" />
-        </svg>
-        <div class="card-label">Fiume Piave</div>
-        <div class="card-value"><span data-live="piave.val"><?php echo $p['piave']['val']; ?></span><span
-            class="card-unit">m³/s</span></div>
-        <div style="font-weight:800; font-size:0.8rem; margin-top:5px; text-transform:uppercase; color:<?php echo $p['piave']['statusColor']; ?>;"
-          data-live="piave.statusText" data-live-color="piave.statusColor">
-          <?php echo $p['piave']['statusText']; ?>
-        </div>
-        <div class="minmax-row">
-          <div class="minmax-item"><span class="minmax-label">Trend Orario</span><span
-              data-live-html="piave.trend"><?php echo $p['piave']['trend']; ?></span></div>
-        </div>
-      </a>
-    </div>
-
-    <!-- 4. Pressione / Forecast -->
-    <!-- Every icon variant is in the DOM; the poller shows the one that matches
-         pres.icon, so the forecast can change without a page reload. -->
-    <div class="card border-pres" data-card="pres">
-      <a href="grafico.php?var=press">
-
-        <svg viewBox="0 0 24 24" class="card-icon" fill="currentColor"
-          data-fc-icon="sun"
-          style="color:var(--accent-orange); <?php echo showStyle($p['pres']['icon'] === 'sun'); ?>">
-          <circle cx="12" cy="12" r="5" />
-          <g stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <line x1="12" y1="1" x2="12" y2="3" />
-            <line x1="12" y1="21" x2="12" y2="23" />
-            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
-            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
-            <line x1="1" y1="12" x2="3" y2="12" />
-            <line x1="21" y1="12" x2="23" y2="12" />
-            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
-            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
-          </g>
-        </svg>
-
-        <svg viewBox="0 0 24 24" class="card-icon" fill="currentColor"
-          data-fc-icon="partly_cloudy"
-          style="<?php echo showStyle($p['pres']['icon'] === 'partly_cloudy'); ?>">
-          <g style="color:var(--accent-orange)">
-            <circle cx="16" cy="8" r="4" />
-            <g stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-              <line x1="16" y1="1" x2="16" y2="2.5" />
-              <line x1="16" y1="13.5" x2="16" y2="15" />
-              <line x1="21" y1="3" x2="22" y2="2" />
-              <line x1="10" y1="13" x2="11" y2="14" />
-              <line x1="23" y1="8" x2="21.5" y2="8" />
-              <line x1="10.5" y1="8" x2="9" y2="8" />
-              <line x1="21" y1="13" x2="22" y2="14" />
-              <line x1="10" y1="3" x2="11" y2="2" />
+  <!-- ADESSO -->
+  <section id="s-adesso" class="griglia" aria-label="Adesso">
+    <div class="card eroe tocca">
+      <h2>Fuori ci sono</h2>
+      <button class="apri" type="button" data-vai="storico:g-temp" aria-label="Vedi il grafico della temperatura di oggi"><svg class="ico" aria-hidden="true"><use href="#i-des"/></svg></button>
+      <p class="grande" id="fuori">--</p>
+      <p class="spiega" id="spiega">Aspetto la prima lettura.</p>
+      <div class="scena">
+        <svg viewBox="0 0 460 206" role="img" aria-label="Disegno del paesaggio con il tempo di adesso, la casa, il termometro e il fiume">
+          <path class="sc-monte-a" d="M8 172 96 84l46 44 62-72 84 86 50-40 114 70z"/>
+          <path class="sc-neve-cima" d="M204 56l-19 22 12-3 8 9 10-8 11 2z"/>
+          <path class="sc-monte-b" d="M8 172l70-42 60 30 74-40 90 44 64-28 86 36z"/>
+          <g class="cielo" id="cielo">
+            <g class="c-sole">
+              <path class="c-raggi" stroke="#f5a300" stroke-width="4" stroke-linecap="round" d="M70 12v8M70 64v8M40 42h8M92 42h8M48.800 20.800l5.600 5.600M85.600 57.600l5.600 5.600M48.800 63.200l5.600-5.600M85.600 26.400l5.600-5.600"/>
+              <circle cx="70" cy="42" r="15" fill="#f5a300"/>
             </g>
+            <g class="c-notte">
+              <path fill="#ffd978" d="M78 60a21 21 0 1 1-2-40 17 17 0 0 0 2 40z"/>
+              <g fill="#ffd978"><circle class="c-stella" cx="112" cy="20" r="2.200"/><circle class="c-stella" cx="150" cy="48" r="1.800"/><circle class="c-stella" cx="24" cy="30" r="1.800"/><circle class="c-stella" cx="268" cy="24" r="2.200"/><circle class="c-stella" cx="330" cy="56" r="1.800"/><circle class="c-stella" cx="364" cy="20" r="2.200"/></g>
+            </g>
+            <g class="c-pioggia"><path class="c-goccia" d="M66 78l-16 56M92 78l-16 56M118 78l-16 56M240 66l-22 78M270 66l-22 78M300 66l-22 78M330 66l-22 78"/></g>
+            <g class="c-neve"><path class="c-fiocco" d="M62 82v84M86 90v84M110 82v84M236 70v84M262 78v84M290 70v84M318 78v84"/></g>
+            <g class="c-lampo"><path class="c-saetta" d="M282 62l-18 30h12l-6 24 24-34h-13l9-20z"/></g>
+            <g class="c-nuvola"><path class="c-nube" d="M66 78a13 13 0 0 1-1.500-25.900A18 18 0 0 1 99 48a15 15 0 0 1 3 30z"/></g>
+            <g class="c-nuvole"><path class="c-nube due" d="M238 66a16 16 0 0 1-2-31.900A23 23 0 0 1 281 28a19 19 0 0 1 22 8 15 15 0 0 1 6 30z"/></g>
+            <g class="c-nebbia"><path class="c-banco" d="M20 118H150M60 138H230M200 112H340M260 132H350"/></g>
           </g>
-          <path
-            d="M16.5 19c-3 0-5.5-2.5-5.5-5.5 0-3 2.5-5.5 5.5-5.5.4 0 .7 0 1.1.1C16.7 5.8 14 4 11 4 7.1 4 4 7.1 4 11c0 .1 0 .3 0 .4C2.3 12.3 1 14 1 16c0 2.8 2.2 5 5 5h10.5c2.5 0 4.5-2 4.5-4.5s-2-4.5-4.5-4.5c0 0 0 0 0 0"
-            style="color:var(--text-muted)" />
+          <path class="sc-terra" d="M8 172H452"/>
+          <!-- albero -->
+          <g class="sc-albero" id="sc-albero"><path class="sc-tronco" d="M106 171v-18"/><path class="sc-chioma" d="M106 104l-20 32h9l-12 22h46l-12-22h9z"/></g>
+          <!-- casa -->
+          <path class="sc-tetto" d="M222 94h11v28l-11-9z"/>
+          <path class="sc-muro" d="M152 136 198 99l46 37v35H152z"/>
+          <path class="sc-tetto" d="M198 88 138 136l7 8 53-43 53 43 7-8z"/>
+          <rect class="sc-finestra" x="210" y="140" width="20" height="18" rx="2"/>
+          <path class="sc-porta" d="M176 171v-25a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v25z"/>
+          <!-- termometro -->
+          <path class="sc-tacca" d="M418 58h8M418 80h8M418 102h8M418 124h8"/>
+          <path class="sc-tubo" d="M390 46a10 10 0 0 1 20 0v88a18 18 0 1 1-20 0z"/>
+          <circle class="sc-merc" cx="400" cy="149" r="12"/>
+          <rect class="sc-merc sc-col" id="sc-col" x="395" y="46" width="10" height="98" rx="4" style="transform:scaleY(0)"/>
+          <!-- fiume -->
+          <path class="sc-fiume via" id="sc-fiume" d="M14 190q27-8 54 0t54 0 54 0 54 0 54 0 54 0 54 0 54 0"/>
+          <path class="punti k-prim" id="sc-acqua" d="M14 190q27-8 54 0t54 0 54 0 54 0 54 0 54 0 54 0 54 0"/>
         </svg>
-
-        <svg viewBox="0 0 24 24" class="card-icon" fill="none" stroke="currentColor"
-          stroke-width="2" stroke-linecap="round"
-          data-fc-icon="snow"
-          style="color:var(--accent-ice); <?php echo showStyle($p['pres']['icon'] === 'snow'); ?>">
-          <path d="M12 2v20M2 12h20M4 4l16 16M20 4L4 20" />
-        </svg>
-
-        <svg viewBox="0 0 24 24" class="card-icon" fill="currentColor"
-          data-fc-icon="sleet"
-          style="color:var(--accent-ice); <?php echo showStyle($p['pres']['icon'] === 'sleet'); ?>">
-          <path
-            d="M17.5 18c-3 0-5.5-2.5-5.5-5.5S14.5 7 17.5 7c.4 0 .7 0 1.1.1C17.7 4.8 15 3 12 3 8.1 3 5 6.1 5 10c0 .1 0 .3 0 .4C3.3 11.3 2 13 2 15c0 2.8 2.2 5 5 5h10.5c2.5 0 4.5-2 4.5-4.5S20 11 17.5 11" />
-          <g stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none">
-            <line x1="9" y1="21" x2="9" y2="23" />
-            <line x1="15" y1="21" x2="15" y2="23" />
-          </g>
-        </svg>
-
-        <svg viewBox="0 0 24 24" class="card-icon" fill="currentColor"
-          data-fc-icon="snow_storm"
-          style="color:var(--accent-ice); <?php echo showStyle($p['pres']['icon'] === 'snow_storm'); ?>">
-          <path
-            d="M17.5 18c-3 0-5.5-2.5-5.5-5.5 0-3 2.5-5.5 5.5-5.5.4 0 .7 0 1.1.1C17.7 4.8 15 3 12 3 8.1 3 5 6.1 5 10c0 .1 0 .3 0 .4C3.3 11.3 2 13 2 15c0 2.8 2.2 5 5 5h10.5c2.4 0 4.5-2 4.5-4.5s-2-4.5-4.5-4.5" />
-          <g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <path d="M9 20h6" />
-            <path d="M12 18v6" />
-            <path d="M10 19l4 4" />
-            <path d="M14 19l-4 4" />
-          </g>
-        </svg>
-
-        <svg viewBox="0 0 24 24" class="card-icon" fill="currentColor"
-          data-fc-icon="rain"
-          style="color:var(--accent-blue); <?php echo showStyle($p['pres']['icon'] === 'rain'); ?>">
-          <path
-            d="M17.5 18c-3 0-5.5-2.5-5.5-5.5 0-3 2.5-5.5 5.5-5.5.4 0 .7 0 1.1.1C17.7 4.8 15 3 12 3 8.1 3 5 6.1 5 10c0 .1 0 .3 0 .4C3.3 11.3 2 13 2 15c0 2.8 2.2 5 5 5h10.5c2.5 0 4.5-2 4.5-4.5s-2-4.5-4.5-4.5" />
-          <g stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <line x1="8" y1="21" x2="8" y2="23" />
-            <line x1="12" y1="21" x2="12" y2="23" />
-            <line x1="16" y1="21" x2="16" y2="23" />
-          </g>
-        </svg>
-
-        <svg viewBox="0 0 24 24" class="card-icon" fill="currentColor"
-          data-fc-icon="storm"
-          style="color:var(--accent-red); <?php echo showStyle($p['pres']['icon'] === 'storm'); ?>">
-          <path
-            d="M17.5 18c-3 0-5.5-2.5-5.5-5.5 0-3 2.5-5.5 5.5-5.5.4 0 .7 0 1.1.1C17.7 4.8 15 3 12 3 8.1 3 5 6.1 5 10c0 .1 0 .3 0 .4C3.3 11.3 2 13 2 15c0 2.8 2.2 5 5 5h10.5c2.4 0 4.5-2 4.5-4.5s-2-4.5-4.5-4.5" />
-          <path d="M13 20l-2 3h3l-2 3" stroke="currentColor" stroke-width="1.5" fill="none" />
-        </svg>
-
-        <svg viewBox="0 0 24 24" class="card-icon" fill="currentColor"
-          data-fc-icon="cloud"
-          style="color:var(--text-muted); <?php echo showStyle($p['pres']['icon'] === 'cloud'); ?>">
-          <path
-            d="M17.5 19c-3 0-5.5-2.5-5.5-5.5 0-3 2.5-5.5 5.5-5.5.4 0 .7 0 1.1.1C17.7 5.8 15 4 12 4 8.1 4 5 7.1 5 11c0 .1 0 .3 0 .4C3.3 12.3 2 14 2 16c0 2.8 2.2 5 5 5h10.5c2.5 0 4.5-2 4.5-4.5s-2-4.5-4.5-4.5" />
-        </svg>
-
-        <div class="card-label">Pressione &middot; Umidità</div>
-        <div class="card-value"><span data-live="pres.val"><?php echo $p['pres']['val']; ?></span><span
-            class="card-unit">hPa</span><span class="pres-humi-sep">&middot;</span><span
-            class="pres-humi" title="Umidità (ombra) &mdash; tocca per il grafico"
-            onclick="event.preventDefault(); event.stopPropagation(); location.href='grafico.php?var=hombra';"><span
-              data-live="humi.val"><?php echo $p['humi']['val']; ?></span><span class="card-unit">%</span></span></div>
-
-        <div style="font-weight:800; font-size: 0.75rem; color:<?php echo $p['pres']['color']; ?>; margin-top:5px; text-transform:uppercase;"
-          data-live="pres.text" data-live-color="pres.color">
-          <?php echo $p['pres']['text']; ?>
-        </div>
-
-        <div style="margin-top:3px; font-size:0.68rem; color:var(--text-muted); <?php echo showStyle($p['pres']['timing'] !== ''); ?>"
-          data-live-show="pres.timing">
-          &#128337; <span data-live="pres.timing"><?php echo $p['pres']['timing']; ?></span>
-        </div>
-
-        <div style="margin-top:4px; font-size:0.7rem; font-weight:700; color:var(--accent-ice); <?php echo showStyle($p['pres']['ice']); ?>"
-          data-live-show="pres.ice">
-          &#10052; Rischio gelo
-        </div>
-
-        <div class="minmax-row">
-          <div class="minmax-item"><span class="minmax-label">Liv. Mare</span><span class="minmax-val"
-              data-live="pres.mslp"><?php echo $p['pres']['mslp']; ?></span></div>
-          <div class="minmax-item"><span class="minmax-label">Trend 3h</span><span
-              class="minmax-val <?php echo $p['pres']['trendClass']; ?>" data-live="pres.trendText"
-              data-live-trendclass="pres.trendClass"><?php echo $p['pres']['trendText']; ?></span>
-          </div>
-          <div class="minmax-item"><span class="minmax-label">Umid. 24h</span><span class="minmax-val"
-              data-live="humi.range"><?php echo $p['humi']['range']; ?></span></div>
-        </div>
-      </a>
+      </div>
     </div>
 
-    <!-- 7. Temp Interno (DB column: tMobile) -->
-    <div class="card border-temp <?php echo $p['tempInterno']['freezing'] ? 'freezing' : ''; ?>"
-      data-card="tempInterno">
-      <a href="temp_stats.php?var=tMobile">
-        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-temp icon-warm" viewBox="0 0 24 24">
-          <path
-            d="M14 2a5 5 0 0 0-5 5v8a5 5 0 0 0-2.15 4.096A5 5 0 0 0 12 24a5 5 0 0 0 5.15-4.904A5 5 0 0 0 15 15V7a5 5 0 0 0-1-3Z" />
-        </svg>
-        <div class="card-label">Temperatura Interno</div>
-        <div class="card-value"><span data-live="tempInterno.val"><?php echo $p['tempInterno']['val']; ?></span><span
-            class="card-unit">°C</span></div>
-        <div class="minmax-row">
-          <div class="minmax-item"><span class="minmax-label">Min</span><span class="minmax-val val-min"
-              data-live="tempInterno.min" data-suffix="°"><?php echo $p['tempInterno']['min']; ?>°</span></div>
-          <div class="minmax-item"><span class="minmax-label">Trend</span><span
-              data-live-html="tempInterno.trend"><?php echo $p['tempInterno']['trend']; ?></span></div>
-          <div class="minmax-item"><span class="minmax-label">Max</span><span class="minmax-val val-max"
-              data-live="tempInterno.max" data-suffix="°"><?php echo $p['tempInterno']['max']; ?>°</span></div>
-        </div>
-      </a>
+    <div class="card tocca">
+      <h2>Temperature</h2>
+      <button class="apri" type="button" data-vai="storico:g-temp" aria-label="Vedi il grafico delle temperature di oggi"><svg class="ico" aria-hidden="true"><use href="#i-des"/></svg></button>
+      <div class="temp" id="temp">
+        <div class="voce"><span class="tondo rete"><svg class="ico" aria-hidden="true"><use href="#i-ombra"/></svg></span><span class="nome">All'ombra<span class="sub">--</span></span><b>--</b></div>
+        <div class="voce"><span class="tondo sole"><svg class="ico" aria-hidden="true"><use href="#i-sole"/></svg></span><span class="nome">Al sole<span class="sub">--</span></span><b>--</b></div>
+      </div>
+      <dl class="elenco" id="confronto" style="margin-top:12px"></dl>
     </div>
 
-    <?php if ($emAvailable): ?>
-      <!-- 8. Scambio con la rete (canale em1:0): >0 prelievo, <0 immissione -->
-      <div class="card border-grid <?php echo $p['grid']['exporting'] ? 'exporting' : ''; ?>" data-card="grid">
-        <a href="grafico.php?var=gridPower">
-          <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-grid" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M11 2h2v4h-2V2zM6.2 4.6l1.6 1.2-2.4 3.2-1.6-1.2 2.4-3.2zm11.6 0 2.4 3.2-1.6 1.2-2.4-3.2 1.6-1.2z" />
-            <path d="M7 8h10l3 12H4L7 8zm2 2-.6 2.5h7.2L15 10H9zm-1.1 4.5-.9 3.5h9.9l-.9-3.5H7.9z" opacity="0.85" />
-          </svg>
-          <div class="card-label">Scambio Rete</div>
-          <div class="card-value"><span data-live="grid.val"><?php echo $p['grid']['val']; ?></span><span
-              class="card-unit">W</span></div>
-          <div class="flow-state" style="color:<?php echo $p['grid']['flowColor']; ?>;"
-            data-live-html="grid.flow" data-live-color="grid.flowColor">
-            <?php echo $p['grid']['flow']; ?>
-          </div>
-          <div class="minmax-row">
-            <div class="minmax-item"><span class="minmax-label">Max prelievo</span><span class="minmax-val val-max"
-                data-live="grid.maxIn"><?php echo $p['grid']['maxIn']; ?></span></div>
-            <div class="minmax-item"><span class="minmax-label">Max immissione</span><span class="minmax-val val-min"
-                data-live="grid.maxOut"><?php echo $p['grid']['maxOut']; ?></span>
-            </div>
-          </div>
-        </a>
-      </div>
-
-    <?php endif; ?>
-
-    <?php if (!empty($p['battAvailable'])): ?>
-      <!-- 9. Batteria Marstek Venus E. Il consumo casa qui sopra e' gia' al
-           netto di questa: quando la batteria carica, quei watt non sono
-           consumo della casa ma accumulo. -->
-      <div class="card border-batt <?php echo $p['batteria']['discharging'] ? 'discharging' : ''; ?>"
-        data-card="batteria">
-        <a href="grafico.php?var=battSoc">
-          <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-batt" viewBox="0 0 24 24"
-            fill="currentColor">
-            <path d="M4 7h13a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zm0 2v6h13V9H4z" />
-            <path d="M20 10h2v4h-2v-4z" />
-            <path d="M11 8.5 7.5 13H10l-1 3.5L12.5 12H10l1-3.5z" />
-          </svg>
-          <div class="card-label">Batteria</div>
-          <div class="card-value"><span data-live="batteria.val"><?php echo $p['batteria']['val']; ?></span><span
-              class="card-unit">%</span></div>
-
-          <div class="batt-bar">
-            <div class="batt-fill" data-live-width="batteria.fill" data-live-bg="batteria.fillColor"
-              style="width:<?php echo $p['batteria']['fill']; ?>; background:<?php echo $p['batteria']['fillColor']; ?>;">
-            </div>
-          </div>
-
-          <div class="flow-state" style="color:<?php echo $p['batteria']['flowColor']; ?>;"
-            data-live-html="batteria.flow" data-live-color="batteria.flowColor">
-            <?php echo $p['batteria']['flow']; ?>
-          </div>
-
-          <!-- Registro 42000 riletto dal pacco: chi lo sta comandando adesso. -->
-          <div style="margin-top:4px; font-size:0.7rem; font-weight:700; color:<?php echo $p['batteria']['ctrlColor']; ?>;"
-            data-live="batteria.ctrl" data-live-color="batteria.ctrlColor"><?php echo $p['batteria']['ctrl']; ?></div>
-
-          <!-- Quanto manca, a che potenza media, a che ritmo e fino a che
-               ora: in scarica fino al 12% di riserva, in carica fino al 100%.
-               Sempre sul ritmo dell'ultima mezz'ora. -->
-          <div style="margin-top:4px; font-size:0.7rem; font-weight:700; color:<?php echo $p['batteria']['etaColor']; ?>; <?php echo showStyle($p['batteria']['etaShow']); ?>"
-            data-live-show="batteria.etaShow" data-live-color="batteria.etaColor">
-            &#9203; <span data-live="batteria.eta"><?php echo $p['batteria']['eta']; ?></span><span
-              data-live-html="batteria.etaClock"><?php echo $p['batteria']['etaClock']; ?></span>
-          </div>
-
-          <!-- Cella piu' calda, non l'elettronica: e' quella su cui lavorano i
-               limiti del BMS. Sotto 0 gradi la carica si ferma da sola. -->
-          <div style="margin-top:4px; font-size:0.7rem; font-weight:700; color:<?php echo $p['batteria']['tempColor']; ?>; <?php echo showStyle($p['batteria']['tempShow']); ?>"
-            data-live-show="batteria.tempShow" data-live-color="batteria.tempColor">
-            &#127777; <span data-live="batteria.temp"><?php echo $p['batteria']['temp']; ?></span><span
-              data-live="batteria.tempNote"><?php echo $p['batteria']['tempNote']; ?></span>
-          </div>
-
-          <div class="minmax-row">
-            <div class="minmax-item"><span class="minmax-label">Potenza</span><span class="minmax-val"
-                data-live="batteria.power"><?php echo $p['batteria']['power']; ?></span></div>
-            <div class="minmax-item"><span class="minmax-label">Residuo</span><span class="minmax-val"
-                data-live="batteria.residuo"><?php echo $p['batteria']['residuo']; ?></span></div>
-            <div class="minmax-item"><span class="minmax-label">Range 24h</span><span class="minmax-val"
-                data-live="batteria.range"><?php echo $p['batteria']['range']; ?></span></div>
-          </div>
-        </a>
-      </div>
-    <?php endif; ?>
-
-    <?php if (!empty($p['battAvailable'])): ?>
-      <!-- 9c. Potenza batteria: quella che entra nell'inverter del pacco (DC
-           in scarica, AC in carica) e la barra che la divide fra usata --
-           arrivata alla casa o accumulata nelle celle -- e dispersa nella
-           conversione. Al posto della vecchia card Autonomia. -->
-      <?php $bf = $p['battFlow'] ?? ['show' => false]; ?>
-      <div class="card border-inizio" data-card="battFlow"
-        style="<?php echo showStyle($bf['show']); ?>" data-live-show="battFlow.show">
-        <a href="grafico.php?var=battPower">
-          <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-inizio" viewBox="0 0 24 24"
-            fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" />
-          </svg>
-          <div class="card-label">Potenza batteria</div>
-          <div class="card-value"><span data-live="battFlow.val"><?php echo $bf['val'] ?? '--'; ?></span><span
-              class="card-unit">W</span></div>
-          <div class="flow-state" data-live="battFlow.state"><?php echo $bf['state'] ?? ''; ?></div>
-          <!-- Verde quello che arriva a destinazione, ardesia quello che si
-               perde: lo stesso colore della barra Dispersione della Produzione FV. -->
-          <!-- In carica il rosso e' la parte accumulata presa dalla rete,
-               come la barra Batt Chg del Consumo casa. -->
-          <div class="mix-bar">
-            <div class="mix-seg" title="Dalla rete" data-live-width="battFlow.grid"
-              style="width:<?php echo $bf['grid'] ?? '0%'; ?>; background:var(--accent-red);"></div>
-            <div class="mix-seg" title="Usata" data-live-width="battFlow.used"
-              style="width:<?php echo $bf['used'] ?? '0%'; ?>; background:var(--accent-green);"></div>
-            <div class="mix-seg" title="Dispersa" data-live-width="battFlow.loss"
-              style="width:<?php echo $bf['loss'] ?? '0%'; ?>; background:#64748b;"></div>
-          </div>
-          <div class="mix-legend">
-            <span data-live-show="battFlow.gridShow"
-              style="color:var(--accent-red);<?php echo showStyle(!empty($bf['gridShow'])); ?>">&#9679; Da rete <span
-                data-live="battFlow.gridW"><?php echo $bf['gridW'] ?? '--'; ?></span></span>
-            <span style="color:var(--accent-green);">&#9679; <span data-live="battFlow.usedLabel"><?php echo $bf['usedLabel'] ?? 'Usata'; ?></span>
-              <span data-live="battFlow.usedW"><?php echo $bf['usedW'] ?? '--'; ?></span></span>
-            <span style="color:#64748b;">&#9679; Dispersa <span
-                data-live="battFlow.lossW"><?php echo $bf['lossW'] ?? '--'; ?></span></span>
-          </div>
-          <div class="minmax-row">
-            <div class="minmax-item"><span class="minmax-label">Rendimento</span><span class="minmax-val"
-                data-live="battFlow.eff"><?php echo $bf['eff'] ?? '--'; ?></span></div>
-          </div>
-        </a>
-      </div>
-    <?php endif; ?>
-
-    <?php if ($emAvailable): ?>
-      <!-- 9b. Prelievo dalla rete: 0 quando il fotovoltaico copre tutto il
-           consumo, altrimenti la parte importata dello scambio rete. -->
-      <div class="card border-draw <?php echo $p['prelievo']['drawing'] ? 'drawing' : ''; ?>" data-card="prelievo">
-        <a href="grafico.php?var=prelievo">
-          <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-draw" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M7 2h10l3 12H4L7 2zm2.2 2-.5 2h6.6l-.5-2H9.2zm-1 4-.6 2.5h8.8L15.4 8H8.2z" opacity="0.85" />
-            <path d="M11 15h2v3h3l-4 6-4-6h3v-3z" />
-          </svg>
-          <div class="card-label">Prelievo Rete</div>
-          <div class="card-value"><span data-live="prelievo.val"><?php echo $p['prelievo']['val']; ?></span><span
-              class="card-unit">W</span></div>
-          <div class="flow-state" style="color:<?php echo $p['prelievo']['stateColor']; ?>;"
-            data-live-html="prelievo.stateText" data-live-color="prelievo.stateColor">
-            <?php echo $p['prelievo']['stateText']; ?>
-          </div>
-          <div class="minmax-row">
-            <div class="minmax-item"><span class="minmax-label">Quota consumo</span><span class="minmax-val"
-                style="<?php echo showStyle($p['prelievo']['shareShow']); ?>" data-live-show="prelievo.shareShow"
-                data-live="prelievo.share"><?php echo $p['prelievo']['share']; ?></span></div>
-            <div class="minmax-item"><span class="minmax-label">Max 24h</span><span class="minmax-val val-max"
-                data-live="prelievo.max"><?php echo $p['prelievo']['max']; ?></span></div>
-          </div>
-        </a>
-      </div>
-
-      <!-- 10. Consumo di casa = produzione + scambio rete -->
-      <div class="card border-house" data-card="casa">
-        <a href="<?php echo $casaHref; ?>">
-          <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-house" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 3 2 12h3v9h6v-6h2v6h6v-9h3L12 3z" />
-          </svg>
-          <div class="card-label">Consumo Casa</div>
-          <div class="card-value"><span data-live="casa.val"><?php echo $p['casa']['val']; ?></span><span
-              class="card-unit">W</span></div>
-          <!-- Le ultime 10 letture, una per messaggio, scala 0-massimo delle dieci. -->
-          <div class="eff-bars" data-live-html="casa.bars"><?php echo $p['casa']['bars'] ?? ''; ?></div>
-          <div style="font-size:0.65rem; color:var(--text-muted); margin-top:2px;">
-            ultime 10 letture · max <span data-live="casa.barsMax"><?php echo $p['casa']['barsMax'] ?? ''; ?></span>
-          </div>
-          <div class="flow-state" style="color:var(--accent-purple); <?php echo showStyle($p['casa']['shareShow']); ?>"
-            data-live-show="casa.shareShow" data-live="casa.share">
-            <?php echo $p['casa']['share']; ?>
-          </div>
-
-          <!-- Da dove arriva il consumo: una barra sola divisa in tre, perche'
-               le tre quote sono parti dello stesso numero e non tre misure
-               indipendenti. Le larghezze arrivano gia' in percentuale dal
-               payload, quindi il poller le sposta senza sapere nulla del
-               calcolo. -->
-          <?php $mix = $p['casa']['mix'] ?? ['show' => false]; ?>
-          <div class="mix-bar" style="<?php echo showStyle($mix['show']); ?>" data-live-show="casa.mix.show">
-            <div class="mix-seg" title="Fotovoltaico" data-live-width="casa.mix.pv"
-              style="width:<?php echo $mix['pv'] ?? '0%'; ?>; background:var(--accent-green);"></div>
-            <div class="mix-seg" title="Batteria" data-live-width="casa.mix.batt"
-              style="width:<?php echo $mix['batt'] ?? '0%'; ?>; background:var(--accent-yellow);"></div>
-            <div class="mix-seg" title="Rete" data-live-width="casa.mix.grid"
-              style="width:<?php echo $mix['grid'] ?? '0%'; ?>; background:var(--accent-red);"></div>
-          </div>
-          <div class="mix-legend" style="<?php echo showStyle($mix['show']); ?>" data-live-show="casa.mix.show">
-            <span style="color:var(--accent-green);">&#9679; FV <span
-                data-live="casa.mix.pvW"><?php echo $mix['pvW'] ?? '--'; ?></span></span>
-            <span style="color:var(--accent-yellow);">&#9679; Batteria <span
-                data-live="casa.mix.battW"><?php echo $mix['battW'] ?? '--'; ?></span></span>
-            <span style="color:var(--accent-red);">&#9679; Rete <span
-                data-live="casa.mix.gridW"><?php echo $mix['gridW'] ?? '--'; ?></span></span>
-          </div>
-          <div class="minmax-row">
-            <div class="minmax-item"><span class="minmax-label">Picco 24h</span><span class="minmax-val"
-                data-live="casa.peak"><?php echo $p['casa']['peak']; ?></span></div>
-            <!-- Perdita dell'inverter della batteria (ingresso - uscita), a
-                 parte: il consumo qui sopra conta solo il lato AC. -->
-            <div class="minmax-item"><span class="minmax-label">Dispersione</span><span class="minmax-val"
-                data-live="casa.loss"><?php echo $p['casa']['loss'] ?? '--'; ?></span></div>
-          </div>
-        </a>
-      </div>
-      <?php if (!empty($p['battAvailable'])): ?>
-        <!-- 10b. Casa + batteria: quello che l'impianto tira davvero mentre
-             riempie anche il pacco. La batteria entra solo se sta caricando:
-             in scarica non e' un consumo, e' la sorgente.
-
-             Fuori dalla carica la card sparisce del tutto, invece di ripetere
-             il valore della card Consumo Casa qui accanto. Resta pero' nel
-             DOM, nascosta: cosi' il poller la fa ricomparire appena la
-             batteria riprende a caricare, senza ricaricare la pagina (e' la
-             stessa ragione per cui esistono le varianti di icona altrove). -->
-        <div class="card border-casabatt" data-card="casaBatt"
-          style="<?php echo showStyle($p['casaBatt']['charging']); ?>"
-          data-live-show="casaBatt.charging">
-          <a href="grafico.php?var=casaBatt">
-            <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-casabatt" viewBox="0 0 24 24"
-              fill="currentColor">
-              <path d="M9 2 1 9h2.5v7h5v-4h1v4h5V9H17L9 2z" opacity="0.9" />
-              <path d="M16.5 12H22a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-5.5a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zm.5 2v5h4v-5h-4z" />
-              <path d="M18 10h3v1.5h-3V10z" />
-            </svg>
-            <div class="card-label">Casa + Batteria</div>
-            <div class="card-value"><span data-live="casaBatt.val"><?php echo $p['casaBatt']['val']; ?></span><span
-                class="card-unit">W</span></div>
-            <div class="flow-state" style="color:<?php echo $p['casaBatt']['breakdownColor']; ?>;"
-              data-live="casaBatt.breakdown" data-live-color="casaBatt.breakdownColor">
-              <?php echo $p['casaBatt']['breakdown']; ?>
-            </div>
-
-            <!-- Le due parti della somma: viola la casa (stesso colore della
-                 card Consumo Casa), teal il pacco. Stessa barra del mix di
-                 sorgenti qui accanto, con due segmenti invece di tre. -->
-            <?php $cbMix = $p['casaBatt']['mix'] ?? ['show' => false]; ?>
-            <div class="mix-bar" style="<?php echo showStyle($cbMix['show']); ?>" data-live-show="casaBatt.mix.show">
-              <div class="mix-seg" title="Casa" data-live-width="casaBatt.mix.casa"
-                style="width:<?php echo $cbMix['casa'] ?? '0%'; ?>; background:var(--accent-purple);"></div>
-              <div class="mix-seg" title="Batteria" data-live-width="casaBatt.mix.batt"
-                style="width:<?php echo $cbMix['batt'] ?? '0%'; ?>; background:var(--accent-teal);"></div>
-            </div>
-            <div class="mix-legend" style="<?php echo showStyle($cbMix['show']); ?>" data-live-show="casaBatt.mix.show">
-              <span style="color:var(--accent-purple);">&#9679; Casa <span
-                  data-live="casaBatt.mix.casaW"><?php echo $cbMix['casaW'] ?? '--'; ?></span></span>
-              <span style="color:var(--accent-teal);">&#9679; Batteria <span
-                  data-live="casaBatt.mix.battW"><?php echo $cbMix['battW'] ?? '--'; ?></span></span>
-            </div>
-            <div class="minmax-row">
-              <div class="minmax-item"><span class="minmax-label">Picco 24h</span><span class="minmax-val"
-                  data-live="casaBatt.peak"><?php echo $p['casaBatt']['peak']; ?></span></div>
-            </div>
-          </a>
+    <div class="card tocca">
+      <h2>Umidità</h2>
+      <button class="apri" type="button" data-vai="storico:g-umid" aria-label="Vedi il grafico dell'umidità di oggi"><svg class="ico" aria-hidden="true"><use href="#i-des"/></svg></button>
+      <div class="anello-box">
+        <div class="anello">
+          <svg viewBox="0 0 148 148" aria-hidden="true"><circle class="fondo" cx="74" cy="74" r="68"/><circle class="arco" id="arco" cx="74" cy="74" r="68" stroke-dasharray="427.26" stroke-dashoffset="427.26" style="opacity:0;stroke:var(--primary)"/></svg>
+          <div class="num" id="umid">--</div>
         </div>
-      <?php endif; ?>
-    <?php endif; ?>
-
-    <?php if ($emAvailable && !empty($p['quadro']['show'])): ?>
-      <!-- 12. Quadro principale: la fotografia elettrica dietro alle due card
-           di potenza. Tensione e frequenza sono di linea (un solo contatore,
-           due TA sulla stessa monofase: le due tensioni misurate sono la
-           stessa), le correnti no -- una e' quella dell'inverter, l'altra
-           quella che attraversa il contatore.
-           Le correnti arrivano SENZA segno: il verso sta solo nel segno di
-           gridPower, per questo accanto agli ampere della rete c'e' la parola
-           che lo dice. -->
-      <div class="card border-quadro" data-card="quadro"
-        style="display:flex; flex-direction:column; align-items:center;">
-        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-quadro" viewBox="0 0 24 24"
-          fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3" y="3" width="18" height="18" rx="2" />
-          <line x1="3" y1="9" x2="21" y2="9" />
-          <line x1="9" y1="9" x2="9" y2="21" />
-          <line x1="6" y1="6" x2="6" y2="6" />
-        </svg>
-        <div class="card-label">Quadro Principale</div>
-        <div style="font-size:0.6rem; color:var(--text-muted); margin-bottom:2px;">letture dei due TA del contatore</div>
-
-        <div class="diag-group">Linea</div>
-        <div class="diag-rows">
-            <span class="k">Tensione</span><span class="v" data-live="quadro.vLine"><?php echo $p['quadro']['vLine']; ?></span>
-            <span class="k">Frequenza</span><span class="v" data-live="quadro.hz"><?php echo $p['quadro']['hz']; ?></span>
-        </div>
-
-        <div class="diag-group">Scambio rete</div>
-        <div class="diag-rows">
-            <span class="k">Corrente</span><span class="v"><span data-live="quadro.iGrid"><?php echo $p['quadro']['iGrid']; ?></span> <span class="dir" data-live="quadro.dirGrid"><?php echo $p['quadro']['dirGrid']; ?></span></span>
-            <span class="k">Potenza attiva</span><span class="v" data-live="quadro.wGrid"><?php echo $p['quadro']['wGrid']; ?></span>
-            <span class="k">Fattore di potenza</span><span class="v" data-live="quadro.pfGrid"><?php echo $p['quadro']['pfGrid']; ?></span>
-            <span class="k">Tensione</span><span class="v" data-live="quadro.vGrid"><?php echo $p['quadro']['vGrid']; ?></span>
-        </div>
-
-        <div class="diag-group">Fotovoltaico</div>
-        <div class="diag-rows">
-            <span class="k">Corrente</span><span class="v" data-live="quadro.iPv"><?php echo $p['quadro']['iPv']; ?></span>
-            <span class="k">Potenza attiva</span><span class="v" data-live="quadro.wPv"><?php echo $p['quadro']['wPv']; ?></span>
-            <span class="k">Fattore di potenza</span><span class="v" data-live="quadro.pfPv"><?php echo $p['quadro']['pfPv']; ?></span>
-            <span class="k">Tensione</span><span class="v" data-live="quadro.vPv"><?php echo $p['quadro']['vPv']; ?></span>
-        </div>
+        <div class="testo"><b id="u-stato">--</b><p class="sub" id="u-spiega"></p></div>
       </div>
-    <?php endif; ?>
-
-    <?php if (!empty($p['battAvailable'])): ?>
-      <!-- 13 quater. Rendimento per classe di potenza AC: in scarica AC / DC
-           per AC erogata (16 classi da 50 W, 0-800 W), in carica DC / AC per
-           AC prelevata (20 classi da 100 W, 0-2000 W). Ogni classe tiene
-           l'istogramma dei rendimenti misurati, a passo 1 %; la barra e' la
-           media dell'istogramma (tabelle in /dev/shm, vedi trend_store.php).
-           Un clic sul grafico apre rendimento_classi.php, con l'istogramma
-           di ogni classe. Piena la
-           classe in cui si trova ora il pacco. -->
-      <?php
-      $curveCards = [
-        'battCurve' => ['Rendimento scarica per potenza erogata',
-          'W erogati in AC · rendimento AC / DC in %'],
-        'battCurveChg' => ['Rendimento carica per potenza prelevata',
-          'W prelevati in AC · rendimento DC / AC in %'],
-      ];
-      ?>
-      <?php foreach ($curveCards as $ck => [$cLabel, $cNote]): ?>
-        <?php if (empty($p[$ck])) continue; ?>
-        <?php
-        $cMax = BATT_CURVES[$ck === 'battCurveChg' ? 'eff_chg' : 'eff_dis']['max'];
-        $cTick = $cMax > 1000 ? 250 : 150;
-        ?>
-        <div class="card border-casabatt card-wide" data-card="<?php echo $ck; ?>"
-          style="display:flex; flex-direction:column; align-items:center;">
-          <div class="card-label"><?php echo $cLabel; ?></div>
-          <a class="curve-link" href="rendimento_classi.php?t=<?php echo $ck === 'battCurveChg' ? 'chg' : 'dis'; ?>"
-            title="Istogramma di ogni classe">
-            <div class="curve-chart" data-live-html="<?php echo $ck; ?>.bars"><?php echo $p[$ck]['bars']; ?></div>
-            <div class="curve-axis">
-              <?php for ($w = 0; $w <= $cMax; $w += $cTick): ?>
-                <span style="left:<?php echo round($w / $cMax * 100, 2); ?>%;"><?php echo $w; ?></span>
-              <?php endfor; ?>
-            </div>
-          </a>
-          <div style="font-size:0.7rem; color:var(--text-muted); margin-top:6px;">
-            <?php echo $cNote; ?> ·
-            <span data-live="<?php echo $ck; ?>.note"><?php echo $p[$ck]['note']; ?></span>
-          </div>
-        </div>
-      <?php endforeach; ?>
-    <?php endif; ?>
-
-    <?php if (!empty($p['oraria'])): ?>
-      <!-- 13a-bis. Energia ora per ora: Wh integrati da ogni lettura MQTT
-           (energia_oraria), oggi a colori e ieri in grigio dietro. Le barre
-           le disegna renderHourly() nello script in fondo. -->
-      <div class="card border-energy card-wide" data-card="oraria">
-        <?php foreach ([
-          'pv' => ['Produzione FV per ora', 'var(--accent-yellow)'],
-          'casa' => ['Consumo casa per ora', 'var(--accent-purple)'],
-          'batt' => ['Energia dalla batteria per ora', 'var(--accent-green)'],
-        ] as $ch => [$title, $color]): ?>
-          <div class="hourly-block" id="oraria-<?php echo $ch; ?>" style="<?php echo showStyle($p['oraria'][$ch . 'Show'] ?? false); ?>"
-            data-live-show="oraria.<?php echo $ch; ?>Show">
-            <div class="card-label"><?php echo $title; ?></div>
-            <svg class="hourly-chart" id="hourly-<?php echo $ch; ?>" role="img"
-              aria-label="<?php echo $title; ?>"></svg>
-            <div class="hourly-legend">
-              <span><i style="background:<?php echo $color; ?>"></i>Oggi <b id="hourly-<?php echo $ch; ?>-today"></b></span>
-              <?php if ($ch === 'casa'): ?>
-                <!-- Le tre sorgenti, coi colori della barra mix della card Consumo Casa. -->
-                <span><i style="background:var(--accent-green)"></i>FV <b id="hourly-casa_pv-today"></b></span>
-                <span><i style="background:var(--accent-yellow)"></i>Batteria <b id="hourly-casa_batt-today"></b></span>
-                <span><i style="background:var(--accent-red)"></i>Rete <b id="hourly-casa_grid-today"></b></span>
-              <?php endif; ?>
-              <span><i style="background:#d1d5db"></i>Ieri <b id="hourly-<?php echo $ch; ?>-yest"></b></span>
-              <?php if ($ch === 'pv'): ?>
-                <!-- Cielo sereno per la data di oggi: 3 kWp, 30° verso est, 28°, Lentiai. -->
-                <span><i style="background:none; border-top:2px dashed #f97316; height:0; width:14px;"></i>Teorica sereno <b id="hourly-pv-teo"></b></span>
-              <?php endif; ?>
-            </div>
-            <?php if ($ch === 'casa' || $ch === 'pv'): ?>
-              <!-- Totali di oggi, del mese e dell'anno a barre orizzontali:
-                   per casa il consumo e le tre sorgenti che lo coprono, per
-                   il FV la produzione, quanta se n'e' usata, quanta e' finita
-                   in rete, quanta ha caricato la batteria e quanta questa ne
-                   ha restituita. Le disegna renderTotals(). -->
-              <div class="hourly-totals-grid">
-                <?php foreach (['giorno' => 'Oggi', 'mese' => 'Questo mese', 'anno' => "Quest'anno"] as $per => $perLabel): ?>
-                  <div>
-                    <div class="hourly-totals-title"><?php echo $perLabel; ?></div>
-                    <svg class="hourly-totals" id="hourly-<?php echo $ch; ?>-totals-<?php echo $per; ?>" role="img"
-                      aria-label="<?php echo $ch === 'casa' ? 'Consumo casa per sorgente' : 'Produzione FV usata e immessa'; ?>, <?php echo htmlspecialchars($perLabel); ?>"></svg>
-                  </div>
-                <?php endforeach; ?>
-              </div>
-              <?php if ($ch === 'pv'): ?>
-                <div class="hourly-totals-title" style="margin-top:8px; font-weight:400;">
-                  Contatori FV dal <?php echo date('d/m/Y', strtotime(ENERGY_PV_FROM)); ?> &middot;
-                  Teorica: cielo sereno fino ad ora, <?php echo rtrim(rtrim(number_format(PV_KWP, 1), '0'), '.'); ?> kWp,
-                  inclinazione <?php echo round(PV_TILT); ?>&deg;,
-                  <?php echo round(abs(PV_AZIMUTH)) . '&deg; verso ' . (PV_AZIMUTH < 0 ? 'est' : 'ovest'); ?>,
-                  lat. <?php echo number_format(PV_SITE_LAT, 2); ?>&deg;
-                </div>
-              <?php endif; ?>
-              <div class="hourly-more">
-                <a href="energia_giorni.php">Giorno per giorno &rarr;</a>
-              </div>
-            <?php endif; ?>
-          </div>
-        <?php endforeach; ?>
-      </div>
-    <?php endif; ?>
-
-    <?php if (!empty($p['stats']['show'])): ?>
-      <!-- 13b. Statistiche del pacco: quante volte la batteria e' scesa fino
-           alla riserva del 12% e si e' fermata li' (si conta un giorno per
-           volta -- per arrivarci due volte in un giorno il pacco dovrebbe
-           anche ricaricarsi del tutto in mezzo), e da quanto tempo il pacco
-           ha davvero retto la casa. -->
-      <div class="card border-stats" data-card="stats">
-        <a href="grafico.php?var=battSoc">
-          <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-stats" viewBox="0 0 24 24"
-            fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M3 3v18h18" />
-            <path d="M7 15l4-5 3 3 5-7" />
-          </svg>
-          <div class="card-label">Statistiche batteria</div>
-          <!-- Le ore di scarica in hh:mm:ss, divise in due colonne: a
-               sinistra il tempo in cui il pacco ha retto la casa DA SOLO
-               (niente prelievo dalla rete), a destra quello in cui la rete
-               dava comunque una mano. Le due colonne sommate fanno il tempo di
-               scarica: e' la stessa ora, letta in due modi, e per questo
-               stanno affiancate invece che su righe diverse.
-               Sotto ogni durata, i kWh che il pacco ha dato alla casa in
-               quelle stesse situazioni: sono le barre Batt. 100% / Batt. parz.
-               di Consumo casa (energia_oraria), non un contatore a parte.
-               "Oggi" e "Ieri" sono giorni di calendario: "Oggi" riparte a
-               mezzanotte e vive in RAM; "Ieri" e "Totale" vengono dal file su
-               disco. -->
-          <?php foreach ([
-            ['today', 'Oggi', ' minmax-lead'],
-            ['yest', 'Ieri', ''],
-            ['tot', 'Totale', ''],
-          ] as [$sk, $sl, $sc]): ?>
-          <div class="minmax-row<?php echo $sc; ?>">
-            <div class="minmax-item"><span class="minmax-label"><?php echo $sl; ?> 100%</span><span class="minmax-val"
-                data-live="stats.<?php echo $sk; ?>Full"><?php echo $p['stats'][$sk . 'Full'] ?? '--'; ?></span><span class="minmax-sub"
-                data-live="stats.<?php echo $sk; ?>FullE"><?php echo $p['stats'][$sk . 'FullE'] ?? '--'; ?></span></div>
-            <div class="minmax-item"><span class="minmax-label"><?php echo $sl; ?> parziale</span><span class="minmax-val"
-                data-live="stats.<?php echo $sk; ?>Part"><?php echo $p['stats'][$sk . 'Part'] ?? '--'; ?></span><span class="minmax-sub"
-                data-live="stats.<?php echo $sk; ?>PartE"><?php echo $p['stats'][$sk . 'PartE'] ?? '--'; ?></span></div>
-          </div>
-          <?php endforeach; ?>
-          <!-- [STATS-CHG] Ore di carica, divise fra quella pagata dai pannelli
-               e quella pagata dalla rete (la rete se copre piu' di meta' della
-               carica, vedi instant_lib.php). -->
-          <?php foreach ([['today', 'Oggi'], ['yest', 'Ieri'], ['tot', 'Totale']] as [$sk, $sl]): ?>
-          <div class="minmax-row">
-            <div class="minmax-item"><span class="minmax-label"><?php echo $sl; ?> carica FV</span><span class="minmax-val"
-                style="color:var(--accent-green);"
-                data-live="stats.<?php echo $sk; ?>ChgPv"><?php echo $p['stats'][$sk . 'ChgPv'] ?? '--'; ?></span></div>
-            <div class="minmax-item"><span class="minmax-label"><?php echo $sl; ?> carica rete</span><span class="minmax-val"
-                style="color:var(--accent-red);"
-                data-live="stats.<?php echo $sk; ?>ChgGrid"><?php echo $p['stats'][$sk . 'ChgGrid'] ?? '--'; ?></span></div>
-          </div>
-          <?php endforeach; ?>
-          <div class="minmax-row">
-            <div class="minmax-item"><span class="minmax-label">A riserva</span><span class="minmax-val"><span
-                  data-live="stats.hits"><?php echo $p['stats']['hits']; ?></span> volte</span></div>
-            <div class="minmax-item"><span class="minmax-label">Ultima</span><span class="minmax-val"
-                data-live="stats.last"><?php echo $p['stats']['last']; ?></span></div>
-            <div class="minmax-item"><span class="minmax-label">Periodo</span><span class="minmax-val"
-                data-live="stats.window"><?php echo $p['stats']['window']; ?></span></div>
-          </div>
-          <div class="minmax-row">
-            <div class="minmax-item"><span class="minmax-label">Top-up oggi</span><span class="minmax-val"><span
-                  data-live="stats.topToday"><?php echo $p['stats']['topToday']; ?></span> volte</span></div>
-            <div class="minmax-item"><span class="minmax-label">Top-up totale</span><span class="minmax-val"><span
-                  data-live="stats.topTotal"><?php echo $p['stats']['topTotal']; ?></span> volte</span></div>
-            <div class="minmax-item"><span class="minmax-label">Ultimo top-up</span><span class="minmax-val"
-                data-live="stats.topLast"><?php echo $p['stats']['topLast']; ?></span></div>
-          </div>
-          <div class="minmax-row">
-            <div class="minmax-item"><span class="minmax-label">Ultimo 100%</span><span class="minmax-val"
-                data-live="stats.lastFull"><?php echo $p['stats']['lastFull']; ?></span></div>
-          </div>
-        </a>
-      </div>
-    <?php endif; ?>
-
-    <?php if (!empty($p['srcStats']['show'])): ?>
-      <!-- 13c. [STATS-SRC] Statistiche FV e rete: per quanto tempo l'impianto
-           ha prodotto, la casa e' andata a rete + FV insieme, e solo a rete.
-           Stesso contatore della card batteria (src_runtime_accumulate). -->
-      <div class="card border-stats" data-card="srcStats">
-        <a href="grafico.php?var=gridPower">
-          <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-stats" viewBox="0 0 24 24"
-            fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="9" />
-            <path d="M12 7v5l3 2" />
-          </svg>
-          <div class="card-label">Statistiche FV e rete</div>
-          <?php foreach ([['today', 'Oggi', ' minmax-lead'], ['yest', 'Ieri', ''], ['tot', 'Totale', '']] as [$sk, $sl, $sc]): ?>
-          <div class="minmax-row<?php echo $sc; ?>">
-            <div class="minmax-item"><span class="minmax-label"><?php echo $sl; ?> FV &gt; 0</span><span class="minmax-val"
-                style="color:var(--accent-yellow);"
-                data-live="srcStats.<?php echo $sk; ?>Pv"><?php echo $p['srcStats'][$sk . 'Pv'] ?? '--'; ?></span></div>
-            <div class="minmax-item"><span class="minmax-label"><?php echo $sl; ?> rete + FV</span><span class="minmax-val"
-                style="color:var(--accent-orange);"
-                data-live="srcStats.<?php echo $sk; ?>Mix"><?php echo $p['srcStats'][$sk . 'Mix'] ?? '--'; ?></span></div>
-            <div class="minmax-item"><span class="minmax-label"><?php echo $sl; ?> solo rete</span><span class="minmax-val"
-                style="color:var(--accent-red);"
-                data-live="srcStats.<?php echo $sk; ?>Grid"><?php echo $p['srcStats'][$sk . 'Grid'] ?? '--'; ?></span></div>
-          </div>
-          <?php endforeach; ?>
-        </a>
-      </div>
-    <?php endif; ?>
-
-    <!-- FV previsto, oggi e i prossimi 6 giorni: kWh della giornata
-         intera, righe costruite dallo script del nowcast. -->
-    <div class="card border-power" data-card="pvWeek">
-      <a href="previsioni.php">
-        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-power" viewBox="0 0 24 24" fill="currentColor">
-          <circle cx="12" cy="12" r="5" />
-          <g stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <line x1="12" y1="2" x2="12" y2="4" />
-            <line x1="12" y1="20" x2="12" y2="22" />
-            <line x1="2" y1="12" x2="4" y2="12" />
-            <line x1="20" y1="12" x2="22" y2="12" />
-            <line x1="4.9" y1="4.9" x2="6.3" y2="6.3" />
-            <line x1="17.7" y1="17.7" x2="19.1" y2="19.1" />
-            <line x1="4.9" y1="19.1" x2="6.3" y2="17.7" />
-            <line x1="17.7" y1="6.3" x2="19.1" y2="4.9" />
-          </g>
-        </svg>
-        <div class="card-label">FV previsto 7 giorni</div>
-        <div class="fc-rows" id="pv-week"></div>
-        <div class="rain-chart-caption" id="pv-week-caption">Caricamento&hellip;</div>
-      </a>
     </div>
 
-    <?php if (!empty($p['battRaw']['show'])): ?>
-      <!-- 13 bis. Dati Venus E: tutto quello che il pacco manda, cosi' com'e'
-           salvato -- niente conti, soglie o colori. Serve a controllare le
-           altre card contro la fonte. Le righe vengono da BATT_RAW_ROWS. -->
-      <div class="card border-raw" data-card="battRaw"
-        style="display:flex; flex-direction:column; align-items:center;">
-        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-raw" viewBox="0 0 24 24"
-          fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3" y="3" width="18" height="18" rx="2" />
-          <path d="M3 9h18M3 15h18M9 3v18" />
-        </svg>
-        <div class="card-label">Dati Venus E</div>
+    <div class="card tocca">
+      <h2>Fiume Piave</h2>
+      <button class="apri" type="button" data-vai="storico:g-piave" aria-label="Vedi il grafico dell'acqua nel Piave di oggi"><svg class="ico" aria-hidden="true"><use href="#i-des"/></svg></button>
+      <div class="voce"><span class="tondo neutro"><svg class="ico" aria-hidden="true"><use href="#i-goccia"/></svg></span><span class="nome" id="p-stato">--</span><b id="p-val">--</b></div>
+      <dl class="elenco" id="p-dati"></dl>
+    </div>
 
-        <div class="diag-rows">
-            <span class="k">Letti alle</span><span class="v" data-live="battRaw.ts"><?php echo $p['battRaw']['ts']; ?></span>
-        </div>
-        <?php foreach (BATT_RAW_ROWS as $group => $rows): ?>
-          <div class="diag-group"><?php echo htmlspecialchars($group); ?></div>
-          <div class="diag-rows">
-            <?php foreach ($rows as $k => [$label]): ?>
-              <span class="k"><?php echo htmlspecialchars($label); ?></span><span class="v" data-live="battRaw.<?php echo $k; ?>"><?php echo $p['battRaw'][$k]; ?></span>
-            <?php endforeach; ?>
-          </div>
-        <?php endforeach; ?>
+    <div class="card larga">
+      <h2 class="con-sub">Nelle prossime ore</h2>
+      <p class="sub">Previsioni, non misure della stazione</p>
+      <div class="riquadri" id="prossime"></div>
+    </div>
+
+    <div class="card larga">
+      <h2 class="con-sub">Pressione dell'aria</h2>
+      <p class="sub" id="pr-testo">--</p>
+      <div id="g-pres"></div>
+    </div>
+  </section>
+
+  <!-- PREVISIONI -->
+  <section id="s-previsioni" class="griglia" aria-label="Previsioni" hidden>
+    <div class="card larga">
+      <h2>Prossimi 7 giorni</h2>
+      <div id="pv-giorni"></div>
+    </div>
+    <div class="card">
+      <h2 class="con-sub">Temperatura</h2>
+      <p class="sub">Prossime 48 ore</p>
+      <div id="g-ptemp"></div>
+    </div>
+    <div class="card">
+      <h2 class="con-sub">Pioggia e neve</h2>
+      <p class="sub">Ora per ora, prossime 24 ore</p>
+      <div id="g-ppiog"></div>
+      <details id="t-ppiog"><summary>Vedi i numeri<svg class="ico" aria-hidden="true"><use href="#i-giu"/></svg></summary><div></div></details>
+    </div>
+    <div class="card larga">
+      <h2 class="con-sub">Vento</h2>
+      <p class="sub">Prossime 48 ore</p>
+      <div id="g-pvento"></div>
+    </div>
+    <p class="nota larga">Previsioni calcolate da <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> per Cesana. Possono differire dalle misure della stazione.</p>
+  </section>
+
+  <!-- STORICO -->
+  <section id="s-storico" class="griglia" aria-label="Storico" hidden>
+    <div class="larga periodo">
+      <div class="segmenti" id="per-tipo" role="group" aria-label="Periodo"></div>
+      <div class="giorni">
+        <button class="tondino" id="per-prima" type="button" aria-label="Periodo precedente"><svg class="ico" aria-hidden="true"><use href="#i-sin"/></svg></button>
+        <span class="etich" id="per-nome" aria-live="polite"></span>
+        <button class="tondino" id="per-dopo" type="button" aria-label="Periodo successivo"><svg class="ico" aria-hidden="true"><use href="#i-des"/></svg></button>
       </div>
-    <?php endif; ?>
-
-    <!-- Meteo Cesana: link alla pagina meteo pensata per il telefono. -->
-    <div class="card border-sky" data-card="meteoCasa">
-      <a href="meteo.html">
-        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon" style="color:var(--accent-blue);" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z" />
-        </svg>
-        <div class="card-label">Meteo Cesana</div>
-        <div class="card-value" style="font-size:1.6rem;">Adesso e previsioni</div>
-        <div class="rain-chart-caption" style="margin-top:10px; font-size:0.8rem;">Temperature &middot; Umidit&agrave; &middot; Piave</div>
-      </a>
     </div>
-
-    <!-- Energia di casa: link alla pagina pensata per il telefono. -->
-    <div class="card border-power" data-card="energiaCasa">
-      <a href="energia.html">
-        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon" style="color:var(--accent-orange);" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d="M7 2v11h3v9l7-12h-4l4-8z" />
-        </svg>
-        <div class="card-label">Energia di casa</div>
-        <div class="card-value" style="font-size:1.6rem;">Adesso e storico</div>
-        <div class="rain-chart-caption" style="margin-top:10px; font-size:0.8rem;">Sole &middot; Batteria &middot; Rete</div>
-      </a>
+    <div class="card larga">
+      <h2>In breve</h2>
+      <div class="riquadri" id="st-tot"></div>
+      <p class="nota" id="st-nota" hidden></p>
     </div>
-
-    <!-- Casa: ingresso ai comandi di casa (cronotermostato e ventole), dietro
-         la stessa password di crono.php. La card e' solo un link: qui non si
-         legge nessun dato della casa. -->
-    <div class="card border-house" data-card="home">
-      <a href="casa.php">
-        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon icon-house" viewBox="0 0 24 24" fill="currentColor">
-          <path d="M12 3 2 12h3v9h6v-6h2v6h6v-9h3L12 3z" />
-        </svg>
-        <div class="card-label">Casa</div>
-        <div class="card-value" style="font-size:1.6rem;">Comandi</div>
-        <div class="rain-chart-caption" style="margin-top:10px; font-size:0.8rem;">Cronotermostato &middot; Ventole</div>
-        <div class="rain-chart-caption" style="margin-top:6px;">&#128274; accesso con password</div>
-      </a>
+    <div class="card larga">
+      <h2 class="con-sub">Temperature</h2>
+      <p class="sub" id="st-t-sub"></p>
+      <div id="g-temp"></div>
+      <details id="t-temp"><summary>Vedi i numeri<svg class="ico" aria-hidden="true"><use href="#i-giu"/></svg></summary><div></div></details>
     </div>
-  </div>
+    <div class="card">
+      <h2 class="con-sub">Umidità fuori</h2>
+      <p class="sub" id="st-u-sub"></p>
+      <div id="g-umid"></div>
+    </div>
+    <div class="card">
+      <h2 class="con-sub">Acqua nel Piave</h2>
+      <p class="sub" id="st-p-sub"></p>
+      <div id="g-piave"></div>
+    </div>
+  </section>
 
-  <footer>
-    &copy; <?php echo date("Y"); ?> Cesana Beach | Alt: 264m slm | Powered by Steplab
-  </footer>
+  <!-- IMPOSTAZIONI -->
+  <section id="s-impostazioni" class="griglia" aria-label="Impostazioni" hidden>
+    <div class="card">
+      <h2>Aspetto</h2>
+      <div class="segmenti" id="tema" role="group" aria-label="Tema"></div>
+      <div class="riga-int">
+        <span id="anim-l">Animazioni<br><span class="sub">Sole, nuvole e pioggia in movimento</span></span>
+        <button class="interr" id="anim" type="button" role="switch" aria-labelledby="anim-l"></button>
+      </div>
+    </div>
+    <details class="card"><summary>Dettagli tecnici<svg class="ico" aria-hidden="true"><use href="#i-giu"/></svg></summary><dl class="elenco" id="i-tec"></dl></details>
+    <p class="nota larga">Le impostazioni restano solo su questo dispositivo e valgono anche per la pagina dell'energia.</p>
+  </section>
 
-  <script>
-    // Material 3 top app bar (phone CSS): surface-container once content
-    // scrolls under it. Harmless on desktop, where .scrolled has no rule.
-    (function () {
-      var h = document.querySelector('header');
-      if (!h) return;
-      var on = false;
-      function upd() {
-        var s = window.scrollY > 4;
-        if (s !== on) { on = s; h.classList.toggle('scrolled', s); }
-      }
-      window.addEventListener('scroll', upd, { passive: true });
-      upd();
-    })();
-  </script>
-  <script>
-    /**
-     * Live refresh: long-poll live.php with the revision we are showing and
-     * patch the DOM the moment the server has a newer one. The connection is
-     * held open server-side, so a new reading from the Raspberry lands here in
-     * well under a second instead of waiting for a timed page reload.
-     */
-    (function () {
-      var rev = <?php echo $rev; ?>;
-      var emAvailable = <?php echo $emAvailable ? 'true' : 'false'; ?>;
-      var battAvailable = <?php echo !empty($p['battAvailable']) ? 'true' : 'false'; ?>;
-      var backoff = 0;          // grows only while the endpoint is failing
-      var inFlight = false;
-      var firstPoll = true;     // the first request skips the server-side hold
+  <a class="card meteo" href="energia.html">
+    <span class="tondo"><svg class="ico" aria-hidden="true"><use href="#i-fulmine"/></svg></span>
+    <span class="nome"><b>Energia di casa</b><span class="sub">Sole, batteria e rete</span></span>
+    <svg class="ico" aria-hidden="true"><use href="#i-des"/></svg>
+  </a>
+  <a class="card meteo" href="fulldata.php">
+    <span class="tondo"><svg class="ico" aria-hidden="true"><use href="#i-meteo"/></svg></span>
+    <span class="nome"><b>Tutti i dati</b><span class="sub">La pagina completa della stazione</span></span>
+    <svg class="ico" aria-hidden="true"><use href="#i-des"/></svg>
+  </a>
+</main>
 
-      /** "pres.trendText" -> value, so markup can address fields by path. */
-      function flatten(obj, prefix, out) {
-        for (var k in obj) {
-          if (!Object.prototype.hasOwnProperty.call(obj, k)) continue;
-          var v = obj[k];
-          var key = prefix ? prefix + '.' + k : k;
-          if (v && typeof v === 'object' && !Array.isArray(v)) flatten(v, key, out);
-          else out[key] = v;
-        }
-        return out;
-      }
+<noscript><p style="padding:16px">Per vedere i dati attiva JavaScript nel browser.</p></noscript>
 
-      function pulse(el) {
-        el.classList.remove('pulse');
-        void el.offsetWidth;      // restart the animation
-        el.classList.add('pulse');
-      }
+<script>
+(function () {
+'use strict';
+var API = 'meteo_api.php', OGNI = 15000, VECCHIO = 600;
+var $ = function (id) { return document.getElementById(id); };
 
-      function card(name) {
-        return document.querySelector('[data-card="' + name + '"]');
-      }
+/* ---------- Memoria e formati ---------- */
+var memoria = {
+  leggi: function (k) { try { return localStorage.getItem('energia-' + k); } catch (e) { return null; } },
+  scrivi: function (k, v) { try { if (v === null) localStorage.removeItem('energia-' + k); else localStorage.setItem('energia-' + k, v); } catch (e) {} }
+};
+var manca = function (v) { return v === null || v === undefined || !isFinite(v); };
+var fmts = {};
+function n(v, dec) {
+  if (manca(v)) return '--';
+  dec = dec || 0;
+  var f = fmts[dec] || (fmts[dec] = new Intl.NumberFormat('it-IT', { minimumFractionDigits: dec, maximumFractionDigits: dec }));
+  return f.format(Math.abs(v) < Math.pow(10, -dec) / 2 ? 0 : v);
+}
+var con = function (v, dec, u) { return manca(v) ? '--' : n(v, dec) + '\u00a0' + u; };
+var ROMA = 'Europe/Rome';
+var oraF = new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: ROMA });
+var dataOraF = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: ROMA });
+var isoF = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: ROMA });
+var giornoF = new Intl.DateTimeFormat('it-IT', { weekday: 'long', day: 'numeric', timeZone: ROMA });
+var ora = function (ts) { return oraF.format(ts * 1000); };
+var iso = function (ts) { return isoF.format(ts * 1000); };
+function quando(ts, adesso) { return !ts ? 'mai' : iso(ts) === iso(adesso) ? 'alle ' + ora(ts) : 'il ' + dataOraF.format(ts * 1000); }
+var MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
+var icona = function (i) { return '<svg class="ico" aria-hidden="true"><use href="#i-' + i + '"/></svg>'; };
+var html = function (el, h) { if (el._h !== h) { el._h = h; el.innerHTML = h; } };
+/* r: [etichetta, valore, nota, dove portare al tocco] */
+var riquadri = function (el, r) {
+  html(el, r.map(function (x) {
+    return (x[3] ? '<button type="button" class="riq" data-vai="' + x[3] + '">' + icona('des') : '<div class="riq">') + '<span class="e">' + x[0] + '</span><span class="v">' + x[1] + '</span>' +
+      (x[2] ? '<span class="n">' + x[2] + '</span>' : '') + (x[3] ? '<span class="sr">Vedi il grafico</span></button>' : '</div>');
+  }).join(''));
+};
+var elenco = function (el, r) { html(el, r.map(function (x) { return '<div><dt>' + x[0] + '</dt><dd>' + x[1] + '</dd></div>'; }).join('')); };
 
-      var updatedEl = document.getElementById('live-updated');
+function chiedi(q) {
+  var c = new AbortController(), t = setTimeout(function () { c.abort(); }, 10000);
+  return fetch(API + (q ? '?' + q : ''), { cache: 'no-store', signal: c.signal }).then(function (r) {
+    if (!r.ok) throw new Error('server');
+    return r.json();
+  }).finally(function () { clearTimeout(t); });
+}
 
-      /**
-       * Stamp the header with the moment this browser last heard from the
-       * server. Deliberately the visitor's own clock, not the server's: it
-       * answers "is what I am looking at current?", which is a question about
-       * the here and now. The reading's own timestamp sits next to it.
-       */
-      function markUpdated() {
-        if (!updatedEl) return;
-        updatedEl.textContent = new Date().toLocaleTimeString('it-IT', { hour12: false });
-        updatedEl.classList.remove('stale');
-      }
+/* ---------- Previsioni (Open-Meteo) ---------- */
+var PREV = 'https://api.open-meteo.com/v1/forecast?latitude=46.0186&longitude=11.9931'
+  + '&current=weather_code,is_day,wind_speed_10m'
+  + '&hourly=temperature_2m,precipitation,precipitation_probability,wind_speed_10m'
+  + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset'
+  + '&forecast_days=7&timezone=Europe%2FRome&timeformat=unixtime';
+var prev = null, prevTs = 0, prevErr = false;
+/* codice → [parole, icona, cosa disegnare nel cielo] */
+function tempo(c) {
+  if (manca(c)) return null;
+  if (c === 0) return ['Sereno', 'sole', 'astro'];
+  if (c === 1) return ['Quasi sereno', 'sole', 'astro'];
+  if (c === 2) return ['Poco nuvoloso', 'velato', 'astro nuvola'];
+  if (c === 3) return ['Coperto', 'nuvola', 'nuvola nuvole'];
+  if (c === 45 || c === 48) return ['Nebbia', 'nebbia', 'nebbia'];
+  if (c >= 51 && c <= 57) return ['Pioggerella', 'pioggia', 'nuvola nuvole pioggia'];
+  if (c >= 61 && c <= 67) return [c === 61 ? 'Pioggia debole' : c === 65 ? 'Pioggia forte' : 'Pioggia', 'pioggia', 'nuvola nuvole pioggia'];
+  if (c >= 71 && c <= 77) return ['Neve', 'neve', 'nuvola nuvole neve'];
+  if (c >= 80 && c <= 82) return ['Rovesci', 'pioggia', 'nuvola nuvole pioggia'];
+  if (c === 85 || c === 86) return ['Rovesci di neve', 'neve', 'nuvola nuvole neve'];
+  if (c >= 95) return ['Temporale', 'temporale', 'nuvola nuvole pioggia lampo'];
+  return null;
+}
+function caricaPrevisioni() {
+  var c = new AbortController(), t = setTimeout(function () { c.abort(); }, 10000);
+  return fetch(PREV, { signal: c.signal }).then(function (r) { if (!r.ok) throw new Error('previsioni'); return r.json(); })
+    .then(function (d) { if (!d.hourly || !d.daily) throw new Error('previsioni'); prev = d; prevTs = Date.now(); prevErr = false; }, function () { prevErr = true; })
+    .then(function () { clearTimeout(t); if (Date.now() - prevTs > 3 * 3600000) prev = null; disegna(); previsioni(); });
+}
+var adessoTs = function () { return ultimo && Date.now() - arrivato < 60000 ? ultimo.ora : Math.floor(Date.now() / 1000); };
+/* Indici delle ore previste da questa ora in avanti. */
+function ore(quante) {
+  if (!prev) return [];
+  var da = adessoTs() - 3600, o = [];
+  prev.hourly.time.forEach(function (t, i) { if (t > da && o.length < quante) o.push(i); });
+  return o;
+}
+var massimo = function (a) { a = a.filter(function (v) { return !manca(v); }); return a.length ? Math.max.apply(null, a) : null; };
+var gradi = function (v) { return manca(v) ? '--' : n(v, 1) + '\u00a0°C'; };
 
-      /** Poll failed: the time on display is no longer being kept current. */
-      function markStale() {
-        if (updatedEl) updatedEl.classList.add('stale');
-      }
+function previsioni() {
+  var no = prevErr ? 'Non riesco a caricare le previsioni. Controlla la connessione: riprovo da solo.' : 'Carico le previsioni…';
+  if (!prev) html($('pv-giorni'), '<p class="sub">' + no + '</p>');
+  else {
+    var d = prev.daily;
+    html($('pv-giorni'), d.time.map(function (t, i) {
+      var w = tempo(d.weather_code[i]) || ['--', 'nuvola'], k = iso(t), mm = d.precipitation_sum[i];
+      var nome = k === iso(adessoTs()) ? 'Oggi' : k === iso(adessoTs() + 86400) ? 'Domani' : giornoF.format(t * 1000);
+      return k < iso(adessoTs()) ? '' : '<div class="giorno"><span class="tondo ' + (w[1] === 'sole' ? 'sole' : 'neutro') + '">' + icona(w[1]) + '</span><span class="nome"><b>' + nome + '</b><span class="sub">' + w[0] + (mm >= .5 ? ', ' + n(mm, mm < 10 ? 1 : 0) + ' mm' : '') + '</span></span>' +
+        '<span class="acqua"><span class="sr">Probabilità di pioggia </span>' + icona('goccia') + (manca(d.precipitation_probability_max[i]) ? '--' : n(d.precipitation_probability_max[i]) + '%') + '</span>' +
+        '<span class="tt"><span class="sr">Massima </span><b>' + n(d.temperature_2m_max[i]) + '°</b> <span class="sub"><span class="sr">minima </span>' + n(d.temperature_2m_min[i]) + '°</span></span></div>';
+    }).join(''));
+  }
+  var h = prev && prev.hourly, i48 = ore(48), i24 = ore(24);
+  var linea48 = function (campo, x) {
+    return Object.assign({
+      tipo: 'linee', da: i48.length ? h.time[i48[0]] : 0, a: i48.length ? h.time[i48[i48.length - 1]] : 1, vuoto: no,
+      righe: i48.map(function (i) { return { t: h.time[i], v: [h[campo][i]] }; }),
+      tacche: function (W) { return i48.filter(function (i) { return parseInt(ora(h.time[i]), 10) % (W < 420 ? 12 : 6) === 0; }).map(function (i) { return [h.time[i], ora(h.time[i])]; }); },
+      titolo: function (k) { return quandoOra(h.time[i48[k]]); }
+    }, x);
+  };
+  gPT.dati(linea48('temperature_2m', { unita: '°C', valore: gradi, descr: 'Temperatura prevista nelle prossime 48 ore.', serie: [{ nome: 'Fuori', colore: C.ombra }] }));
+  gPV.dati(linea48('wind_speed_10m', { unita: 'km/h', min: 0, minimo: 10, valore: function (v) { return con(v, 0, 'km/h'); }, descr: 'Vento previsto nelle prossime 48 ore.', serie: [{ nome: 'Vento', colore: C.altro }] }));
+  var secco = i24.length && !massimo(i24.map(function (i) { return h.precipitation[i]; }));
+  gPP.dati({
+    tipo: 'barre', unita: 'mm', vuoto: no, descr: 'Pioggia o neve prevista ora per ora.', minimo: 1,
+    serie: [{ nome: 'Acqua', colore: C.altro }], righe: i24.map(function (i) { return { v: [secco ? null : h.precipitation[i]] }; }),
+    vuotoExtra: secco, tacche: function (W) { return i24.map(function (i, k) { return [k, String(parseInt(ora(h.time[i]), 10))]; }).filter(function (x) { return x[1] % (W < 420 ? 6 : 3) === 0; }); },
+    valore: function (v) { return con(v, 1, 'mm'); }, titolo: function (k) { return quandoOra(h.time[i24[k]]); },
+    extra: function (k) { var p = h.precipitation_probability[i24[k]]; return manca(p) ? null : ['Probabilità', n(p) + '%']; }
+  });
+  if (secco) $('g-ppiog').innerHTML = '<div class="vuoto">Nelle prossime 24 ore non è prevista né pioggia né neve.</div>';
+  tabella('t-ppiog', ['Ora', 'Acqua (mm)', 'Probabilità'], secco ? [] : i24.map(function (i) { return [ora(h.time[i]), n(h.precipitation[i], 1), manca(h.precipitation_probability[i]) ? '--' : n(h.precipitation_probability[i]) + '%']; }));
+}
+function quandoOra(t) { return (iso(t) === iso(adessoTs()) ? 'Oggi' : giornoF.format(t * 1000)) + ' alle ' + ora(t); }
 
-      /**
-       * Bar charts of the hourly energy (PV, house, battery): today in the
-       * channel's colour, yesterday as a wider grey bar behind it, the hour in
-       * progress lighter (still filling).
-       */
-      var SVGNS = 'http://www.w3.org/2000/svg';
-      var HOURLY_COLORS = { pv: '#eab308', casa: '#8b5cf6', batt: '#16a34a' };
-      // Clear-sky theoretical PV for the date the page was loaded on, Wh per
-      // hour (pvClearSkyHourly): computed once here, not on every live update.
-      var PV_TEO = <?php echo json_encode(pvClearSkyHourly(mktime(0, 0, 0))); ?>;
-      // Consumo casa stacked by source, bottom to top, in the colours of the
-      // card's mix bar. Whatever the parts do not cover (hours from before
-      // they were recorded) stays in the plain casa colour on top.
-      var CASA_PARTS = [
-        { key: 'casa_pv', label: 'FV', color: '#16a34a' },          // [CASA-FV]
-        { key: 'casa_batt', label: 'Batteria', color: '#eab308' },  // [CASA-BATT]
-        { key: 'casa_grid', label: 'Rete', color: '#ef4444' }        // [CASA-RETE]
-      ];
-      function fmtWh(wh) {
-        return wh >= 1000 ? (wh / 1000).toFixed(2) + ' kWh' : Math.round(wh) + ' Wh';
-      }
-      function whH(wh) {
-        return Math.round(wh) + ' Wh';
-      }
-      function renderAllHourly(o) {
-        if (!o) return;
-        Object.keys(HOURLY_COLORS).forEach(function (ch) {
-          if (!o[ch]) return;
-          var parts = (ch === 'casa') ? CASA_PARTS.filter(function (pt) { return o[pt.key]; })
-            .map(function (pt) { return { key: pt.key, label: pt.label, color: pt.color, vals: o[pt.key].today }; }) : null;
-          renderHourly(ch, { today: o[ch].today, yest: o[ch].yest, hour: o.hour, parts: parts,
-            teo: (ch === 'pv') ? PV_TEO : null });
-        });
-        renderTotals(o);
-      }
-      /**
-       * Bar IDs ([FV-TOT], [CASA-RETE], ...) are explained in
-       * docs/barre-energia.html.
-       *
-       * Today, this month and this year as horizontal bars, one chart per
-       * period on the period's own scale (the total is the longest): house
-       * consumption and the three sources covering it, and PV production split
-       * into the part used here (house and battery) and the part fed to the
-       * grid.
-       */
-      function renderTotals(o) {
-        var sum = function (a) { return (a || []).reduce(function (s, v) { return s + v; }, 0); };
-        var totali = o.totali || {};
-        ['giorno', 'mese', 'anno'].forEach(function (per) {
-          var t = totali[per];
-          // Without the server totals, today can still come from the hours.
-          if (!t && per === 'giorno') {
-            t = {};
-            ['casa', 'pv', 'batt'].concat(CASA_PARTS.map(function (pt) { return pt.key; })).forEach(function (k) {
-              if (o[k]) t[k] = sum(o[k].today);
-            });
-          }
-          var casaRows = null, pvRows = null;
-          if (t && 'casa' in t) {
-            casaRows = [{ label: 'Totale', color: HOURLY_COLORS.casa, wh: t.casa }];  // [CASA-TOT]
-            CASA_PARTS.filter(function (pt) { return pt.key in t; }).forEach(function (pt) {
-              casaRows.push({ label: pt.label, color: pt.color, wh: t[pt.key] });
-              if (pt.key === 'casa_batt' && 'casa_batt_full' in t) {
-                // Under the battery total, its split like the Statistiche
-                // card: alone on the house, or alongside the grid / the panels.
-                casaRows.push({ label: 'Batt. 100%', color: '#ca8a04', wh: t.casa_batt_full },   // [CASA-BATT-100]
-                  { label: 'Batt. parz.', color: '#fcd34d', wh: t.casa_batt_part });             // [CASA-BATT-PARZ]
-              }
-            });
-            // Under Rete, the grid import that went into the battery instead
-            // of the house (PV short or at 0). Counted in the Totale, so the
-            // total is FV + Batteria + Rete + Batt Chg.
-            if ('batt_grid' in t) {
-              casaRows[0].wh += t.batt_grid;
-              casaRows.push({ label: 'Batt Chg', color: '#fca5a5', wh: t.batt_grid });  // [CASA-BATT-CHG]
-            }
-          }
-          if (t && 'pv' in t) {
-            pvRows = [{ label: 'Totale', color: HOURLY_COLORS.pv, wh: t.pv }];  // [FV-TOT]
-            if ('export' in t) {
-              // What PV sent to the battery is what neither the house nor the
-              // grid took: sample by sample that is the charge it covered.
-              // pv_grid: the export the PV actually made, without what the
-              // battery fed back to the grid (energyTotals).
-              var pvGrid = ('pv_grid' in t) ? t.pv_grid : Math.min(t.export, t.pv);
-              var used = Math.max(0, t.pv - pvGrid);
-              pvRows.push({ label: 'Usata', color: '#16a34a', wh: used },  // [FV-USATA]
-                { label: 'Immessa', color: '#3b82f6', wh: pvGrid });          // [FV-IMM]
-              // pv_casa: the house's PV over the PV counters' own period.
-              var pvCasa = ('pv_casa' in t) ? t.pv_casa : t.casa_pv;
-              if (pvCasa != null) {
-                pvRows.push({ label: 'Carica FV', color: '#14b8a6', wh: Math.max(0, used - pvCasa) });  // [FV-CAR]
-              }
-            }
-            // The battery charge the grid paid for instead of the panels:
-            // not a share of the PV, so no %.
-            if ('batt_grid' in t) {
-              pvRows.push({ label: 'Carica rete', color: '#fca5a5', wh: t.batt_grid, noPct: true });  // [FV-CAR-RETE]
-            }
-            // What the battery gave back: not a share of the PV, so no %.
-            if ('batt' in t) {
-              pvRows.push({ label: 'Scaricata', color: '#f59e0b', wh: t.batt, noPct: true });  // [FV-SCA]
-            }
-            // What the battery's inverter lost between its DC and AC sides,
-            // charging and discharging: not a share of the PV either.
-            if ('batt_loss' in t) {
-              pvRows.push({ label: 'Dispersione', color: '#64748b', wh: t.batt_loss, noPct: true });  // [FV-DISP]
-            }
-          }
-          renderTotalsChart(document.getElementById('hourly-casa-totals-' + per), casaRows);
-          renderTotalsChart(document.getElementById('hourly-pv-totals-' + per), pvRows);
-        });
-      }
-      /** rows[0] is the total; the others show their share of it. */
-      function renderTotalsChart(svg, rows) {
-        if (!svg) return;
-        svg.parentNode.style.display = rows ? '' : 'none';
-        if (!rows) return;
-        var tot = rows[0].wh || 0;
-        var W = svg.clientWidth || 600, rowH = 26, H = rows.length * rowH;
-        // R: room for the value, and for the Teorica row's "(resa NN%)" too.
-        var hasSuffix = rows.some(function (r) { return r.suffix; });
-        var L = 76, R = hasSuffix ? 150 : 108, pw = Math.max(W - L - R, 10);
-        var max = Math.max.apply(null, rows.map(function (r) { return r.wh; }).concat([1]));
-        svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
-        svg.setAttribute('height', H);
-        while (svg.firstChild) svg.removeChild(svg.firstChild);
-        function el(name, attrs, text) {
-          var e = document.createElementNS(SVGNS, name);
-          for (var k in attrs) e.setAttribute(k, attrs[k]);
-          if (text != null) e.textContent = text;
-          svg.appendChild(e);
-          return e;
-        }
-        rows.forEach(function (r, i) {
-          var cy = i * rowH + rowH / 2, w = r.wh / max * pw;
-          el('text', { x: L - 8, y: cy + 4, 'text-anchor': 'end' }, r.label);
-          el('rect', { x: L, y: cy - 8, width: pw, height: 16, fill: '#f3f4f6', rx: 3 });
-          if (w > 0) el('rect', { x: L, y: cy - 8, width: w, height: 16, fill: r.color, rx: 3 });
-          var pct = (i > 0 && tot > 0 && !r.noPct) ? ' (' + Math.round(r.wh / tot * 100) + '%)' : '';
-          el('text', { x: L + pw + 8, y: cy + 4 }, fmtWh(r.wh) + pct + (r.suffix || ''));
-        });
-      }
-      function renderHourly(ch, d) {
-        var svg = document.getElementById('hourly-' + ch);
-        if (!svg || !d) return;
-        var color = HOURLY_COLORS[ch];
-        var W = svg.clientWidth || 600, H = 220;
-        var L = 52, R = 8, T = 10, B = 24;
-        var pw = W - L - R, ph = H - T - B, slot = pw / 24;
-        var max = Math.max.apply(null, d.today.concat(d.yest, d.teo || [], [100]));
-        // A round axis top: 1, 2 or 5 times a power of ten.
-        var mag = Math.pow(10, Math.floor(Math.log10(max)));
-        var top = [1, 2, 5, 10].map(function (k) { return k * mag; }).filter(function (v) { return v >= max; })[0];
-        var y = function (v) { return T + ph - v / top * ph; };
+/* ---------- Adesso ---------- */
+var ultimo = null, arrivato = 0, fallite = 0;
+var VUOTA = { valori: {}, oggi: {}, unOraFa: null, ieri: null, pressione: {} };
 
-        function el(name, attrs, text) {
-          var e = document.createElementNS(SVGNS, name);
-          for (var k in attrs) e.setAttribute(k, attrs[k]);
-          if (text != null) e.textContent = text;
-          svg.appendChild(e);
-          return e;
-        }
+function piaveStato(v) {
+  /* Stesse soglie della stazione meteo. */
+  return manca(v) ? '--' : v > 100 ? 'In piena' : v <= 17 ? 'Poca acqua' : 'Normale';
+}
+function frase(d, w) {
+  var v = d.valori.ombra;
+  if (manca(v)) return 'La temperatura non è disponibile in questo momento.';
+  var t = w ? w[0] + '. ' : '', u = d.unOraFa && d.unOraFa.ombra, o = d.oggi.ombra;
+  if (!manca(u)) t += v - u > .25 ? "Più caldo di un'ora fa. " : v - u < -.25 ? "Più freddo di un'ora fa. " : 'Temperatura stabile. ';
+  if (o) t += o.min === o.max ? '' : 'Oggi tra ' + n(o.min, 1) + ' e ' + n(o.max, 1) + '\u00a0°C.';
+  return t;
+}
+function disegna() {
+  var muto = Date.now() - arrivato > VECCHIO * 1000;
+  var fermo = !!ultimo && ultimo.ora - ultimo.ts > VECCHIO;
+  var buono = ultimo && !fermo && !muto, d = buono ? ultimo : VUOTA, v = d.valori, w = prev ? tempo(prev.current.weather_code) : null;
+  avvisi(fermo, muto);
+  html($('fuori'), manca(v.ombra) ? '--' : n(v.ombra, 1) + '<span>°C</span>');
+  $('spiega').textContent = ultimo || fallite ? frase(d, w) : 'Aspetto la prima lettura.';
 
-        svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
-        while (svg.firstChild) svg.removeChild(svg.firstChild);
-        for (var g = 0; g <= 4; g++) {
-          var v = top * g / 4, gy = y(v);
-          el('line', { x1: L, x2: W - R, y1: gy, y2: gy, stroke: '#e5e7eb', 'stroke-width': 1 });
-          // Per-hour energy always in Wh (= mean W over that hour); only the
-          // daily totals in the legend switch to kWh.
-          el('text', { x: L - 6, y: gy + 4, 'text-anchor': 'end' }, Math.round(v) + ' Wh');
-        }
-        for (var h = 0; h < 24; h++) {
-          var x = L + h * slot;
-          if (d.yest[h] > 0) {
-            el('rect', { x: x + slot * 0.08, y: y(d.yest[h]), width: slot * 0.84,
-              height: T + ph - y(d.yest[h]), fill: '#d1d5db', rx: 2 });
-          }
-          if (d.today[h] > 0 && h <= d.hour) {
-            // Stacked segments (casa by source), or one bar; the rest of the
-            // total, if the parts fall short, on top in the channel colour.
-            var segs = [], base = 0;
-            (d.parts || []).forEach(function (pt) {
-              var v = Math.min(pt.vals[h], d.today[h] - base);
-              if (v > 0) { segs.push([base, v, pt.color]); base += v; }
-            });
-            if (d.today[h] - base > 0.5 || !segs.length) segs.push([base, d.today[h] - base, color]);
-            segs.forEach(function (sg) {
-              el('rect', { x: x + slot * 0.22, y: y(sg[0] + sg[1]), width: slot * 0.56,
-                height: y(sg[0]) - y(sg[0] + sg[1]), fill: sg[2],
-                opacity: h === d.hour ? 0.55 : 1 });
-            });
-          }
-          if (h % 3 === 0) {
-            el('text', { x: x + slot / 2, y: H - 6, 'text-anchor': 'middle' }, (h < 10 ? '0' : '') + h);
-          }
-          // Full-height hover target carrying both values.
-          var hit = el('rect', { x: x, y: T, width: slot, height: ph, fill: 'transparent' });
-          var t = document.createElementNS(SVGNS, 'title');
-          t.textContent = (h < 10 ? '0' : '') + h + ':00–' + (h < 9 ? '0' : '') + (h + 1) + ':00\n' +
-            'Oggi: ' + (h <= d.hour ? whH(d.today[h]) + (h === d.hour ? ' (in corso)' : '') : '—') +
-            (h <= d.hour ? (d.parts || []).map(function (pt) {
-              return '\n  ' + pt.label + ': ' + whH(pt.vals[h]);
-            }).join('') : '') +
-            '\nIeri: ' + whH(d.yest[h]) +
-            (d.teo ? '\nTeorica: ' + whH(d.teo[h]) : '');
-          hit.appendChild(t);
-        }
-        // Clear-sky theoretical production: a dashed line through the middle
-        // of each hour, drawn over the bars.
-        if (d.teo) {
-          var pts = [];
-          for (var k = 0; k < 24; k++) {
-            if (d.teo[k] > 0 || d.teo[k - 1] > 0 || d.teo[k + 1] > 0) {
-              pts.push((L + (k + 0.5) * slot).toFixed(1) + ',' + y(d.teo[k]).toFixed(1));
-            }
-          }
-          if (pts.length) {
-            el('polyline', { points: pts.join(' '), fill: 'none', stroke: '#f97316',
-              'stroke-width': 2, 'stroke-dasharray': '5 4', 'stroke-linejoin': 'round',
-              'pointer-events': 'none' });
-          }
-        }
-        var sum = function (a) { return a.reduce(function (s, v) { return s + v; }, 0); };
-        var teoEl = document.getElementById('hourly-' + ch + '-teo');
-        if (teoEl && d.teo) teoEl.textContent = fmtWh(sum(d.teo));
-        var tEl = document.getElementById('hourly-' + ch + '-today');
-        var yEl = document.getElementById('hourly-' + ch + '-yest');
-        if (tEl) tEl.textContent = fmtWh(sum(d.today));
-        if (yEl) yEl.textContent = fmtWh(sum(d.yest));
-        (d.parts || []).forEach(function (pt) {
-          var pEl = document.getElementById('hourly-' + pt.key + '-today');
-          if (pEl) pEl.textContent = fmtWh(sum(pt.vals));
-        });
-      }
-      var hourlyData = <?php echo json_encode($p['oraria'] ?? null); ?>;
-      window.pvHourly = hourlyData;   // per la card FV previsto 7 giorni
-      renderAllHourly(hourlyData);
-      window.addEventListener('resize', function () { renderAllHourly(hourlyData); });
+  /* scena: cambiano solo classi e stili, così le animazioni non ripartono */
+  var giorno = prev ? prev.current.is_day : ultimo ? ultimo.giorno : null;
+  var cielo = giorno === null ? '' : (w ? w[2] : 'astro').replace('astro', giorno ? 'sole' : 'notte');
+  if ($('cielo').getAttribute('data-c') !== cielo) $('cielo').setAttribute('data-c', cielo);
+  var vento = prev ? prev.current.wind_speed_10m : null;
+  $('sc-albero').classList.toggle('vento', vento >= 12);
+  $('sc-col').style.transform = 'scaleY(' + (manca(v.ombra) ? 0 : Math.max(.08, Math.min(1, (v.ombra + 15) / 55))) + ')';
+  $('sc-fiume').classList.toggle('via', manca(v.piave));
+  $('sc-acqua').classList.toggle('on', !manca(v.piave));
 
-      function apply(p) {
-        var f = flatten(p, '', {});
-        if (p.oraria) {
-          hourlyData = p.oraria;
-          window.pvHourly = hourlyData;
-        }
+  /* temperature */
+  ['ombra', 'sole'].forEach(function (k, i) {
+    var r = $('temp').children[i], o = d.oggi[k];
+    r.querySelector('b').textContent = gradi(v[k]);
+    r.querySelector('.sub').textContent = o ? 'Oggi tra ' + n(o.min, 1) + ' e ' + n(o.max, 1) : '--';
+  });
+  elenco($('confronto'), [['Fuori ieri a quest\'ora', gradi(d.ieri && d.ieri.ombra)], ["Fuori un'ora fa", gradi(d.unOraFa && d.unOraFa.ombra)]]);
 
-        document.querySelectorAll('[data-live]').forEach(function (el) {
-          var k = el.getAttribute('data-live');
-          if (!(k in f)) return;
-          var next = String(f[k]) + (el.getAttribute('data-suffix') || '');
-          // Compare trimmed: PHP renders some of these with surrounding
-          // newlines, which would otherwise look like a change on every poll.
-          if (el.textContent.trim() === next.trim()) return;
-          el.textContent = next;
-          pulse(el);
-        });
+  /* umidità */
+  var u = v.umidita;
+  $('umid').textContent = manca(u) ? '--' : n(u) + '%';
+  $('arco').style.opacity = u > 0 ? 1 : 0;
+  $('arco').style.strokeDashoffset = 427.26 * (1 - (manca(u) ? 0 : u / 100));
+  $('u-stato').textContent = manca(u) ? '--' : u >= 85 ? 'Aria molto umida' : u >= 65 ? 'Aria umida' : u >= 35 ? 'Aria gradevole' : 'Aria secca';
+  $('u-spiega').textContent = d.oggi.umidita ? 'Oggi tra ' + n(d.oggi.umidita.min) + ' e ' + n(d.oggi.umidita.max) + '%.' + (u >= 85 ? ' Il bucato steso fuori si asciuga poco.' : '') : '';
 
-        document.querySelectorAll('[data-live-html]').forEach(function (el) {
-          var k = el.getAttribute('data-live-html');
-          if (!(k in f) || el.innerHTML.trim() === String(f[k]).trim()) return;
-          el.innerHTML = f[k];
-          pulse(el);
-        });
+  /* Piave */
+  $('p-stato').textContent = piaveStato(v.piave);
+  $('p-val').textContent = con(v.piave, 1, 'm³/s');
+  var po = d.oggi.piave;
+  elenco($('p-dati'), [['Oggi', po && !manca(v.piave) ? 'tra ' + n(po.min, 1) + ' e ' + con(po.max, 1, 'm³/s') : '--'], ["Ieri a quest'ora", con(d.ieri && d.ieri.piave, 1, 'm³/s')]]);
 
-        document.querySelectorAll('[data-live-color]').forEach(function (el) {
-          var k = el.getAttribute('data-live-color');
-          if (!(k in f)) return;
-          // Compared against the last value we applied, not el.style.color: the
-          // browser normalises "#3b82f6" to "rgb(...)", so reading it back would
-          // look like a change on every single poll.
-          var prev = el.__liveColor;
-          el.style.color = f[k];
-          el.__liveColor = f[k];
-          if (prev !== undefined && prev !== f[k]) pulse(el);
-        });
+  /* pressione */
+  var p = d.pressione, t3 = p.treOre;
+  $('pr-testo').textContent = manca(p.mare) ? 'La pressione non è disponibile in questo momento.' : con(p.mare, 0, 'hPa') + (manca(t3) ? '.' :
+    t3 <= -1.5 ? ', in forte calo: il tempo può peggiorare presto.' : t3 <= -.5 ? ', in calo: il tempo tende a peggiorare.' : t3 >= .5 ? ', in salita: il tempo tende a migliorare.' : ', stabile nelle ultime 3 ore.');
 
-        document.querySelectorAll('[data-live-show]').forEach(function (el) {
-          var k = el.getAttribute('data-live-show');
-          if (!(k in f)) return;
-          var v = f[k];
-          var next = (v === '' || v === false || v === null) ? 'none' : '';
-          if (el.style.display === next) return;
-          el.style.display = next;
-          if (next === '') pulse(el);   // blink only when a block appears
-        });
+  /* prossime ore */
+  var i12 = ore(12), h = prev && prev.hourly, g = prev && prev.daily, oggi = iso(adessoTs()), k0 = g ? g.time.map(iso).indexOf(oggi) : -1;
+  var mm = i12.length ? i12.reduce(function (a, i) { return a + (h.precipitation[i] || 0); }, 0) : null;
+  var pr = massimo(i12.map(function (i) { return h.precipitation_probability[i]; }));
+  var ve = massimo(i12.map(function (i) { return h.wind_speed_10m[i]; }));
+  riquadri($('prossime'), [
+    ['Pioggia in 12 ore', con(mm, 1, 'mm'), manca(pr) ? '' : 'probabilità ' + n(pr) + '%', 'previsioni:g-ppiog'],
+    ['Vento in 12 ore', con(ve, 0, 'km/h'), manca(ve) ? '' : ve < 12 ? 'debole' : ve < 30 ? 'moderato' : ve < 50 ? 'forte' : 'molto forte', 'previsioni:g-pvento'],
+    ['Alba', k0 < 0 ? '--' : ora(g.sunrise[k0])], ['Tramonto', k0 < 0 ? '--' : ora(g.sunset[k0])]
+  ]);
+  elenco($('i-tec'), [
+    ['Ultima lettura ricevuta', ultimo ? quando(ultimo.ts, ultimo.ora) : '--'],
+    ['Ultima lettura della pressione', ultimo && ultimo.pressione.ts ? quando(ultimo.pressione.ts, ultimo.ora) : '--'],
+    ['Ultima lettura del fiume', ultimo && ultimo.piaveTs ? quando(ultimo.piaveTs, ultimo.ora) : '--'],
+    ['Previsioni aggiornate', prevTs ? quando(prevTs / 1000, Date.now() / 1000) : '--'],
+    ['Pressione alla stazione', con(p.valore, 1, 'hPa')], ['Pressione al livello del mare', con(p.mare, 1, 'hPa')],
+    ['Aggiornamento', 'ogni 15 secondi'], ['Dati del fiume', 'ARPA Veneto'], ['Previsioni', 'Open-Meteo']
+  ]);
+}
 
-        // The battery's fill bar: a width and a colour rather than text, so it
-        // gets its own two hooks instead of squeezing into data-live.
-        document.querySelectorAll('[data-live-width]').forEach(function (el) {
-          var k = el.getAttribute('data-live-width');
-          if (!(k in f) || el.style.width === f[k]) return;
-          el.style.width = f[k];
-        });
+function avvisi(fermo, muto) {
+  var a = [], st = ['ok', 'In diretta', false], u = ultimo;
+  if (!u && !fallite) st = ['attesa', 'Mi collego…', false];
+  if (fallite > 1 || (fallite && !u)) {
+    st = ['nuvola-no', 'Non collegato', false];
+    a.push(['nuvola-no', 'Non riesco a ricevere i dati', 'Controlla la connessione a internet: riprovo da solo ogni pochi secondi.' + (u && !muto ? ' I numeri qui sotto sono delle ' + ora(u.ora) + '.' : ''), false]);
+  } else if (fermo) {
+    st = ['avviso', 'Dati fermi', true];
+    a.push(['avviso', 'La stazione non manda dati', "L'ultimo dato è arrivato " + quando(u.ts, u.ora) + '. Controlla che la centralina di casa sia accesa e che la connessione funzioni.', true]);
+  } else if (u) {
+    var m = [['ombra', "all'ombra"], ['sole', 'al sole']].filter(function (x) { return manca(u.valori[x[0]]); }).map(function (x) { return x[1]; });
+    if (m.length) {
+      st = ['avviso', 'Dati parziali', true];
+      a.push(['avviso', m.length > 1 ? 'Alcuni termometri non rispondono' : 'Il termometro ' + m[0] + ' non risponde', (m.length > 1 ? 'Mancano quelli ' + m.join(', ') + '. ' : '') + 'Controlla che la batteria del sensore sia carica.', true]);
+    }
+    if (!manca(u.valori.ombra) && u.valori.ombra <= 1) a.push(['info', 'Possibile ghiaccio', 'Fuori ci sono ' + gradi(u.valori.ombra) + ': attenzione su strade, scale e vialetti.', false]);
+    if (u.valori.piave > 100) a.push(['info', 'Il Piave è in piena', 'Portata di ' + con(u.valori.piave, 0, 'm³/s') + ': stai lontano dalle rive e segui gli avvisi del Comune.', false]);
+  }
+  html($('avvisi'), a.map(function (x) { return '<div class="avviso' + (x[3] ? ' guasto' : '') + '">' + icona(x[0]) + '<div><b>' + x[1] + '</b>' + x[2] + '</div></div>'; }).join(''));
+  html($('stato'), icona(st[0]) + '<span>' + st[1] + '</span>');
+  $('stato').classList.toggle('guasto', st[2]);
+}
 
-        document.querySelectorAll('[data-live-bg]').forEach(function (el) {
-          var k = el.getAttribute('data-live-bg');
-          if (!(k in f)) return;
-          // Same reason as data-live-color: the browser rewrites the value it
-          // stores, so the comparison is against what we last set.
-          if (el.__liveBg === f[k]) return;
-          el.style.background = f[k];
-          el.__liveBg = f[k];
-        });
-
-        // Amber when a spread goes out of range: a class, not a colour, so
-        // the threshold stays in PHP with the value it judges.
-        document.querySelectorAll('[data-live-warn]').forEach(function (el) {
-          var k = el.getAttribute('data-live-warn');
-          if (!(k in f)) return;
-          el.classList.toggle('warn', !!f[k]);
-        });
-
-        document.querySelectorAll('[data-live-href]').forEach(function (el) {
-          var k = el.getAttribute('data-live-href');
-          if (k in f) el.setAttribute('href', f[k]);
-        });
-
-        document.querySelectorAll('[data-live-trendclass]').forEach(function (el) {
-          var k = el.getAttribute('data-live-trendclass');
-          if (!(k in f)) return;
-          el.classList.remove('trend-up', 'trend-down');
-          if (f[k]) el.classList.add(f[k]);
-        });
-
-        // Icon swaps: only the variant matching the current state stays visible.
-        document.querySelectorAll('[data-fc-icon]').forEach(function (el) {
-          el.style.display = (el.getAttribute('data-fc-icon') === p.pres.icon) ? '' : 'none';
-        });
-        var piaveIcon = (p.piave.status === 'dry') ? 'dry' : 'wet';
-        document.querySelectorAll('[data-piave-icon]').forEach(function (el) {
-          el.style.display = (el.getAttribute('data-piave-icon') === piaveIcon) ? '' : 'none';
-        });
-
-        // Card-level state classes.
-        [['tempSole', p.tempSole.freezing], ['tempOmbra', p.tempOmbra.freezing],
-        ['tempInterno', p.tempInterno.freezing]].forEach(function (pair) {
-          var c = card(pair[0]);
-          if (c) c.classList.toggle('freezing', !!pair[1]);
-        });
-        if (card('pv')) {
-          card('pv').classList.toggle('night-mode', !!p.pv.night);
-          // Hidden while production is exactly 0; a missing / non-numeric
-          // value keeps it visible, so a dead meter still shows its "--".
-          var pvZero = String(p.pv.val).trim() !== '' && Number(p.pv.val) === 0;
-          card('pv').style.display = pvZero ? 'none' : '';
-          // Carichi consigliati says nothing useful without production either.
-          if (card('carichi')) card('carichi').style.display = pvZero ? 'none' : '';
-        }
-        if (card('piave')) card('piave').classList.toggle('river-dry', p.piave.status === 'dry');
-        if (card('grid')) card('grid').classList.toggle('exporting', !!p.grid.exporting);
-        if (card('prelievo')) card('prelievo').classList.toggle('drawing', !!p.prelievo.drawing);
-        if (card('batteria') && p.batteria) {
-          card('batteria').classList.toggle('discharging', !!p.batteria.discharging);
-        }
-
-        // Last, after data-live-show: a chart that just appeared has its width.
-        renderAllHourly(hourlyData);
-      }
-
-      function schedule(ms) {
-        setTimeout(function () { if (!document.hidden) poll(); }, ms);
-      }
-
-      function poll() {
-        if (inFlight) return;
-        inFlight = true;
-
-        // The server holds the request; abort a little past its own deadline so
-        // a dead proxy can never leave us hanging forever.
-        var ctrl = ('AbortController' in window) ? new AbortController() : null;
-        var killer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 45000);
-        var started = Date.now();
-
-        // The first request asks the server not to hold: it answers at once,
-        // which stamps the "Aggiornato" clock straight away instead of leaving
-        // a dash on screen for the length of the first hold. Every request
-        // after it long-polls normally.
-        var wasFirst = firstPoll;
-        firstPoll = false;
-
-        fetch('live.php?rev=' + rev + (wasFirst ? '&wait=0' : ''), {
-          cache: 'no-store',
-          signal: ctrl ? ctrl.signal : undefined
-        })
-          .then(function (r) {
-            if (!r.ok) throw new Error('HTTP ' + r.status);
-            return r.json();
-          })
-          .then(function (data) {
-            backoff = 0;
-            // A "nothing new" answer is still a completed round trip, so it
-            // counts: this clock doubles as the proof the link is alive.
-            markUpdated();
-            var changed = false;
-            if (data && !data.nochange && typeof data.rev === 'number') {
-              changed = true;
-              // The two meter cards only exist in the markup when the Shelly is
-              // reporting; if that flips, the layout itself has to change.
-              if (!!data.emAvailable !== emAvailable) { location.reload(); return; }
-              // Same for the battery card: it is in the markup only while the
-              // battery reports, so its arrival or departure is a layout change.
-              if (!!data.battAvailable !== battAvailable) { location.reload(); return; }
-              rev = data.rev;
-              apply(data);
-            }
-            // Reconnect at once: normally the server just held the request for
-            // its full window. Only an immediate "nothing new" means the hold
-            // is not working (disabled, or a proxy buffering us), and then we
-            // degrade to a plain 5 s poll rather than spinning.
-            schedule((!changed && !wasFirst && Date.now() - started < 2000) ? 5000 : 0);
-          })
-          .catch(function () {
-            markStale();
-            backoff = Math.min(backoff ? backoff * 2 : 5000, 60000);
-            schedule(backoff);
-          })
-          .then(function () {
-            clearTimeout(killer);
-            inFlight = false;
-          });
-      }
-
-      // A hidden tab holds a PHP worker for nothing: stop, and catch up on return.
-      document.addEventListener('visibilitychange', function () {
-        if (!document.hidden) poll();
+/* ---------- Grafici ---------- */
+function scala(lo, hi, passoMin) {
+  if (!(hi > lo)) { hi = lo + 1; }
+  var g = Math.pow(10, Math.floor(Math.log10((hi - lo) / 4))), giu, su;
+  var p = [1, 2, 2.5, 5, 10, 20].map(function (x) { return Math.max(x * g, passoMin || 0); }).filter(function (x) {
+    giu = Math.floor(lo / x + 1e-9); su = Math.ceil(hi / x - 1e-9); return su - giu <= 5;
+  })[0];
+  giu = Math.floor(lo / p + 1e-9); su = Math.ceil(hi / p - 1e-9); if (su === giu) su++;
+  var t = []; for (var i = giu; i <= su; i++) t.push(i * p);
+  var dec = 0; while (dec < 3 && Math.abs(p * Math.pow(10, dec) - Math.round(p * Math.pow(10, dec))) > 1e-6) dec++;
+  return { t: t, min: giu * p, max: su * p, dec: dec };
+}
+var tutti = [];
+/* o: tipo 'barre'|'linee'|'banda' (righe v: [massima, media, minima]), serie [{nome, colore}], righe [{t, v: []}], unita, valore(v), titolo(i), tacche(W), extra(i), min, max, vuoto, descr */
+function Grafico(id) {
+  var box = $(id), g = { o: null }, sel = -1, geo = null, largo = 0;
+  function costruisci() {
+    var o = g.o; if (!o || !box.offsetWidth) return;
+    sel = -1;
+    if (!o.righe.some(function (r) { return r.v.some(function (v) { return !manca(v); }); })) {
+      box.innerHTML = '<div class="vuoto">' + o.vuoto + '</div>'; return;
+    }
+    var W = box.clientWidth, H = 220, L = 40, R = 8, T = 18, B = 24, pw = W - L - R, ph = H - T - B;
+    var tutte = []; o.righe.forEach(function (r) { r.v.forEach(function (v) { if (!manca(v)) tutte.push(v); }); });
+    var lo = o.tipo === 'barre' ? 0 : manca(o.min) ? Math.min.apply(null, tutte) : o.min;
+    var hi = Math.max(manca(o.max) ? Math.max.apply(null, tutte) : o.max, o.minimo || -Infinity);
+    var sc = scala(lo, hi, o.passoMin);
+    var y = function (v) { return T + ph - (v - sc.min) / (sc.max - sc.min) * ph; }, s = '', xs;
+    sc.t.forEach(function (t) {
+      s += '<path class="g-linea" d="M' + L + ' ' + y(t).toFixed(1) + 'H' + (W - R) + '"/><text x="' + (L - 6) + '" y="' + (y(t) + 4).toFixed(1) + '" text-anchor="end">' + n(t, sc.dec) + '</text>';
+    });
+    s += '<text x="' + (L - 6) + '" y="8" text-anchor="end">' + o.unita + '</text>';
+    if (o.tipo !== 'linee') {
+      var passo = pw / o.righe.length, bw = Math.min(24, Math.max(3, passo - Math.max(2, passo * .25)));
+      xs = o.righe.map(function (r, i) { return L + passo * (i + .5); });
+      if (o.tipo === 'banda') o.righe.forEach(function (r, i) {
+        if (manca(r.v[0])) return;
+        var a = y(r.v[0]), h = Math.max(4, y(r.v[2]) - a), m = y(r.v[1]);
+        s += '<rect x="' + (xs[i] - bw / 2).toFixed(1) + '" y="' + a.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + h.toFixed(1) + '" rx="' + Math.min(4, bw / 2).toFixed(1) + '" fill="' + o.serie[0].colore + '"/>' +
+          '<path d="M' + (xs[i] - bw / 2).toFixed(1) + ' ' + m.toFixed(1) + 'h' + bw.toFixed(1) + '" stroke="var(--card)" stroke-width="2"/>';
       });
-
-      poll();
-    })();
-  </script>
-
-  <script>
-    /**
-     * Rain nowcast (Open-Meteo, no key, no quota registration).
-     *
-     * This is the one card whose numbers do NOT come from our own snapshot:
-     * the browser talks to api.open-meteo.com directly, so a failure here can
-     * never hold up a PHP worker or delay the rest of the dashboard.
-     *
-     * The columns are the model's OWN 15-minute buckets (mm fallen in each),
-     * not round-number horizons: 15 minutes is the finest grid Open-Meteo
-     * publishes for Central Europe (ICON-D2 / AROME), so anything labelled
-     * "5 minuti" would only be that same bucket wearing a nicer label. Each
-     * bucket is shown as mm/h, with the probability read from the hourly
-     * series -- the only resolution at which Open-Meteo exposes it.
-     *
-     * Asking for minutely_15 makes Open-Meteo's best_match serve the WHOLE
-     * request from ICON-D2, while previsioni.php (hourly only) gets its own
-     * blend -- and the two can differ by tens of mm/h. So "is it raining" and
-     * the 12-hour chart come from a second, hourly-only request that matches
-     * previsioni.php; the 15-minute series is used only for the dry 90' view.
-     */
-    (function () {
-      var LAT = 46.0186, LON = 11.9931;   // Cesana di Lentiai (BL), 264 m slm
-      var SLOTS = 6;                      // current bucket + the next 90 minutes
-      var REFRESH_MS = 10 * 60 * 1000;
-
-      /* Impianto (PV_* in instant_lib.php): Open-Meteo vuole l'azimut con
-       * 0 = sud, -90 = est, come PV_AZIMUTH. `loads` sono i carichi della
-       * card Carichi consigliati con l'avanzo FV che serve per il verde;
-       * `baseW` e' il consumo casa di fondo che la previsione sottrae al FV:
-       * la mediana delle ore 8-18 di ieri (le ore con un elettrodomestico
-       * acceso non la spostano), 250 W se manca. `learn` e' il rendimento
-       * imparato per ora locale (pv_learn_lib.php), null finche' il cron non
-       * ha girato: allora vale PV_PR per tutte le ore. */
-      <?php
-        $pvBase = 250;
-        $yCasa = array_slice($p['oraria']['casa']['yest'] ?? [], 8, 11);
-        $yCasa = array_values(array_filter($yCasa, static fn($v) => $v > 0));
-        if (count($yCasa) >= 5) {
-          sort($yCasa);
-          $pvBase = (int) round($yCasa[intdiv(count($yCasa), 2)]);
-        }
-      ?>
-      var PV = <?php echo json_encode([
-        'kwp' => PV_KWP, 'tilt' => PV_TILT, 'azimuth' => PV_AZIMUTH, 'pr' => PV_PR,
-        'baseW' => $pvBase, 'loads' => CARICHI, 'learn' => pvLearnModel(),
-      ]); ?>;
-
-      /** Rendimento per l'ora che inizia a `ms`: quello imparato per
-       * quell'ora locale, poi quello di tutte le ore, poi PV_PR. */
-      function prAt(ms) {
-        var L = PV.learn;
-        if (!L) return PV.pr;
-        var v = L.prHour[new Date(ms).getHours()];
-        return (typeof v === 'number') ? v : L.prAll;
-      }
-
-      var URL = 'https://api.open-meteo.com/v1/forecast'
-        + '?latitude=' + LAT + '&longitude=' + LON
-        + '&minutely_15=precipitation'
-        + '&hourly=precipitation_probability'
-        + '&forecast_days=2&timezone=UTC';
-
-      // Same model selection as previsioni.php: no minutely_15 in this one.
-      var URL_H = 'https://api.open-meteo.com/v1/forecast'
-        + '?latitude=' + LAT + '&longitude=' + LON
-        + '&hourly=precipitation,precipitation_probability,cloud_cover,global_tilted_irradiance'
-        + '&tilt=' + PV.tilt + '&azimuth=' + PV.azimuth
-        + '&current=weather_code,is_day,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility'
-        // 8 e non 7: sono giorni UTC, e tra mezzanotte e le 2 locali il primo
-        // e' ancora ieri (card FV previsto 7 giorni).
-        + '&forecast_days=8&timezone=UTC';
-
-      // Prossimi giorni (solo telefono): giorni locali, oggi + 6.
-      var URL_D = 'https://api.open-meteo.com/v1/forecast'
-        + '?latitude=' + LAT + '&longitude=' + LON
-        + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max'
-        + '&forecast_days=7&timezone=Europe%2FRome';
-
-      var rowEl = document.getElementById('rain-row');
-      var summaryEl = document.getElementById('rain-summary');
-      var totalEl = document.getElementById('rain-total');
-      var nextEl = document.getElementById('rain-next');
-      var nextTextEl = document.getElementById('rain-next-text');
-      var valueEl = document.getElementById('rain-value');
-      var chartEl = document.getElementById('rain-chart');
-      var barsEl = document.getElementById('rain-bars');
-      var hoursEl = document.getElementById('rain-hours');
-      var captionEl = document.getElementById('rain-chart-caption');
-      var CHART_HOURS = 12;
-      var rainCard = document.querySelector('[data-card="rain"]');
-      function rainZero(on) { if (rainCard) rainCard.classList.toggle('rain-zero', !!on); }
-
-      /** Open-Meteo timestamps come back as "2026-08-29T14:30" in UTC. */
-      function ts(s) { return Date.parse(s + ':00Z'); }
-
-      /** Index of the entry whose slot of `stepMin` minutes contains `t`. */
-      function slotIndex(times, t, stepMin) {
-        var span = stepMin * 60000;
-        for (var i = 0; i < times.length; i++) {
-          var start = ts(times[i]);
-          if (t >= start && t < start + span) return i;
-        }
-        return -1;
-      }
-
-      function num(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
-
-      /** mm/h -> the wording a person would use looking out of the window. */
-      function describe(mmh) {
-        if (mmh < 0.1) return ['Asciutto', 'var(--text-muted)'];
-        if (mmh < 1) return ['Pioviggine', 'var(--accent-teal)'];
-        if (mmh < 4) return ['Pioggia debole', 'var(--accent-blue)'];
-        if (mmh < 10) return ['Pioggia', 'var(--accent-blue)'];
-        return ['Rovescio', 'var(--accent-red)'];
-      }
-
-      function fmt(mmh) {
-        if (mmh === null) return '—';
-        if (mmh < 0.1) return '0';
-        return mmh < 10 ? mmh.toFixed(1) : Math.round(mmh).toString();
-      }
-
-      function fail(msg) {
-        rainZero(false);   // "non disponibile" is worth seeing
-        summaryEl.textContent = msg;
-        summaryEl.style.color = 'var(--text-muted)';
-        totalEl.textContent = '—';
-        chartEl.style.display = 'none';
-        valueEl.style.display = '';
-        rowEl.style.display = '';
-      }
-
-      /**
-       * Index of the hourly entry covering `t`. Hourly precipitation is the
-       * sum of the PRECEDING hour, so the 08:00 entry is 07:00-08:00.
-       */
-      function hourIndex(times, t) {
-        for (var i = 0; i < times.length; i++) {
-          var end = ts(times[i]);
-          if (t < end && t >= end - 3600000) return i;
-        }
-        return -1;
-      }
-
-      /** Twelve hourly bars from the hour in progress (hourly-only series). */
-      function renderChart(hTimes, hPrec, c) {
-        var bars = [], peak = 0, sum = 0;
-        for (var h = 0; h < CHART_HOURS && c + h < hTimes.length; h++) {
-          var mm = num(hPrec[c + h]);
-          bars.push({ start: ts(hTimes[c + h]) - 3600000, mmh: mm });
-          if (mm !== null) { sum += mm; if (mm > peak) peak = mm; }
-        }
-
-        // At least 2 mm/h full scale, so a drizzle does not look like a storm.
-        var scale = Math.max(peak, 2);
-        var barsHtml = '', hoursHtml = '';
-        for (var b = 0; b < bars.length; b++) {
-          var x = bars[b];
-          var pct = x.mmh === null ? 0 : Math.max(x.mmh >= 0.1 ? 6 : 0, x.mmh / scale * 100);
-          var color = x.mmh !== null && x.mmh >= 0.1 ? describe(x.mmh)[1] : 'var(--text-muted)';
-          var hhmm = function (t) {
-            return new Date(t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit', hour12: false });
-          };
-          var from = hhmm(x.start), to = hhmm(x.start + 3600000);
-          barsHtml += '<div class="rain-bar" style="height:' + pct.toFixed(0) + '%;background:' + color
-            + '" title="' + from + '–' + to + ' · ' + fmt(x.mmh) + ' mm"></div>';
-          // Labelled with the START of its hour, so the first column is the
-          // hour we are in (previsioni.php shifts its rain bars to match).
-          // The hour in progress is in bold.
-          hoursHtml += '<span' + (b === 0 ? ' style="font-weight:700;color:var(--text-muted)"' : '') + '>'
-            + from.slice(0, 2) + '</span>';
-        }
-        barsEl.innerHTML = barsHtml;
-        hoursEl.innerHTML = hoursHtml;
-        captionEl.textContent = (sum < 0.05 ? '0' : sum.toFixed(1)) + ' mm in ' + bars.length
-          + ' h · max ' + fmt(peak) + ' mm/h';
-      }
-
-      /**
-       * Rain in the hour in progress or any of the next 12, according to the
-       * hourly series: the 90' total and the 15' row say little then (and
-       * come from a model that may disagree), so show the 12 hours instead.
-       * Returns true when it took over the card.
-       */
-      function renderRaining(hourly, now) {
-        var hTimes = hourly && hourly.hourly && hourly.hourly.time;
-        var hPrec = hourly && hourly.hourly && hourly.hourly.precipitation;
-        if (!hTimes || !hPrec) return false;
-        var c = hourIndex(hTimes, now);
-        if (c < 0) return false;
-
-        // First wet hour of the twelve, and the wettest one.
-        var first = -1, peakIdx = -1, peak = 0;
-        for (var h = 0; h < CHART_HOURS && c + h < hTimes.length; h++) {
-          var mm = num(hPrec[c + h]);
-          if (mm === null || mm < 0.1) continue;
-          if (first < 0) first = h;
-          if (mm > peak) { peak = mm; peakIdx = c + h; }
-        }
-        if (first < 0) return false;
-
-        renderChart(hTimes, hPrec, c);
-        valueEl.style.display = 'none';
-        rowEl.style.display = 'none';
-        chartEl.style.display = '';
-
-        // Raining now: describe this hour. Not yet: describe the wettest one.
-        var at = first === 0 ? c : peakIdx;
-        var prob = num((hourly.hourly.precipitation_probability || [])[at]);
-        var d = describe(num(hPrec[at]));
-        summaryEl.textContent = d[0] + (prob !== null ? ' · ' + Math.round(prob) + '%' : '');
-        summaryEl.style.color = d[1];
-
-        if (first === 0) {
-          nextTextEl.textContent = 'in corso';
-        } else {
-          var startAt = ts(hTimes[c + first]) - 3600000;
-          var mins = Math.max(0, Math.round((startAt - now) / 60000));
-          nextTextEl.textContent = 'inizio ' + (mins < 60 ? 'tra ~' + mins + ' min' :
-            'verso le ' + new Date(startAt).toLocaleTimeString('it-IT',
-              { hour: '2-digit', minute: '2-digit', hour12: false }));
-        }
-        nextEl.style.display = '';
-        return true;
-      }
-
-      function render(data, hourly) {
-        var mTimes = data && data.minutely_15 && data.minutely_15.time;
-        var mPrec = data && data.minutely_15 && data.minutely_15.precipitation;
-
-        var now = Date.now();
-        if (renderRaining(hourly, now)) { rainZero(false); return; }
-
-        chartEl.style.display = 'none';
-        valueEl.style.display = '';
-        rowEl.style.display = '';
-        if (!mTimes || !mPrec) { fail('Previsione non disponibile'); return; }
-
-        var hTimes = (data.hourly && data.hourly.time) || [];
-        var hProb = (data.hourly && data.hourly.precipitation_probability) || [];
-
-        var maxMmh = 0, total = 0, maxProb = null, firstWet = null;
-
-        // The bucket we are inside right now; the row walks forward from it.
-        var base = slotIndex(mTimes, now, 15);
-        if (base < 0) { fail('Previsione non disponibile'); return; }
-
-        for (var k = 0; k < SLOTS; k++) {
-          var i = base + k;
-          var start = i < mTimes.length ? ts(mTimes[i]) : null;
-          var mm = start === null ? null : num(mPrec[i]);
-          var mmh = mm === null ? null : mm * 4;
-
-          var j = start === null ? -1 : slotIndex(hTimes, start, 60);
-          var prob = j >= 0 ? num(hProb[j]) : null;
-
-          var whenEl = document.querySelector('[data-rain-when="' + k + '"]');
-          var valEl = document.querySelector('[data-rain="' + k + '"]');
-          var probEl = document.querySelector('[data-rain-prob="' + k + '"]');
-
-          if (whenEl) {
-            // The first column is the quarter-hour in progress, so it gets the
-            // word rather than a clock time that is already partly in the past.
-            whenEl.textContent = start === null ? '—' : (k === 0 ? 'ora' :
-              new Date(start).toLocaleTimeString('it-IT',
-                { hour: '2-digit', minute: '2-digit', hour12: false }));
-          }
-          if (valEl) {
-            valEl.textContent = fmt(mmh);
-            valEl.style.color = (mmh !== null && mmh >= 0.1) ? describe(mmh)[1] : 'var(--text-muted)';
-          }
-          if (probEl) probEl.textContent = prob === null ? '' : Math.round(prob) + '%';
-
-          if (mmh !== null && mmh > maxMmh) maxMmh = mmh;
-          if (prob !== null && (maxProb === null || prob > maxProb)) maxProb = prob;
-          if (mm !== null) {
-            total += mm;
-            if (firstWet === null && mm >= 0.05) firstWet = start;
-          }
-        }
-
-        totalEl.textContent = total < 0.05 ? '0' : total.toFixed(1);
-        rainZero(total < 0.05 && firstWet === null);
-
-        var d = describe(maxMmh);
-        summaryEl.textContent = d[0] + (maxProb !== null ? ' · ' + Math.round(maxProb) + '%' : '');
-        summaryEl.style.color = d[1];
-
-        if (firstWet !== null) {
-          var mins = Math.max(0, Math.round((firstWet - now) / 60000));
-          nextTextEl.textContent = mins <= 0 ? 'in corso' : 'inizio tra ~' + mins + ' min';
-          nextEl.style.display = '';
-        } else {
-          nextEl.style.display = 'none';
-        }
-      }
-
-      /** WMO weather codes -> glyph + wording, same table as previsioni.php. */
-      var WMO = {
-        0: ['☀️', 'Sereno'], 1: ['🌤️', 'Poco nuvoloso'], 2: ['⛅', 'Parz. nuvoloso'],
-        3: ['☁️', 'Coperto'], 45: ['🌫️', 'Nebbia'], 48: ['🌫️', 'Nebbia gelata'],
-        51: ['🌧️', 'Pioviggine'], 53: ['🌧️', 'Pioviggine'], 55: ['🌧️', 'Pioviggine forte'],
-        56: ['🌨️', 'Pioviggine gelata'], 57: ['🌨️', 'Pioviggine gelata'],
-        61: ['🌧️', 'Pioggia debole'], 63: ['🌧️', 'Pioggia'], 65: ['🌧️', 'Pioggia forte'],
-        66: ['🌨️', 'Pioggia gelata'], 67: ['🌨️', 'Pioggia gelata'],
-        71: ['❄️', 'Neve debole'], 73: ['❄️', 'Neve'], 75: ['❄️', 'Neve forte'],
-        77: ['❄️', 'Granuli di neve'], 80: ['🌦️', 'Rovesci'], 81: ['🌦️', 'Rovesci'],
-        82: ['⛈️', 'Rovesci forti'], 85: ['🌨️', 'Rovesci di neve'], 86: ['🌨️', 'Rovesci di neve'],
-        95: ['⛈️', 'Temporale'], 96: ['⛈️', 'Temporale e grandine'], 99: ['⛈️', 'Temporale e grandine']
-      };
-      // After dark the sun glyphs would be wrong: clear / mostly clear get the moon.
-      var WMO_NIGHT = { 0: '🌙', 1: '🌙', 2: '☁️' };
-
-      /** Cloud cover % -> wording (okta-style bands). */
-      function describeCloud(pct) {
-        if (pct < 13) return 'sereno';
-        if (pct < 38) return 'poco nuvoloso';
-        if (pct < 63) return 'parz. nuvoloso';
-        if (pct < 88) return 'nuvoloso';
-        return 'coperto';
-      }
-
-      function setText(id, s) { var e = document.getElementById(id); if (e) e.textContent = s; }
-
-      /**
-       * "Cielo" card, from the hourly-only request (same blend as
-       * previsioni.php): the model's `current` weather code and cloud cover,
-       * split by altitude, plus the mean hourly cover of the next 12 hours
-       * (hourly cloud_cover is an instant, read from the next hour onward).
-       * This is the model's sky, not an observation: there is no sky sensor.
-       */
-      function renderSky(hourly) {
-        var cur = hourly && hourly.current;
-        var code = cur ? num(cur.weather_code) : null;
-        var cover = cur ? num(cur.cloud_cover) : null;
-        if (code === null && cover === null) {
-          setText('sky-text', '—');
-          setText('sky-sub', 'Dati non disponibili');
-          return;
-        }
-
-        var w = code !== null && WMO[code] ? WMO[code] : ['❓', '—'];
-        var glyph = (cur.is_day === 0 && WMO_NIGHT[code]) ? WMO_NIGHT[code] : w[0];
-        setText('sky-icon', glyph);
-        setText('sky-text', w[1]);
-        setText('sky-sub', cur.is_day === 0 ? 'Notte' : 'Giorno');
-
-        setText('sky-cloud', cover === null ? '—' : Math.round(cover) + '%');
-
-        var parts = [];
-        [['basse', 'cloud_cover_low'], ['medie', 'cloud_cover_mid'], ['alte', 'cloud_cover_high']]
-          .forEach(function (p) {
-            var v = num(cur[p[1]]);
-            if (v !== null) parts.push(p[0] + ' ' + Math.round(v) + '%');
-          });
-        setText('sky-layers', parts.length ? 'Nuvole ' + parts.join(' · ') : '');
-
-        var avg = null;
-        var hTimes = hourly.hourly && hourly.hourly.time;
-        var hCloud = hourly.hourly && hourly.hourly.cloud_cover;
-        if (hTimes && hCloud) {
-          var c = slotIndex(hTimes, Date.now(), 60), sum = 0, n = 0;
-          for (var h = 1; c >= 0 && h <= CHART_HOURS && c + h < hTimes.length; h++) {
-            var v = num(hCloud[c + h]);
-            if (v !== null) { sum += v; n++; }
-          }
-          if (n) avg = sum / n;
-        }
-        setText('sky-cloud12', avg === null ? '—' : Math.round(avg) + '% ' + describeCloud(avg));
-
-        var vis = num(cur.visibility);   // metres
-        setText('sky-vis', vis === null ? '—' :
-          (vis >= 10000 ? Math.round(vis / 1000) + ' km' : (vis / 1000).toFixed(1) + ' km'));
-      }
-
-      /**
-       * "Prossimi giorni": da domani, sei colonne con giorno, icona WMO,
-       * max/min e la probabilita' di pioggia quando arriva al 30 %. Nessun
-       * dato: la card resta nascosta (days-empty), non mostra trattini.
-       */
-      function renderDays(daily) {
-        var cardEl = document.querySelector('[data-card="days"]');
-        var row = document.getElementById('days-row');
-        var d = daily && daily.daily;
-        if (!cardEl || !row || !d || !d.time) { if (cardEl) cardEl.classList.add('days-empty'); return; }
-        var html = '';
-        for (var i = 1; i < d.time.length && i <= 6; i++) {
-          var parts = d.time[i].split('-');   // "2026-12-15", local day
-          var date = new Date(+parts[0], +parts[1] - 1, +parts[2]);
-          var name = date.toLocaleDateString('it-IT', { weekday: 'short' }).replace('.', '');
-          var code = num((d.weather_code || [])[i]);
-          var w = code !== null && WMO[code] ? WMO[code] : ['❓', '—'];
-          var tMax = num((d.temperature_2m_max || [])[i]);
-          var tMin = num((d.temperature_2m_min || [])[i]);
-          var pr = num((d.precipitation_probability_max || [])[i]);
-          html += '<div class="day" title="' + date.toLocaleDateString('it-IT',
-              { weekday: 'long', day: 'numeric', month: 'long' }) + ' · ' + w[1] + '">'
-            + '<span class="day-name">' + name + '</span>'
-            + '<span class="day-icon">' + w[0] + '</span>'
-            + '<span class="day-temp"><span class="max">' + (tMax === null ? '—' : Math.round(tMax) + '°')
-            + '</span> <span class="min">' + (tMin === null ? '—' : Math.round(tMin) + '°') + '</span></span>'
-            + '<span class="day-rain">' + (pr !== null && pr >= 30 ? '💧' + Math.round(pr) + '%' : '') + '</span>'
-            + '</div>';
-        }
-        row.innerHTML = html;
-        cardEl.classList.toggle('days-empty', html === '');
-      }
-
-      function hh(ms) { var d = new Date(ms); return (d.getHours() < 10 ? '0' : '') + d.getHours(); }
-
-      function fmtPvW(w) { return w >= 1000 ? (w / 1000).toFixed(1) + ' kW' : Math.round(w) + ' W'; }
-
-      /**
-       * Irraggiamento previsto (global_tilted_irradiance: W/m² sul piano dei
-       * moduli, media dell'ora PRECEDENTE il timestamp, come la pioggia) e il
-       * FV che ne viene, GTI x kWp x PR. Orizzonte: le ore che restano oggi;
-       * se il sole utile di oggi e' finito, domani. Da qui anche l'ora
-       * migliore per ogni carico: la prima finestra in cui FV previsto meno il
-       * consumo di fondo arriva alla soglia del verde della card Carichi.
-       */
-      function renderSolar(hourly) {
-        var h = hourly && hourly.hourly;
-        var times = h && h.time, gti = h && h.global_tilted_irradiance;
-        var bestEl = document.getElementById('carichi-best');
-        if (!times || !gti) {
-          setText('sky-irr', '—'); setText('sky-irr-peak', '—'); setText('sky-pv', '—');
-          if (bestEl) bestEl.style.display = 'none';
-          return;
-        }
-        var now = Date.now();
-        var slots = [];
-        for (var i = 0; i < times.length; i++) {
-          var g = num(gti[i]);
-          var end = ts(times[i]);
-          if (g === null || end <= now) continue;   // ore gia' finite
-          var start = end - 3600000;
-          slots.push({ start: start, gti: g, pvW: g * PV.kwp * prAt(start),
-                       // dell'ora in corso conta solo il pezzo che manca
-                       frac: start < now ? (end - now) / 3600000 : 1 });
-        }
-        var cur = (slots.length && slots[0].start <= now) ? slots[0] : null;
-        setText('sky-irr', cur ? Math.round(cur.gti) + ' W/m²' : '—');
-
-        // Oggi, oppure domani se oggi non resta un'ora con almeno 100 W di FV.
-        var today = new Date(now).toDateString();
-        var tomorrow = new Date(now + 86400000).toDateString();
-        function onDay(d) {
-          return slots.filter(function (s) { return new Date(s.start).toDateString() === d; });
-        }
-        var day = 'oggi', hz = onDay(today);
-        if (!hz.some(function (s) { return s.pvW >= 100; })) { day = 'domani'; hz = onDay(tomorrow); }
-
-        var peak = null, wh = 0;
-        hz.forEach(function (s) {
-          if (!peak || s.gti > peak.gti) peak = s;
-          wh += s.pvW * s.frac;
+      else o.righe.forEach(function (r, i) {
+        var base = 0, x = xs[i] - bw / 2;
+        var vis = r.v.map(function (v, k) { return [v || 0, k]; }).filter(function (a) { return a[0] / sc.max * ph >= .6; });
+        vis.forEach(function (a, k) {
+          var y0 = y(base), y1 = y(base + a[0]);
+          base += a[0];
+          if (k) y0 -= Math.min(2, (y0 - y1) / 2);   /* 2 px di stacco tra i segmenti */
+          var q = k === vis.length - 1 ? Math.min(4, bw / 2, y0 - y1) : 0, Q = q.toFixed(1);
+          s += '<path fill="' + o.serie[a[1]].colore + '" d="M' + x.toFixed(1) + ' ' + y0.toFixed(1) + 'V' + (y1 + q).toFixed(1) +
+            (q ? 'q0 -' + Q + ' ' + Q + ' -' + Q : '') + 'h' + (bw - 2 * q).toFixed(1) +
+            (q ? 'q' + Q + ' 0 ' + Q + ' ' + Q : '') + 'V' + y0.toFixed(1) + 'z"/>';
         });
-        setText('sky-irr-peak-label', 'Picco ' + day);
-        setText('sky-irr-peak', peak && peak.gti >= 1 ? Math.round(peak.gti) + ' W/m² · ' + hh(peak.start) : '—');
-        setText('sky-pv-label', day === 'oggi' ? 'FV resto oggi' : 'FV domani');
-        setText('sky-pv', hz.length ? (wh / 1000).toFixed(1) + ' kWh' : '—');
-        var L = PV.learn;
-        setText('sky-pr', L && L.giorni
-          ? 'Rendimento appreso ' + Math.round(L.prAll * 100) + '% (' + L.giorni + ' gg)'
-            + (L.err !== null && L.giorniErr ? ' · errore medio ±' + Math.round(L.err * 100) + '% su ' + L.giorniErr + ' gg' : '')
-          : 'Rendimento ' + Math.round(PV.pr * 100) + '% (fisso, ancora da imparare)');
-
-        if (!bestEl) return;   // card Carichi solo con la batteria in linea
-        var names = Object.keys(PV.loads).sort(function (a, b) { return PV.loads[a] - PV.loads[b]; });
-        var rows = names.map(function (name) {
-          var need = PV.loads[name], from = -1, to = -1, best = null;
-          for (var k = 0; k < hz.length; k++) {
-            var surplus = hz[k].pvW - PV.baseW;
-            if (!best || surplus > best.surplus) best = { s: hz[k], surplus: surplus };
-            if (surplus >= need) { if (from < 0) from = k; to = k; }
-            else if (from >= 0) break;   // solo la prima finestra
-          }
-          var when, color;
-          if (from >= 0) {
-            var a = hz[from].start, b = hz[to].start + 3600000;
-            when = (a <= now ? 'adesso' : 'dalle ' + hh(a)) + ' alle ' + hh(b);
-            color = 'var(--accent-green)';
-          } else if (best && best.surplus > 0) {
-            when = 'meglio alle ' + hh(best.s.start) + ' (+' + fmtPvW(best.surplus) + ')';
-            color = 'var(--accent-yellow)';
-          } else {
-            when = 'poco sole ' + day;
-            color = 'var(--text-muted)';
-          }
-          return '<div class="load-best-row"><span>' + name + '</span><b style="color:' + color + ';">'
-            + when + '</b></div>';
+      });
+    } else {
+      xs = o.righe.map(function (r) { return L + (r.t - o.da) / (o.a - o.da) * pw; });
+      o.serie.forEach(function (se, k) {
+        var dd = '', su = false;
+        o.righe.forEach(function (r, i) {
+          if (manca(r.v[k])) { su = false; return; }
+          dd += (su ? 'L' : 'M') + xs[i].toFixed(1) + ' ' + y(r.v[k]).toFixed(1); su = true;
         });
-        bestEl.innerHTML = '<div class="load-best-head">Ora migliore ' + day
-          + (peak && peak.pvW >= 50 ? ' · FV max ~' + fmtPvW(peak.pvW) + ' alle ' + hh(peak.start) : '')
-          + '</div>' + rows.join('');
-        bestEl.style.display = '';
-      }
+        s += '<path fill="none" stroke="' + se.colore + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" d="' + dd + '"/>';
+      });
+    }
+    o.tacche(W).forEach(function (t) {
+      var x = o.tipo !== 'linee' ? xs[t[0]] : L + (t[0] - o.da) / (o.a - o.da) * pw;
+      s += '<text x="' + x.toFixed(1) + '" y="' + (H - 6) + '" text-anchor="' + (x + t[1].length * 3.5 > W ? 'end' : 'middle') + '">' + t[1] + '</text>';
+    });
+    var leg = o.serie.length > 1 && o.tipo !== 'banda' ? '<div class="legenda">' + o.serie.map(function (x) { return '<span><i class="' + (o.tipo === 'barre' ? '' : 'tratto') + '" style="background:' + x.colore + '"></i>' + x.nome + '</span>'; }).join('') + '</div>' : '';
+    box.innerHTML = leg + '<div class="grafico" tabindex="0" role="img" aria-label="' + o.descr + ' Usa le frecce per leggere i valori."><svg viewBox="0 0 ' + W + ' ' + H + '" aria-hidden="true">' + s + '<g class="mira"></g></svg><div class="fumetto" hidden></div></div><div class="sr" aria-live="polite"></div>';
+    geo = { W: W, T: T, b: T + ph, xs: xs, y: y };
+    var area = box.querySelector('.grafico');
+    var muovi = function (e) {
+      var x = e.clientX - area.getBoundingClientRect().left, m = 0;
+      xs.forEach(function (v, i) { if (Math.abs(v - x) < Math.abs(xs[m] - x)) m = i; });
+      mostra(m, false);
+    };
+    area.addEventListener('pointermove', muovi); area.addEventListener('pointerdown', muovi);
+    area.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') mostra(-1); });
+    area.addEventListener('blur', function () { mostra(-1); });
+    area.addEventListener('keydown', function (e) {
+      var k = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (e.key === 'Escape') mostra(-1);
+      if (k) { e.preventDefault(); mostra(Math.max(0, Math.min(xs.length - 1, sel < 0 ? (k > 0 ? 0 : xs.length - 1) : sel + k)), true); }
+    });
+  }
+  function mostra(i, voce) {
+    var o = g.o, f = box.querySelector('.fumetto'), m = box.querySelector('.mira');
+    if (!f || i === sel) return;
+    sel = i;
+    if (i < 0) { f.hidden = true; m.innerHTML = ''; return; }
+    var r = o.righe[i], x = geo.xs[i], nessuno = r.v.every(manca);
+    m.innerHTML = '<path class="g-mirino" d="M' + x.toFixed(1) + ' ' + geo.T + 'V' + geo.b + '"/>' + (o.tipo !== 'linee' ? '' : r.v.map(function (v, k) {
+      return manca(v) ? '' : '<circle cx="' + x.toFixed(1) + '" cy="' + geo.y(v).toFixed(1) + '" r="5" fill="' + o.serie[k].colore + '" stroke="var(--card)" stroke-width="2"/>';
+    }).join(''));
+    f.innerHTML = '<b>' + o.titolo(i) + '</b>' + (nessuno ? '<div>Nessun dato</div>' : o.serie.map(function (se, k) {
+      return '<div><i style="background:' + se.colore + '"></i><span>' + se.nome + '</span><span>' + o.valore(r.v[k]) + '</span></div>';
+    }).join('') + (o.extra && o.extra(i) ? '<div><span>' + o.extra(i)[0] + '</span><span>' + o.extra(i)[1] + '</span></div>' : ''));
+    f.hidden = false;
+    var w = f.offsetWidth, sx = x + 12 + w > geo.W ? x - 12 - w : x + 12;
+    f.style.left = Math.max(0, Math.min(geo.W - w, sx)) + 'px';
+    if (voce) box.querySelector('[aria-live]').textContent = f.innerText.replace(/\n+/g, ' ');
+  }
+  g.dati = function (o) {
+    var f = JSON.stringify(o); if (f === g.f) return;   /* nessun ridisegno se non cambia nulla */
+    g.f = f; g.o = o; costruisci();
+  };
+  g.misura = function () { if (box.offsetWidth && box.offsetWidth !== largo) { largo = box.offsetWidth; costruisci(); } };
+  if (window.ResizeObserver) new ResizeObserver(g.misura).observe(box); else window.addEventListener('resize', g.misura);
+  tutti.push(g);
+  return g;
+}
+var gTemp = Grafico('g-temp'), gUmid = Grafico('g-umid'), gPiave = Grafico('g-piave'), gPres = Grafico('g-pres'), gPT = Grafico('g-ptemp'), gPP = Grafico('g-ppiog'), gPV = Grafico('g-pvento');
+var C = { ombra: 'var(--rete)', sole: 'var(--sole)', altro: 'var(--primary)' };
 
-      /**
-       * kWh previsti per oggi e i 6 giorni dopo: GTI x kWp x rendimento di ogni
-       * ora, sommati per giorno locale. Oggi e' la giornata intera: il misurato
-       * delle ore passate (energia_oraria, ora in corso compresa) piu' la
-       * previsione di quello che manca, cosi' si confronta con gli altri giorni.
-       * Senza misure fresche (ora del server diversa da quella del browser di
-       * piu' di un'ora) resta la sola previsione.
-       */
-      function renderPvWeek(hourly) {
-        var box = document.getElementById('pv-week');
-        if (!box) return;
-        var h = hourly && hourly.hourly;
-        var times = h && h.time, gti = h && h.global_tilted_irradiance;
-        if (!times || !gti) {
-          box.innerHTML = '';
-          setText('pv-week-caption', 'Previsione non disponibile');
-          return;
-        }
+/* ---------- Storico ---------- */
+var per = { tipo: 'giorno', rif: iso(Date.now() / 1000) }, giro = 0, storico = null, seguiOggi = true;
+function oggiIso() { return iso(ultimo ? ultimo.ora : Date.now() / 1000); }
+var LUNG = { giorno: 10, mese: 7, anno: 4 };
+function sposta(k) {
+  var p = per.rif.split('-').map(Number), d = new Date(Date.UTC(p[0], per.tipo === 'anno' ? 0 : p[1] - 1, per.tipo === 'giorno' ? p[2] : 1));
+  if (per.tipo === 'giorno') d.setUTCDate(d.getUTCDate() + k);
+  else if (per.tipo === 'mese') d.setUTCMonth(d.getUTCMonth() + k);
+  else d.setUTCFullYear(d.getUTCFullYear() + k);
+  return d.toISOString().slice(0, 10);
+}
+function chiave(x) { return x.slice(0, LUNG[per.tipo]); }
+function nomePeriodo() {
+  var p = per.rif.split('-').map(Number);
+  if (per.tipo === 'anno') return String(p[0]);
+  if (per.tipo === 'mese') return MESI[p[1] - 1] + ' ' + p[0];
+  if (per.rif === oggiIso()) return 'Oggi';
+  return new Intl.DateTimeFormat('it-IT', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(Date.UTC(p[0], p[1] - 1, p[2]));
+}
+function comandi() {
+  html($('per-tipo'), [['giorno', 'Giorno'], ['mese', 'Mese'], ['anno', 'Anno']].map(function (t) {
+    return '<button type="button" data-v="' + t[0] + '" aria-pressed="' + (per.tipo === t[0]) + '">' + icona('spunta') + t[1] + '</button>';
+  }).join(''));
+  if ($('per-nome').textContent !== nomePeriodo()) $('per-nome').textContent = nomePeriodo();
+  $('per-dopo').disabled = chiave(per.rif) >= chiave(oggiIso());
+  $('per-prima').disabled = !!(storico && storico.primo && chiave(per.rif) <= chiave(storico.primo));
+}
+function caricaStorico(zitto) {
+  if (seguiOggi) per.rif = oggiIso();
+  comandi();
+  var io = ++giro, tipo = per.tipo, k = chiave(per.rif);
+  if (!zitto) $('s-storico').classList.add('carico');
+  chiedi(tipo + '=' + k).then(function (r) {
+    if (io !== giro) return;
+    storico = r; mostraStorico(r, tipo, k);
+  }, function () {
+    if (io === giro && !zitto) mostraStorico(null, tipo, k);
+  }).then(function () { if (io === giro) { $('s-storico').classList.remove('carico'); comandi(); if (!zitto) arriva(true); } });
+}
+function tabella(id, intest, righe) {
+  $(id).hidden = !righe.length;
+  html($(id).lastElementChild, righe.length ? '<table><thead><tr>' + intest.map(function (h) { return '<th scope="col">' + h + '</th>'; }).join('') + '</tr></thead><tbody>' +
+    righe.map(function (r) { return '<tr><th scope="row">' + r[0] + '</th>' + r.slice(1).map(function (v) { return '<td>' + v + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>' : '');
+}
+function mostraStorico(r, tipo, k) {
+  var t = r ? r.totale : {}, p = k.split('-').map(Number), o = t.ombra, voci = r && r.voci || [];
+  var niente = r ? 'Non ci sono dati per questo periodo.' : 'Non riesco a caricare i dati. Controlla la connessione e riprova.';
+  var momento = function (ts) { return tipo === 'giorno' ? 'alle ' + ora(ts) : dataOraF.format(ts * 1000); };
+  riquadri($('st-tot'), [
+    ['Minima fuori', gradi(o && o.min), o ? momento(o.minTs) : '', 'storico:g-temp'], ['Massima fuori', gradi(o && o.max), o ? momento(o.maxTs) : '', 'storico:g-temp'],
+    ['Media fuori', gradi(o && o.media), '', 'storico:g-temp'], ['Umidità media', t.umidita ? n(t.umidita.media) + '%' : '--', '', 'storico:g-umid']
+  ]);
+  $('st-nota').hidden = !(r && r.altroSensore);
+  $('st-nota').textContent = 'Dal 28 novembre 2025 al 4 luglio 2026 la temperatura fuori viene da un altro sensore esterno e l\'umidità non è disponibile.';
 
-        var now = new Date(), days = [], byKey = {};
-        for (var k = 0; k < 7; k++) {
-          var d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + k);
-          days.push(byKey[d.toDateString()] = { date: d, wh: 0, done: 0, n: 0 });
-        }
+  var nome = function (v) { return tipo === 'mese' ? v + ' ' + MESI[p[1] - 1] : MESI[v - 1] + ' ' + p[0]; };
+  var breve = function (v) { return tipo === 'mese' ? String(v) : MESI[v - 1].slice(0, 3); };
+  var ogni = { giorno: 'Durante il giorno', mese: 'Media di ogni giorno', anno: 'Media di ogni mese' }[tipo];
+  $('st-u-sub').textContent = $('st-p-sub').textContent = ogni;
 
-        var msNow = now.getTime(), hourNow = now.getHours();
-        var o = window.pvHourly, measured = !!(o && o.pv && o.pv.today
-          && (o.hour === hourNow || o.hour === hourNow - 1));
-        if (measured) {
-          for (var m = 0; m <= hourNow; m++) days[0].done += num(o.pv.today[m]) || 0;
-          days[0].n = 1;
-        }
+  if (tipo === 'giorno') {
+    var linea = function (cols, x) {
+      return Object.assign({
+        tipo: 'linee', k: k, da: r ? r.da : 0, a: r ? r.a : 1, vuoto: niente,
+        righe: (r ? r.curva : []).map(function (q) { return { t: q[0], v: cols.map(function (c) { return q[c]; }) }; }),
+        tacche: function (W) { var a = []; for (var h = 0; h < 24; h += W < 420 ? 6 : 3) a.push([r.da + h * 3600, String(parseInt(ora(r.da + h * 3600), 10))]); return a; },
+        titolo: function (i) { return 'Ore ' + ora(r.curva[i][0]); }
+      }, x);
+    };
+    $('st-t-sub').textContent = ogni;
+    gTemp.dati(linea([1, 2], { unita: '°C', valore: gradi, descr: 'Temperature della giornata.', serie: [{ nome: 'Ombra', colore: C.ombra }, { nome: 'Sole', colore: C.sole }] }));
+    gUmid.dati(linea([4], { unita: '%', min: 0, max: 100, valore: function (v) { return manca(v) ? '--' : n(v) + '%'; }, descr: 'Umidità della giornata.', serie: [{ nome: 'Umidità', colore: C.altro }] }));
+    gPiave.dati(linea([5], { unita: 'm³/s', min: 0, valore: function (v) { return con(v, 1, 'm³/s'); }, descr: 'Portata del Piave nella giornata.', serie: [{ nome: 'Piave', colore: C.altro }] }));
+    tabella('t-temp', [], []);
+    return;
+  }
+  $('st-t-sub').textContent = (tipo === 'mese' ? 'Giorno per giorno' : 'Mese per mese') + ', fuori: dalla minima alla massima, con la media segnata';
+  var tacche = function (W) {
+    return voci.map(function (v, i) { return [i, tipo === 'anno' ? (W < 420 ? MESI[v.k - 1][0].toUpperCase() : MESI[v.k - 1].slice(0, 3)) : String(v.k)]; })
+      .filter(function (x, i) { return tipo === 'anno' || i === 0 || (i + 1) % 5 === 0; });
+  };
+  var base = { k: k, vuoto: niente, tacche: tacche, titolo: function (i) { return nome(voci[i].k); } };
+  var medie = function (c, x) {
+    return Object.assign({ tipo: 'linee', da: -.5, a: voci.length - .5 }, base, { righe: voci.map(function (v, i) { return { t: i, v: [v[c] && v[c].media] }; }) }, x);
+  };
+  gTemp.dati(Object.assign({}, base, {
+    tipo: 'banda', unita: '°C', valore: gradi, descr: 'Temperatura fuori: minima, media e massima.',
+    serie: [{ nome: 'Massima', colore: C.ombra }, { nome: 'Media', colore: C.ombra }, { nome: 'Minima', colore: C.ombra }],
+    righe: voci.map(function (v) { return { v: v.ombra ? [v.ombra.max, v.ombra.media, v.ombra.min] : [null, null, null] }; })
+  }));
+  gUmid.dati(medie('umidita', { unita: '%', min: 0, max: 100, valore: function (v) { return manca(v) ? '--' : n(v) + '%'; }, descr: 'Umidità media.', serie: [{ nome: 'Umidità', colore: C.altro }] }));
+  gPiave.dati(medie('piave', { unita: 'm³/s', min: 0, valore: function (v) { return con(v, 1, 'm³/s'); }, descr: 'Portata media del Piave.', serie: [{ nome: 'Piave', colore: C.altro }] }));
+  tabella('t-temp', ['', 'Minima', 'Media', 'Massima'], voci.filter(function (v) { return v.ombra; }).map(function (v) { return [breve(v.k), n(v.ombra.min, 1) + '°', n(v.ombra.media, 1) + '°', n(v.ombra.max, 1) + '°']; }));
+}
+$('per-tipo').addEventListener('click', function (e) {
+  var b = e.target.closest('button'); if (!b || b.dataset.v === per.tipo) return;
+  per.tipo = b.dataset.v; seguiOggi = chiave(per.rif) >= chiave(oggiIso());
+  caricaStorico();
+  $('per-tipo').querySelector('[aria-pressed="true"]').focus();
+});
+[['per-prima', -1], ['per-dopo', 1]].forEach(function (x) {
+  $(x[0]).addEventListener('click', function () {
+    per.rif = sposta(x[1]); if (per.rif > oggiIso()) per.rif = oggiIso();
+    seguiOggi = chiave(per.rif) >= chiave(oggiIso()); caricaStorico();
+  });
+});
 
-        for (var i = 0; i < times.length; i++) {
-          var g = num(gti[i]);
-          var end = ts(times[i]), start = end - 3600000;   // media dell'ora PRECEDENTE
-          var day = byKey[new Date(start).toDateString()];
-          if (g === null || !day) continue;
-          var frac = 1;
-          if (measured && day === days[0]) {
-            if (end <= msNow) continue;                    // gia' nel misurato
-            if (start < msNow) frac = (end - msNow) / 3600000;
-          }
-          day.wh += g * PV.kwp * prAt(start) * frac;
-          day.n++;
-        }
+function caricaPressione() {
+  chiedi('pressione=1').catch(function () { return null; }).then(function (r) {
+    if (!r && gPres.o && gPres.o.righe.length) return;
+    gPres.dati({
+      tipo: 'linee', unita: 'hPa', passoMin: 1, da: r ? r.da : 0, a: r ? r.a : 1, descr: "Pressione dell'aria nelle ultime 24 ore.",
+      vuoto: r ? 'Il barometro non ha mandato dati nelle ultime 24 ore.' : 'Non riesco a caricare i dati. Controlla la connessione e riprova.',
+      serie: [{ nome: 'Pressione', colore: C.altro }],
+      righe: (r ? r.curva : []).map(function (x) { return { t: x[0], v: [x[1]] }; }),
+      tacche: function (W) { var o = [], p = (W < 420 ? 6 : 3) * 3600; for (var t = Math.ceil(r.da / p) * p; t < r.a; t += p) o.push([t, ora(t)]); return o; },
+      valore: function (v) { return con(v, 1, 'hPa'); }, titolo: function (i) { return 'Ore ' + ora(r.curva[i][0]); }
+    });
+  });
+}
 
-        var peak = 0, total = 0, known = 0;
-        days.forEach(function (x) {
-          if (!x.n) return;
-          var sum = x.done + x.wh;
-          total += sum; known++;
-          if (sum > peak) peak = sum;
-        });
-
-        box.innerHTML = days.map(function (x, idx) {
-          var name = idx === 0 ? 'Oggi'
-            : x.date.toLocaleDateString('it-IT', { weekday: 'short' }) + ' ' + x.date.getDate();
-          var sum = x.done + x.wh;
-          var val = x.n ? (sum / 1000).toFixed(1) : '—';
-          var bars = '';
-          if (x.n && peak > 0) {
-            if (x.done > 0) {
-              bars += '<div class="fc-bar" style="width:' + (x.done / peak * 100).toFixed(1) + '%"></div>';
-              if (x.wh > 0) {
-                bars += '<div class="fc-bar fc-bar-rest" style="width:' + (x.wh / peak * 100).toFixed(1) + '%"></div>';
-              }
-            } else {
-              bars = '<div class="fc-bar' + (idx === 0 && measured ? ' fc-bar-rest' : '') + '" style="width:'
-                + Math.max(x.wh > 0 ? 2 : 0, x.wh / peak * 100).toFixed(1) + '%"></div>';
-            }
-          }
-          return '<div class="fc-row' + (idx === 0 ? ' fc-today' : '') + '" title="'
-            + x.date.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' })
-            + ': ' + val + ' kWh'
-            + (idx === 0 && measured ? ' (' + (x.done / 1000).toFixed(1) + ' prodotti, ' + (x.wh / 1000).toFixed(1) + ' previsti)' : '')
-            + '"><span class="fc-day">' + name + '</span>'
-            + '<div class="fc-track">' + bars + '</div>'
-            + '<span class="fc-val">' + val + '</span></div>';
-        }).join('');
-        setText('pv-week-caption', !known ? 'Previsione non disponibile'
-          : (measured ? 'Oggi: ' + (days[0].done / 1000).toFixed(1) + ' prodotti + '
-              + (days[0].wh / 1000).toFixed(1) + ' previsti · ' : 'kWh per giornata intera · ')
-            + 'totale ' + (total / 1000).toFixed(1) + ' kWh');
-      }
-
-      /** A failed request resolves to null, so one series can still render. */
-      function get(url) {
-        return fetch(url, { cache: 'no-store' })
-          .then(function (r) {
-            if (!r.ok) throw new Error('HTTP ' + r.status);
-            return r.json();
-          })
-          .catch(function () { return null; });
-      }
-
-      function load() {
-        // The daily strip goes first and on its own: a failure there must not
-        // stop the cards below from rendering (get() already resolves to null).
-        get(URL_D).then(renderDays);
-        Promise.all([get(URL), get(URL_H)])
-          .then(function (res) { renderSky(res[1]); renderSolar(res[1]); renderPvWeek(res[1]); render(res[0], res[1]); })
-          .catch(function () { fail('Previsione non disponibile'); });
-      }
-
-      load();
-      setInterval(function () { if (!document.hidden) load(); }, REFRESH_MS);
-    })();
-  </script>
+/* ---------- Impostazioni ---------- */
+function impostazioni() {
+  var t = memoria.leggi('tema') || 'auto';
+  html($('tema'), [['auto', 'Automatico'], ['light', 'Chiaro'], ['dark', 'Scuro']].map(function (x) {
+    return '<button type="button" data-v="' + x[0] + '" aria-pressed="' + (t === x[0]) + '">' + icona('spunta') + x[1] + '</button>';
+  }).join(''));
+  $('anim').setAttribute('aria-checked', String(memoria.leggi('animazioni') !== 'no'));
+}
+$('tema').addEventListener('click', function (e) {
+  var b = e.target.closest('button'); if (!b) return;
+  memoria.scrivi('tema', b.dataset.v); window.applicaTema(); impostazioni();
+  $('tema').querySelector('[aria-pressed="true"]').focus();
+});
+$('anim').addEventListener('click', function () {
+  var si = this.getAttribute('aria-checked') !== 'true';
+  memoria.scrivi('animazioni', si ? null : 'no');
+  document.documentElement.classList.toggle('ferme', !si); this.setAttribute('aria-checked', String(si));
+});
+/* ---------- Sezioni e ciclo ---------- */
+var SEZ = { adesso: 'Meteo Cesana', previsioni: 'Previsioni', storico: 'Storico', impostazioni: 'Impostazioni' }, sez = '';
+function vai() {
+  var s = location.hash.slice(1); if (!Object.prototype.hasOwnProperty.call(SEZ, s)) s = 'adesso';
+  if (s === sez) return;
+  sez = s;
+  Object.keys(SEZ).forEach(function (k) {
+    $('s-' + k).hidden = k !== s;
+    var a = document.querySelector('.nav a[href="#' + k + '"]');
+    if (k === s) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
+  $('titolo').textContent = SEZ[s];
+  document.title = s === 'adesso' ? SEZ[s] : SEZ[s] + ' · Meteo Cesana';
+  window.scrollTo(0, 0);
+  if (s === 'storico') caricaStorico();
+  if (s === 'adesso') caricaPressione();
+  tutti.forEach(function (g) { g.misura(); });
+  arriva(s !== 'storico');
+}
+/* Un dato toccato porta al suo grafico. Lo storico si riempie dopo la risposta
+   del server: si scorre subito e di nuovo a dati arrivati, se nessuno ha mosso la pagina. */
+var meta = null, fermoA = null;
+function arriva(fine) {
+  if (!meta) return;
+  if (fermoA === null || Math.abs(window.scrollY - fermoA) < 2) {
+    var b = $(meta), a = b.querySelector('.grafico');
+    b.closest('.card').scrollIntoView({ block: 'start' });
+    if (a) a.focus({ preventScroll: true });
+    fermoA = window.scrollY;
+  }
+  if (fine) meta = fermoA = null;
+}
+$('s-adesso').parentNode.addEventListener('click', function (e) {
+  var b = e.target.closest('[data-vai]'); if (!b) return;
+  var x = b.dataset.vai.split(':');
+  meta = x[1]; fermoA = null;
+  if (x[0] === sez) { arriva(true); return; }
+  if (x[0] === 'storico') { per.tipo = 'giorno'; seguiOggi = true; }
+  location.hash = x[0];
+});
+var timer = null, lento = 0, chieste = 0, inCorso = false;
+function ciclo() {
+  clearTimeout(timer);
+  if (document.hidden || inCorso) return;
+  inCorso = true;
+  chiedi('').then(function (d) { ultimo = d; arrivato = Date.now(); fallite = 0; }, function () { fallite++; }).then(function () {
+    inCorso = false;
+    timer = setTimeout(ciclo, OGNI);
+    disegna();
+    if (Date.now() - lento > 300000 && !fallite) {
+      if (lento && sez === 'storico' && seguiOggi) caricaStorico(true);
+      if (lento && sez === 'adesso') caricaPressione();
+      lento = Date.now();
+    }
+    /* previsioni ogni 15 minuti, dopo un errore ogni minuto */
+    if (Date.now() - chieste > (prevErr ? 60000 : 900000)) { chieste = Date.now(); caricaPrevisioni(); }
+  });
+}
+/* Questa pagina è la home: la casa, toccata in "Adesso", torna solo in cima. */
+document.querySelector('.nav a[href="#adesso"]').addEventListener('click', function (e) {
+  if (sez !== 'adesso' || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault();
+  window.scrollTo(0, 0);
+});
+window.addEventListener('hashchange', vai);
+document.addEventListener('visibilitychange', function () { if (!document.hidden) ciclo(); });
+window.addEventListener('online', ciclo);
+impostazioni(); comandi(); vai(); disegna(); previsioni(); ciclo();
+})();
+</script>
 <script src="visite.js?v=2" defer></script>
 </body>
 </html>
-<?php
-$output = ob_get_contents();
-ob_end_flush();
-if ($output !== false)
-  file_put_contents($file_path, $output);
-?>

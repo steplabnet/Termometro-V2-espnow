@@ -1,6 +1,6 @@
 <?php
 // Casa: the entry page for the house controls (thermostat and fans), linked
-// from the "Casa" card at the end of index.php.
+// from the "Casa" card at the end of fulldata.php.
 //
 // Same password and signed cookie as crono.php and ventole.php
 // (crono_secret.php), so one login opens all three. This page only links:

@@ -27,7 +27,7 @@ declare(strict_types=1);
  */
 
 const VISITE_PAGES = [
-  '/', '/index.php', '/grafico.php', '/previsioni.php', '/energia_giorni.php',
+  '/', '/index.php', '/fulldata.php', '/grafico.php', '/previsioni.php', '/energia_giorni.php',
   '/rendimento_classi.php', '/crono.php', '/temp_stats.php', '/dashboard.php',
   '/ventole.php', '/casa.php', '/energia.html', '/meteo.html',
 ];
@@ -164,7 +164,8 @@ function visite_page(string $target): ?string
   if (!in_array($path, VISITE_PAGES, true)) return null;
   parse_str((string) parse_url($target, PHP_URL_QUERY), $q);
   if (isset($q['api'])) return null;
-  if ($path === '/') $path = '/index.php';
+  // meteo.html is the home page's old address, rewritten by .htaccess
+  if ($path === '/' || $path === '/meteo.html') $path = '/index.php';
   $keep = array_intersect_key($q, array_flip(VISITE_KEEP_QUERY));
   $keep = array_filter($keep, static fn($v) => is_string($v) && preg_match('~^[\w.-]{1,40}$~', $v));
   return $path . ($keep ? '?' . http_build_query($keep) : '');
