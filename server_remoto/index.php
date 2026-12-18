@@ -2639,6 +2639,18 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       </div>
     <?php endif; ?>
 
+    <!-- Energia di casa: link alla pagina pensata per il telefono. -->
+    <div class="card border-power" data-card="energiaCasa">
+      <a href="energia.html">
+        <svg xmlns="http://www.w3.org/2000/svg" class="card-icon" style="color:var(--accent-orange);" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M7 2v11h3v9l7-12h-4l4-8z" />
+        </svg>
+        <div class="card-label">Energia di casa</div>
+        <div class="card-value" style="font-size:1.6rem;">Adesso e storico</div>
+        <div class="rain-chart-caption" style="margin-top:10px; font-size:0.8rem;">Sole &middot; Batteria &middot; Rete</div>
+      </a>
+    </div>
+
     <!-- Casa: ingresso ai comandi di casa (cronotermostato e ventole), dietro
          la stessa password di crono.php. La card e' solo un link: qui non si
          legge nessun dato della casa. -->
