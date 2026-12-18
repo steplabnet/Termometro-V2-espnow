@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f8f9ff">
 <meta name="description" content="Temperatura, umidità, pressione, fiume Piave e previsioni a Cesana.">
-<title>Meteo Cesana</title>
+<title>Stazione meteo Cesana</title>
 <link rel="manifest" href="meteo.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="meteo-icona-192.png">
 <link rel="apple-touch-icon" href="meteo-icona-180.png">
@@ -199,6 +199,28 @@ button.riq:active { background: var(--sup-alta); }
 .nota a { color: var(--primary); }
 @media (max-width: 359px) { .giorno { gap: 8px; } .giorno .tt { min-width: 62px; } .giorno .acqua { min-width: 46px; } }
 
+/* Cinque giorni da toccare, con il dettaglio sotto */
+.cinque { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.cinque button { border: 0; border-radius: 12px; background: none; padding: 8px 2px; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.cinque button:active, .cinque button[aria-expanded="true"] { background: var(--secondary-c); color: var(--on-secondary-c); }
+@media (hover: hover) { .cinque button:not([aria-expanded="true"]):hover { background: var(--sup-alta); } }
+.cinque .g { font-weight: 500; }
+.cinque .g::first-letter { text-transform: uppercase; }
+.cinque .ico { width: 32px; height: 32px; margin: 4px 0; color: var(--testo-2); }
+.cinque .ico.sole { color: var(--sole); }
+.cinque .ico.acqua { color: var(--rete); }
+.cinque b { font-size: 16px; line-height: 24px; font-weight: 500; }
+.cinque .m, .cinque .p { font-size: 12px; line-height: 16px; min-height: 16px; }
+.cinque button:not([aria-expanded="true"]) .m, .cinque button:not([aria-expanded="true"]) .p { color: var(--testo-2); }
+#gg { margin-top: 12px; padding-top: 16px; border-top: 1px solid var(--linea); }
+#gg h3 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 500; }
+#gg .testa { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+#gg .testa h3 { font-size: 16px; line-height: 24px; }
+#gg .testa h3::first-letter { text-transform: uppercase; }
+.gg-grafici { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; margin-top: 20px; }
+.gg-grafici h3 { margin-bottom: 8px !important; }
+.grafico.basso, .grafico.basso svg, .vuoto.basso { height: 160px; }
+
 /* Righe con icona */
 .voce { display: flex; align-items: center; gap: 12px; min-height: 56px; }
 .tondo { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; flex: none; }
@@ -303,9 +325,10 @@ th:first-child { text-align: left; }
 .card .nota { padding-top: 12px; }
 .carico { opacity: .5; transition: opacity .2s .25s; }
 
+@media (max-width: 599px) { h1 { font-size: 20px; line-height: 24px; white-space: normal; } }
 @media (max-width: 359px) {
   .stato { padding: 0 8px 0 6px; font-size: 12px; }
-  h1 { font-size: 20px; }
+  h1 { font-size: 18px; }
   .segmenti button { padding: 0 4px; font-size: 13px; }
 }
 @media (min-width: 600px) {
@@ -324,6 +347,8 @@ th:first-child { text-align: left; }
   .testata { left: calc(88px + env(safe-area-inset-left, 0px)); padding: var(--sopra) max(16px, calc((100% - 88px - 1088px) / 2)) 0; }
   .griglia { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
   .larga { grid-column: 1 / -1; }
+  #s-adesso { grid-auto-flow: dense; }   /* le temperature restano accanto alla casa */
+  .gg-grafici { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
   .meteo { margin-top: 16px; }
   #avvisi:not(:empty) { gap: 16px; margin-bottom: 16px; }
   .periodo { display: flex; justify-content: space-between; align-items: center; }
@@ -364,7 +389,7 @@ th:first-child { text-align: left; }
 </svg>
 
 <header class="testata">
-  <h1 id="titolo">Meteo Cesana</h1>
+  <h1 id="titolo">Stazione meteo Cesana</h1>
   <div class="stato" id="stato" role="status"><svg class="ico" aria-hidden="true"><use href="#i-attesa"/></svg><span>Mi collego…</span></div>
 </header>
 
@@ -427,6 +452,28 @@ th:first-child { text-align: left; }
           <path class="sc-fiume via" id="sc-fiume" d="M14 190q27-8 54 0t54 0 54 0 54 0 54 0 54 0 54 0 54 0"/>
           <path class="punti k-prim" id="sc-acqua" d="M14 190q27-8 54 0t54 0 54 0 54 0 54 0 54 0 54 0 54 0"/>
         </svg>
+      </div>
+    </div>
+
+    <div class="card larga" id="c-pioggia" hidden>
+      <h2 class="con-sub" id="pg-titolo">Pioggia prevista</h2>
+      <p class="sub" id="pg-testo"></p>
+      <div id="g-pioggia"></div>
+    </div>
+
+    <div class="card larga" id="c-giorni" hidden>
+      <h2 class="con-sub">Prossimi 5 giorni</h2>
+      <p class="sub">Tocca un giorno per il dettaglio</p>
+      <div class="cinque" id="cinque"></div>
+      <div id="gg" hidden>
+        <div class="testa"><h3 id="gg-titolo" aria-live="polite"></h3><button class="tondino" id="gg-chiudi" type="button" aria-label="Chiudi il dettaglio"><svg class="ico" aria-hidden="true" style="transform:rotate(180deg)"><use href="#i-giu"/></svg></button></div>
+        <div class="riquadri" id="gg-riq"></div>
+        <div class="gg-grafici">
+          <div><h3>Temperatura</h3><div id="g-gt"></div></div>
+          <div><h3>Pioggia e neve</h3><div id="g-gp"></div></div>
+          <div><h3>Nuvole, per altezza</h3><div id="g-gn"></div></div>
+          <div><h3>Vento</h3><div id="g-gv"></div></div>
+        </div>
       </div>
     </div>
 
@@ -583,6 +630,7 @@ var oraF = new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit'
 var dataOraF = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: ROMA });
 var isoF = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: ROMA });
 var giornoF = new Intl.DateTimeFormat('it-IT', { weekday: 'long', day: 'numeric', timeZone: ROMA });
+var corto = new Intl.DateTimeFormat('it-IT', { weekday: 'short', timeZone: ROMA });
 var ora = function (ts) { return oraF.format(ts * 1000); };
 var iso = function (ts) { return isoF.format(ts * 1000); };
 function quando(ts, adesso) { return !ts ? 'mai' : iso(ts) === iso(adesso) ? 'alle ' + ora(ts) : 'il ' + dataOraF.format(ts * 1000); }
@@ -609,7 +657,7 @@ function chiedi(q) {
 /* ---------- Previsioni (Open-Meteo) ---------- */
 var PREV = 'https://api.open-meteo.com/v1/forecast?latitude=46.0186&longitude=11.9931'
   + '&current=weather_code,is_day,wind_speed_10m'
-  + '&hourly=temperature_2m,precipitation,precipitation_probability,wind_speed_10m'
+  + '&hourly=temperature_2m,precipitation,precipitation_probability,wind_speed_10m,weather_code,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high'
   + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset'
   + '&forecast_days=7&timezone=Europe%2FRome&timeformat=unixtime';
 var prev = null, prevTs = 0, prevErr = false;
@@ -643,6 +691,16 @@ function ore(quante) {
   prev.hourly.time.forEach(function (t, i) { if (t > da && o.length < quante) o.push(i); });
   return o;
 }
+/* L'acqua di un'ora porta il timestamp della FINE di quell'ora (12:00 = 11-12):
+   qui gli indici partono dall'ora in corso, e l'ora da mostrare è inizio(i). */
+function oreAcqua(quante) {
+  if (!prev) return [];
+  var adesso = adessoTs(), o = [];
+  prev.hourly.time.forEach(function (t, i) { if (t > adesso && o.length < quante) o.push(i); });
+  return o;
+}
+var inizio = function (i) { return prev.hourly.time[i] - 3600; };
+var numOra = function (t) { return parseInt(ora(t), 10); };
 var massimo = function (a) { a = a.filter(function (v) { return !manca(v); }); return a.length ? Math.max.apply(null, a) : null; };
 var gradi = function (v) { return manca(v) ? '--' : n(v, 1) + '\u00a0°C'; };
 
@@ -659,7 +717,7 @@ function previsioni() {
         '<span class="tt"><span class="sr">Massima </span><b>' + n(d.temperature_2m_max[i]) + '°</b> <span class="sub"><span class="sr">minima </span>' + n(d.temperature_2m_min[i]) + '°</span></span></div>';
     }).join(''));
   }
-  var h = prev && prev.hourly, i48 = ore(48), i24 = ore(24);
+  var h = prev && prev.hourly, i48 = ore(48), i24 = oreAcqua(24);
   var linea48 = function (campo, x) {
     return Object.assign({
       tipo: 'linee', da: i48.length ? h.time[i48[0]] : 0, a: i48.length ? h.time[i48[i48.length - 1]] : 1, vuoto: no,
@@ -673,14 +731,109 @@ function previsioni() {
   var secco = i24.length && !massimo(i24.map(function (i) { return h.precipitation[i]; }));
   gPP.dati({
     tipo: 'barre', unita: 'mm', vuoto: no, descr: 'Pioggia o neve prevista ora per ora.', minimo: 1,
-    serie: [{ nome: 'Acqua', colore: C.altro }], righe: i24.map(function (i) { return { v: [secco ? null : h.precipitation[i]] }; }),
-    vuotoExtra: secco, tacche: function (W) { return i24.map(function (i, k) { return [k, String(parseInt(ora(h.time[i]), 10))]; }).filter(function (x) { return x[1] % (W < 420 ? 6 : 3) === 0; }); },
-    valore: function (v) { return con(v, 1, 'mm'); }, titolo: function (k) { return quandoOra(h.time[i24[k]]); },
+    serie: [{ nome: 'Acqua', colore: C.altro }], righe: i24.map(function (i) { return { t: inizio(i), v: [secco ? null : h.precipitation[i]] }; }),
+    vuotoExtra: secco, tacche: function (W) { return i24.map(function (i, k) { return [k, String(numOra(inizio(i)))]; }).filter(function (x) { return x[1] % (W < 420 ? 6 : 3) === 0; }); },
+    valore: function (v) { return con(v, 1, 'mm'); }, titolo: function (k) { return quandoOra(inizio(i24[k])); },
     extra: function (k) { var p = h.precipitation_probability[i24[k]]; return manca(p) ? null : ['Probabilità', n(p) + '%']; }
   });
   if (secco) $('g-ppiog').innerHTML = '<div class="vuoto">Nelle prossime 24 ore non è prevista né pioggia né neve.</div>';
-  tabella('t-ppiog', ['Ora', 'Acqua (mm)', 'Probabilità'], secco ? [] : i24.map(function (i) { return [ora(h.time[i]), n(h.precipitation[i], 1), manca(h.precipitation_probability[i]) ? '--' : n(h.precipitation_probability[i]) + '%']; }));
+  tabella('t-ppiog', ['Ora', 'Acqua (mm)', 'Probabilità'], secco ? [] : i24.map(function (i) { return [ora(inizio(i)), n(h.precipitation[i], 1), manca(h.precipitation_probability[i]) ? '--' : n(h.precipitation_probability[i]) + '%']; }));
 }
+
+/* ---------- Pioggia in arrivo: la scheda c'è solo se in 12 ore cade qualcosa ---------- */
+function barreAcqua(idx, x) {
+  var h = prev.hourly;
+  return Object.assign({
+    tipo: 'barre', unita: 'mm', minimo: 2, vuoto: 'La previsione non è disponibile.',
+    serie: [{ nome: 'Acqua', colore: C.ombra }],
+    righe: idx.map(function (i) { return { t: inizio(i), v: [h.precipitation[i]], p: h.precipitation_probability[i] }; }),
+    valore: function (v) { return con(v, 1, 'mm'); },
+    titolo: function (k) { return 'Dalle ' + ora(inizio(idx[k])) + ' alle ' + ora(h.time[idx[k]]); },
+    extra: function (k) { var p = h.precipitation_probability[idx[k]]; return manca(p) ? null : ['Probabilità', n(p) + '%']; }
+  }, x);
+}
+function pioggia() {
+  var a = oreAcqua(12), h = prev && prev.hourly;
+  var bagnate = a.filter(function (i) { return h.precipitation[i] >= .1; });
+  $('c-pioggia').hidden = !bagnate.length;
+  if (!bagnate.length) return;
+  var neve = bagnate.filter(function (i) { var w = tempo(h.weather_code[i]); return w && w[1] === 'neve'; }).length;
+  var tot = a.reduce(function (s, i) { return s + (h.precipitation[i] || 0); }, 0);
+  var picco = bagnate.reduce(function (m, i) { return h.precipitation[i] > h.precipitation[m] ? i : m; });
+  $('pg-titolo').textContent = !neve ? 'Pioggia prevista' : neve === bagnate.length ? 'Neve prevista' : 'Pioggia e neve previste';
+  $('pg-testo').textContent = (bagnate[0] === a[0] ? 'Già in quest\'ora' : 'Dalle ' + ora(inizio(bagnate[0])) + ' circa') + '. In 12 ore ' + con(tot, 1, 'mm') +
+    (bagnate.length > 1 ? ', il massimo dalle ' + ora(inizio(picco)) + ' alle ' + ora(h.time[picco]) : '') + '.';
+  gPiog.dati(barreAcqua(a, {
+    descr: 'Acqua prevista ora per ora nelle prossime 12 ore.', basso: true,
+    tacche: function () { return a.map(function (i, k) { return [k, String(numOra(inizio(i)))]; }); }
+  }));
+}
+
+/* ---------- Prossimi 5 giorni e dettaglio ---------- */
+var scelto = null;
+function cinque() {
+  var d = prev && prev.daily, oggi = iso(adessoTs()), g = [];
+  if (d) d.time.forEach(function (t, i) { if (iso(t) > oggi && g.length < 5) g.push(i); });
+  $('c-giorni').hidden = !g.length;
+  if (!g.length) return;
+  html($('cinque'), g.map(function (i) {
+    var w = tempo(d.weather_code[i]) || ['--', 'nuvola'], t = d.time[i], p = d.precipitation_probability_max[i];
+    var col = w[1] === 'sole' || w[1] === 'velato' ? ' sole' : w[1] === 'pioggia' || w[1] === 'temporale' || w[1] === 'neve' ? ' acqua' : '';
+    return '<button type="button" data-g="' + iso(t) + '" aria-controls="gg" aria-label="' + giornoF.format(t * 1000) + ': ' + w[0] + ', massima ' + n(d.temperature_2m_max[i]) + '°, minima ' + n(d.temperature_2m_min[i]) + '°' + (manca(p) ? '' : ', probabilità di pioggia ' + n(p) + '%') + '">' +
+      '<span class="g">' + corto.format(t * 1000).replace('.', '') + '</span>' + icona(w[1]).replace('class="ico"', 'class="ico' + col + '"') +
+      '<b>' + n(d.temperature_2m_max[i]) + '°</b><span class="m">' + n(d.temperature_2m_min[i]) + '°</span><span class="p">' + (p >= 30 ? n(p) + '%' : '') + '</span></button>';
+  }).join(''));
+  var k = g.filter(function (i) { return iso(d.time[i]) === scelto; })[0];
+  if (k === undefined) scelto = null;
+  Array.prototype.forEach.call($('cinque').children, function (b) { b.setAttribute('aria-expanded', String(b.dataset.g === scelto)); });
+  $('gg').hidden = scelto === null;
+  if (scelto !== null) dettaglio(k);
+}
+function dettaglio(k) {
+  var d = prev.daily, h = prev.hourly, w = tempo(d.weather_code[k]), ist = [], acq = [];
+  h.time.forEach(function (t, i) { if (iso(t) === scelto) ist.push(i); if (iso(t - 3600) === scelto) acq.push(i); });
+  var nubi = ist.map(function (i) { return h.cloud_cover[i]; }).filter(function (v) { return !manca(v); });
+  var ve = massimo(ist.map(function (i) { return h.wind_speed_10m[i]; })), p = d.precipitation_probability_max[k];
+  var tit = giornoF.format(d.time[k] * 1000) + (w ? ': ' + w[0].toLowerCase() : '');
+  if ($('gg-titolo').textContent !== tit) $('gg-titolo').textContent = tit;
+  riquadri($('gg-riq'), [
+    ['Massima e minima', n(d.temperature_2m_max[k]) + '° / ' + n(d.temperature_2m_min[k]) + '°', nubi.length ? 'nuvole in media ' + n(nubi.reduce(function (a, b) { return a + b; }, 0) / nubi.length) + '%' : ''],
+    ['Pioggia o neve', con(d.precipitation_sum[k], 1, 'mm'), manca(p) ? '' : 'probabilità ' + n(p) + '%'],
+    ['Vento massimo', con(ve, 0, 'km/h'), manca(ve) ? '' : forzaVento(ve)],
+    ['Alba e tramonto', ora(d.sunrise[k]) + ' – ' + ora(d.sunset[k])]
+  ]);
+  var ogni3 = function (idx, t) { return function () { return idx.map(function (i, j) { return [t ? h.time[i] : j, String(numOra(t ? h.time[i] : inizio(i)))]; }).filter(function (x) { return x[1] % 3 === 0; }); }; };
+  var linea = function (campo, x) {
+    return Object.assign({
+      tipo: 'linee', basso: true, vuoto: 'La previsione non è disponibile.', da: h.time[ist[0]], a: h.time[ist[ist.length - 1]],
+      righe: ist.map(function (i) { return { t: h.time[i], v: [h[campo][i]], c: h.weather_code[i] }; }),
+      tacche: ogni3(ist, true), titolo: function (j) { return 'Ore ' + ora(h.time[ist[j]]); }
+    }, x);
+  };
+  gGT.dati(linea('temperature_2m', { unita: '°C', valore: gradi, descr: 'Temperatura prevista nella giornata.', serie: [{ nome: 'Fuori', colore: C.ombra }],
+    extra: function (j) { var w = tempo(h.weather_code[ist[j]]); return w && ['Tempo', w[0]]; } }));
+  gGV.dati(linea('wind_speed_10m', { unita: 'km/h', min: 0, minimo: 10, valore: function (v) { return con(v, 0, 'km/h'); }, descr: 'Vento previsto nella giornata.', serie: [{ nome: 'Vento', colore: C.altro }] }));
+  var asciutto = acq.length && !massimo(acq.map(function (i) { return h.precipitation[i]; }));
+  gGP.dati(barreAcqua(asciutto ? [] : acq, { basso: true, vuoto: asciutto ? 'Non è prevista né pioggia né neve.' : 'La previsione non è disponibile.', descr: 'Acqua prevista ora per ora nella giornata.', tacche: ogni3(acq, false) }));
+  gGN.dati({
+    tipo: 'fasce', basso: true, vuoto: 'La previsione non è disponibile.', descr: 'Nuvole previste nella giornata, alte, medie, basse e in totale.',
+    serie: ['Alte', 'Medie', 'Basse', 'Totale'].map(function (x) { return { nome: x, colore: C.altro }; }),
+    righe: ist.map(function (i) { return { t: h.time[i], v: [h.cloud_cover_high[i], h.cloud_cover_mid[i], h.cloud_cover_low[i], h.cloud_cover[i]] }; }),
+    valore: function (v) { return manca(v) ? '--' : n(v) + '%'; }, tacche: function () { return ist.map(function (i, j) { return [j, String(numOra(h.time[i]))]; }).filter(function (x) { return x[1] % 3 === 0; }); },
+    titolo: function (j) { return 'Ore ' + ora(h.time[ist[j]]); }
+  });
+}
+$('cinque').addEventListener('click', function (e) {
+  var b = e.target.closest('button'); if (!b) return;
+  scelto = scelto === b.dataset.g ? null : b.dataset.g;   /* un secondo tocco richiude */
+  cinque();
+  if (scelto !== null) $('gg').scrollIntoView({ block: 'nearest' });
+});
+$('gg-chiudi').addEventListener('click', function () {
+  var b = $('cinque').querySelector('[aria-expanded="true"]');
+  scelto = null; cinque(); if (b) b.focus();
+});
+var forzaVento = function (v) { return v < 12 ? 'debole' : v < 30 ? 'moderato' : v < 50 ? 'forte' : 'molto forte'; };
 function quandoOra(t) { return (iso(t) === iso(adessoTs()) ? 'Oggi' : giornoF.format(t * 1000)) + ' alle ' + ora(t); }
 
 /* ---------- Adesso ---------- */
@@ -747,14 +900,16 @@ function disegna() {
   $('pr-testo').textContent = manca(p.mare) ? 'La pressione non è disponibile in questo momento.' : con(p.mare, 0, 'hPa') + (manca(t3) ? '.' :
     t3 <= -1.5 ? ', in forte calo: il tempo può peggiorare presto.' : t3 <= -.5 ? ', in calo: il tempo tende a peggiorare.' : t3 >= .5 ? ', in salita: il tempo tende a migliorare.' : ', stabile nelle ultime 3 ore.');
 
+  pioggia(); cinque();
+
   /* prossime ore */
-  var i12 = ore(12), h = prev && prev.hourly, g = prev && prev.daily, oggi = iso(adessoTs()), k0 = g ? g.time.map(iso).indexOf(oggi) : -1;
-  var mm = i12.length ? i12.reduce(function (a, i) { return a + (h.precipitation[i] || 0); }, 0) : null;
-  var pr = massimo(i12.map(function (i) { return h.precipitation_probability[i]; }));
+  var i12 = ore(12), a12 = oreAcqua(12), h = prev && prev.hourly, g = prev && prev.daily, oggi = iso(adessoTs()), k0 = g ? g.time.map(iso).indexOf(oggi) : -1;
+  var mm = a12.length ? a12.reduce(function (a, i) { return a + (h.precipitation[i] || 0); }, 0) : null;
+  var pr = massimo(a12.map(function (i) { return h.precipitation_probability[i]; }));
   var ve = massimo(i12.map(function (i) { return h.wind_speed_10m[i]; }));
   riquadri($('prossime'), [
     ['Pioggia in 12 ore', con(mm, 1, 'mm'), manca(pr) ? '' : 'probabilità ' + n(pr) + '%', 'previsioni:g-ppiog'],
-    ['Vento in 12 ore', con(ve, 0, 'km/h'), manca(ve) ? '' : ve < 12 ? 'debole' : ve < 30 ? 'moderato' : ve < 50 ? 'forte' : 'molto forte', 'previsioni:g-pvento'],
+    ['Vento in 12 ore', con(ve, 0, 'km/h'), manca(ve) ? '' : forzaVento(ve), 'previsioni:g-pvento'],
     ['Alba', k0 < 0 ? '--' : ora(g.sunrise[k0])], ['Tramonto', k0 < 0 ? '--' : ora(g.sunset[k0])]
   ]);
   elenco($('i-tec'), [
@@ -803,25 +958,25 @@ function scala(lo, hi, passoMin) {
   return { t: t, min: giu * p, max: su * p, dec: dec };
 }
 var tutti = [];
-/* o: tipo 'barre'|'linee'|'banda' (righe v: [massima, media, minima]), serie [{nome, colore}], righe [{t, v: []}], unita, valore(v), titolo(i), tacche(W), extra(i), min, max, vuoto, descr */
+/* o: tipo 'barre'|'linee'|'banda' (righe v: [massima, media, minima]), 'fasce' (v: percentuali, una riga per serie), basso: grafico meno alto, serie [{nome, colore}], righe [{t, v: []}], unita, valore(v), titolo(i), tacche(W), extra(i), min, max, vuoto, descr */
 function Grafico(id) {
   var box = $(id), g = { o: null }, sel = -1, geo = null, largo = 0;
   function costruisci() {
     var o = g.o; if (!o || !box.offsetWidth) return;
     sel = -1;
     if (!o.righe.some(function (r) { return r.v.some(function (v) { return !manca(v); }); })) {
-      box.innerHTML = '<div class="vuoto">' + o.vuoto + '</div>'; return;
+      box.innerHTML = '<div class="vuoto' + (o.basso ? ' basso' : '') + '">' + o.vuoto + '</div>'; return;
     }
-    var W = box.clientWidth, H = 220, L = 40, R = 8, T = 18, B = 24, pw = W - L - R, ph = H - T - B;
+    var W = box.clientWidth, H = o.basso ? 160 : 220, L = o.tipo === 'fasce' ? 48 : 40, R = 8, T = 18, B = 24, pw = W - L - R, ph = H - T - B;
     var tutte = []; o.righe.forEach(function (r) { r.v.forEach(function (v) { if (!manca(v)) tutte.push(v); }); });
     var lo = o.tipo === 'barre' ? 0 : manca(o.min) ? Math.min.apply(null, tutte) : o.min;
     var hi = Math.max(manca(o.max) ? Math.max.apply(null, tutte) : o.max, o.minimo || -Infinity);
     var sc = scala(lo, hi, o.passoMin);
     var y = function (v) { return T + ph - (v - sc.min) / (sc.max - sc.min) * ph; }, s = '', xs;
-    sc.t.forEach(function (t) {
+    if (o.tipo !== 'fasce') sc.t.forEach(function (t) {
       s += '<path class="g-linea" d="M' + L + ' ' + y(t).toFixed(1) + 'H' + (W - R) + '"/><text x="' + (L - 6) + '" y="' + (y(t) + 4).toFixed(1) + '" text-anchor="end">' + n(t, sc.dec) + '</text>';
     });
-    s += '<text x="' + (L - 6) + '" y="8" text-anchor="end">' + o.unita + '</text>';
+    if (o.unita) s += '<text x="' + (L - 6) + '" y="8" text-anchor="end">' + o.unita + '</text>';
     if (o.tipo !== 'linee') {
       var passo = pw / o.righe.length, bw = Math.min(24, Math.max(3, passo - Math.max(2, passo * .25)));
       xs = o.righe.map(function (r, i) { return L + passo * (i + .5); });
@@ -830,6 +985,13 @@ function Grafico(id) {
         var a = y(r.v[0]), h = Math.max(4, y(r.v[2]) - a), m = y(r.v[1]);
         s += '<rect x="' + (xs[i] - bw / 2).toFixed(1) + '" y="' + a.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + h.toFixed(1) + '" rx="' + Math.min(4, bw / 2).toFixed(1) + '" fill="' + o.serie[0].colore + '"/>' +
           '<path d="M' + (xs[i] - bw / 2).toFixed(1) + ' ' + m.toFixed(1) + 'h' + bw.toFixed(1) + '" stroke="var(--card)" stroke-width="2"/>';
+      });
+      else if (o.tipo === 'fasce') o.serie.forEach(function (se, k) {
+        var al = ph / o.serie.length, y0 = T + al * k;
+        s += '<text x="' + (L - 6) + '" y="' + (y0 + al / 2 + 3).toFixed(1) + '" text-anchor="end">' + se.nome + '</text><rect x="' + L + '" y="' + y0.toFixed(1) + '" width="' + pw + '" height="' + (al - 4).toFixed(1) + '" fill="var(--sup)"/>';
+        o.righe.forEach(function (r, i) {
+          if (r.v[k] > 0) s += '<rect x="' + (L + passo * i).toFixed(1) + '" y="' + y0.toFixed(1) + '" width="' + passo.toFixed(1) + '" height="' + (al - 4).toFixed(1) + '" fill="' + se.colore + '" fill-opacity="' + (r.v[k] / 100).toFixed(2) + '"/>';
+        });
       });
       else o.righe.forEach(function (r, i) {
         var base = 0, x = xs[i] - bw / 2;
@@ -859,8 +1021,8 @@ function Grafico(id) {
       var x = o.tipo !== 'linee' ? xs[t[0]] : L + (t[0] - o.da) / (o.a - o.da) * pw;
       s += '<text x="' + x.toFixed(1) + '" y="' + (H - 6) + '" text-anchor="' + (x + t[1].length * 3.5 > W ? 'end' : 'middle') + '">' + t[1] + '</text>';
     });
-    var leg = o.serie.length > 1 && o.tipo !== 'banda' ? '<div class="legenda">' + o.serie.map(function (x) { return '<span><i class="' + (o.tipo === 'barre' ? '' : 'tratto') + '" style="background:' + x.colore + '"></i>' + x.nome + '</span>'; }).join('') + '</div>' : '';
-    box.innerHTML = leg + '<div class="grafico" tabindex="0" role="img" aria-label="' + o.descr + ' Usa le frecce per leggere i valori."><svg viewBox="0 0 ' + W + ' ' + H + '" aria-hidden="true">' + s + '<g class="mira"></g></svg><div class="fumetto" hidden></div></div><div class="sr" aria-live="polite"></div>';
+    var leg = o.serie.length > 1 && o.tipo !== 'banda' && o.tipo !== 'fasce' ? '<div class="legenda">' + o.serie.map(function (x) { return '<span><i class="' + (o.tipo === 'barre' ? '' : 'tratto') + '" style="background:' + x.colore + '"></i>' + x.nome + '</span>'; }).join('') + '</div>' : '';
+    box.innerHTML = leg + '<div class="grafico' + (o.basso ? ' basso' : '') + '" tabindex="0" role="img" aria-label="' + o.descr + ' Usa le frecce per leggere i valori."><svg viewBox="0 0 ' + W + ' ' + H + '" aria-hidden="true">' + s + '<g class="mira"></g></svg><div class="fumetto" hidden></div></div><div class="sr" aria-live="polite"></div>';
     geo = { W: W, T: T, b: T + ph, xs: xs, y: y };
     var area = box.querySelector('.grafico');
     var muovi = function (e) {
@@ -903,7 +1065,8 @@ function Grafico(id) {
   tutti.push(g);
   return g;
 }
-var gTemp = Grafico('g-temp'), gUmid = Grafico('g-umid'), gPiave = Grafico('g-piave'), gPres = Grafico('g-pres'), gPT = Grafico('g-ptemp'), gPP = Grafico('g-ppiog'), gPV = Grafico('g-pvento');
+var gTemp = Grafico('g-temp'), gUmid = Grafico('g-umid'), gPiave = Grafico('g-piave'), gPres = Grafico('g-pres'), gPT = Grafico('g-ptemp'), gPP = Grafico('g-ppiog'), gPV = Grafico('g-pvento'),
+  gPiog = Grafico('g-pioggia'), gGT = Grafico('g-gt'), gGP = Grafico('g-gp'), gGN = Grafico('g-gn'), gGV = Grafico('g-gv');
 var C = { ombra: 'var(--rete)', sole: 'var(--sole)', altro: 'var(--primary)' };
 
 /* ---------- Storico ---------- */
@@ -1046,7 +1209,7 @@ $('anim').addEventListener('click', function () {
   document.documentElement.classList.toggle('ferme', !si); this.setAttribute('aria-checked', String(si));
 });
 /* ---------- Sezioni e ciclo ---------- */
-var SEZ = { adesso: 'Meteo Cesana', previsioni: 'Previsioni', storico: 'Storico', impostazioni: 'Impostazioni' }, sez = '';
+var SEZ = { adesso: 'Stazione meteo Cesana', previsioni: 'Previsioni', storico: 'Storico', impostazioni: 'Impostazioni' }, sez = '';
 function vai() {
   var s = location.hash.slice(1); if (!Object.prototype.hasOwnProperty.call(SEZ, s)) s = 'adesso';
   if (s === sez) return;
@@ -1057,7 +1220,7 @@ function vai() {
     if (k === s) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
   $('titolo').textContent = SEZ[s];
-  document.title = s === 'adesso' ? SEZ[s] : SEZ[s] + ' · Meteo Cesana';
+  document.title = s === 'adesso' ? SEZ[s] : SEZ[s] + ' · Stazione meteo Cesana';
   window.scrollTo(0, 0);
   if (s === 'storico') caricaStorico();
   if (s === 'adesso') caricaPressione();
