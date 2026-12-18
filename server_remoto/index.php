@@ -150,6 +150,8 @@ button.riq:active { background: var(--sup-alta); }
 .sc-merc { fill: var(--rete); }
 .sc-col { transform-box: fill-box; transform-origin: bottom; transition: transform .8s ease; }
 .sc-tacca { stroke: var(--on-primary-c); stroke-width: 2; stroke-linecap: round; opacity: .6; }
+.sc-mm { fill: var(--on-primary-c); font-size: 18px; }
+.sc-mm .v { font-size: 22px; font-weight: 500; }
 .sc-fiume { fill: none; stroke: var(--primary); stroke-width: 10; stroke-linecap: round; opacity: .35; }
 .k-prim { stroke: var(--primary); }
 .sc-fiume.via { opacity: .12; }
@@ -414,10 +416,13 @@ th:first-child { text-align: left; }
           <rect class="sc-finestra" x="210" y="140" width="20" height="18" rx="2"/>
           <path class="sc-porta" d="M176 171v-25a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v25z"/>
           <!-- termometro -->
-          <path class="sc-tacca" d="M418 58h8M418 80h8M418 102h8M418 124h8"/>
-          <path class="sc-tubo" d="M390 46a10 10 0 0 1 20 0v88a18 18 0 1 1-20 0z"/>
-          <circle class="sc-merc" cx="400" cy="149" r="12"/>
-          <rect class="sc-merc sc-col" id="sc-col" x="395" y="46" width="10" height="98" rx="4" style="transform:scaleY(0)"/>
+          <g transform="translate(-40)">
+            <path class="sc-tacca" d="M418 58h8M418 80h8M418 102h8M418 124h8"/>
+            <path class="sc-tubo" d="M390 46a10 10 0 0 1 20 0v88a18 18 0 1 1-20 0z"/>
+            <circle class="sc-merc" cx="400" cy="149" r="12"/>
+            <rect class="sc-merc sc-col" id="sc-col" x="395" y="46" width="10" height="98" rx="4" style="transform:scaleY(0)"/>
+          </g>
+          <g class="sc-mm" id="sc-mm" style="display:none"><text x="392" y="58">max</text><text class="v" id="sc-max" x="392" y="80"></text><text x="392" y="118">min</text><text class="v" id="sc-min" x="392" y="140"></text></g>
           <!-- fiume -->
           <path class="sc-fiume via" id="sc-fiume" d="M14 190q27-8 54 0t54 0 54 0 54 0 54 0 54 0 54 0 54 0"/>
           <path class="punti k-prim" id="sc-acqua" d="M14 190q27-8 54 0t54 0 54 0 54 0 54 0 54 0 54 0 54 0"/>
@@ -709,6 +714,9 @@ function disegna() {
   var vento = prev ? prev.current.wind_speed_10m : null;
   $('sc-albero').classList.toggle('vento', vento >= 12);
   $('sc-col').style.transform = 'scaleY(' + (manca(v.ombra) ? 0 : Math.max(.08, Math.min(1, (v.ombra + 15) / 55))) + ')';
+  var mm = d.oggi.ombra;
+  $('sc-mm').style.display = mm ? '' : 'none';
+  if (mm) { $('sc-max').textContent = n(mm.max, 1) + '°'; $('sc-min').textContent = n(mm.min, 1) + '°'; }
   $('sc-fiume').classList.toggle('via', manca(v.piave));
   $('sc-acqua').classList.toggle('on', !manca(v.piave));
 
