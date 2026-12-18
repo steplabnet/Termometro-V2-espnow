@@ -1,0 +1,32 @@
+{
+  "id": "/energia.html",
+  "name": "Energia di casa",
+  "short_name": "Energia",
+  "description": "Quanta energia usa la casa e da dove arriva: sole, batteria o rete.",
+  "lang": "it",
+  "start_url": "energia.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f8f9ff",
+  "theme_color": "#f8f9ff",
+  "icons": [
+    {
+      "src": "energia-icona-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "energia-icona-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "energia-icona-piena-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
