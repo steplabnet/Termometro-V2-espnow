@@ -129,7 +129,17 @@ button.riq:active { background: var(--sup-alta); }
 .card.eroe > h2 { margin: 0; }
 .grande { font-size: 52px; line-height: 60px; font-weight: 400; margin: 4px 0; }
 .grande span { font-size: 22px; line-height: 28px; margin-left: 6px; }
-.eroe .spiega { min-height: 40px; max-width: 46ch; }
+.fr { margin-right: 2px; }
+.fr .ico { width: 16px; height: 16px; }
+.fr.giu .ico { transform: rotate(180deg); }
+.card.eroe .grande { display: flex; flex-wrap: wrap; align-items: baseline; }
+/* Riquadro della variazione: il bordo alto è a filo con la cima delle cifre (52px × .71 sopra la linea di base) */
+.grande small { position: relative; top: -20px; height: 24px; margin-left: 10px; padding: 0 8px; border-radius: 8px; background: color-mix(in srgb, currentColor 12%, transparent); display: inline-flex; align-items: center; white-space: nowrap; }
+.grande small:empty { display: none; }
+.grande small b { align-self: baseline; font-size: 14px; line-height: 24px; font-weight: 500; }
+.eroe .altri { display: flex; flex-direction: column; align-items: flex-start; gap: 0 20px; margin-bottom: 8px; }
+.eroe .altri b { font-size: 16px; line-height: 24px; font-weight: 500; white-space: nowrap; }
+.eroe .spiega { min-height: 20px; padding-right: 136px; }
 .scena { width: 100%; max-width: 460px; margin: auto auto 0; padding-top: 12px; }
 .scena svg { width: 100%; height: auto; }
 
@@ -150,8 +160,11 @@ button.riq:active { background: var(--sup-alta); }
 .sc-merc { fill: var(--rete); }
 .sc-col { transform-box: fill-box; transform-origin: bottom; transition: transform .8s ease; }
 .sc-tacca { stroke: var(--on-primary-c); stroke-width: 2; stroke-linecap: round; opacity: .6; }
-.sc-mm { fill: var(--on-primary-c); font-size: 18px; }
-.sc-mm .v { font-size: 22px; font-weight: 500; }
+.portata { text-align: center; line-height: 24px; }
+.portata b { font-size: 16px; font-weight: 500; }
+.termo { position: absolute; right: 20px; bottom: 66px; height: 50%; width: auto; }
+.sc-mm { fill: var(--on-primary-c); font-size: 14px; }
+.sc-mm .v { font-size: 17px; font-weight: 500; }
 .sc-fiume { fill: none; stroke: var(--primary); stroke-width: 10; stroke-linecap: round; opacity: .35; }
 .k-prim { stroke: var(--primary); }
 .sc-fiume.via { opacity: .12; }
@@ -329,11 +342,15 @@ th:first-child { text-align: left; }
 @media (max-width: 359px) {
   .stato { padding: 0 8px 0 6px; font-size: 12px; }
   h1 { font-size: 18px; }
+  .termo { right: 10px; }
   .segmenti button { padding: 0 4px; font-size: 13px; }
 }
 @media (min-width: 600px) {
   .card { padding: 20px; }
   .card.eroe { padding: 24px; }
+  .eroe .altri { flex-direction: row; row-gap: 4px; flex-wrap: wrap; padding-right: 132px; }
+  .eroe .spiega { padding-right: 160px; }
+  .termo { right: 24px; bottom: 84px; }
   .riquadri { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     .segmenti { max-width: 400px; }
 }
@@ -385,6 +402,7 @@ th:first-child { text-align: left; }
   <symbol id="i-fulmine" viewBox="0 0 24 24"><path d="M7 2v11h3v9l7-12h-4l4-8z"/></symbol>
   <symbol id="i-sin" viewBox="0 0 24 24"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></symbol>
   <symbol id="i-des" viewBox="0 0 24 24"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></symbol>
+  <symbol id="i-freccia" viewBox="0 0 24 24"><path d="M12 3.500l-7.500 7.500 1.800 1.800 4.400-4.400V20.500h2.600V8.400l4.400 4.400 1.800-1.800z"/></symbol>
   <symbol id="i-giu" viewBox="0 0 24 24"><path d="M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z"/></symbol>
 </svg>
 
@@ -409,9 +427,10 @@ th:first-child { text-align: left; }
       <h2>Fuori ci sono</h2>
       <button class="apri" type="button" data-vai="storico:g-temp" aria-label="Vedi il grafico della temperatura di oggi"><svg class="ico" aria-hidden="true"><use href="#i-des"/></svg></button>
       <p class="grande" id="fuori">--</p>
+      <p class="altri"><span>Umidità <b id="e-umid">--</b></span><span>Pressione <b id="e-pres">--</b></span><span>Quota neve <b id="e-neve">--</b></span></p>
       <p class="spiega" id="spiega">Aspetto la prima lettura.</p>
       <div class="scena">
-        <svg viewBox="0 0 460 206" role="img" aria-label="Disegno del paesaggio con il tempo di adesso, la casa, il termometro e il fiume">
+        <svg viewBox="0 0 460 206" role="img" aria-label="Disegno del paesaggio con il tempo di adesso, la casa e il fiume">
           <path class="sc-monte-a" d="M8 172 96 84l46 44 62-72 84 86 50-40 114 70z"/>
           <path class="sc-neve-cima" d="M204 56l-19 22 12-3 8 9 10-8 11 2z"/>
           <path class="sc-monte-b" d="M8 172l70-42 60 30 74-40 90 44 64-28 86 36z"/>
@@ -440,19 +459,20 @@ th:first-child { text-align: left; }
           <path class="sc-tetto" d="M198 88 138 136l7 8 53-43 53 43 7-8z"/>
           <rect class="sc-finestra" x="210" y="140" width="20" height="18" rx="2"/>
           <path class="sc-porta" d="M176 171v-25a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v25z"/>
-          <!-- termometro -->
-          <g transform="translate(-40)">
-            <path class="sc-tacca" d="M418 58h8M418 80h8M418 102h8M418 124h8"/>
-            <path class="sc-tubo" d="M390 46a10 10 0 0 1 20 0v88a18 18 0 1 1-20 0z"/>
-            <circle class="sc-merc" cx="400" cy="149" r="12"/>
-            <rect class="sc-merc sc-col" id="sc-col" x="395" y="46" width="10" height="98" rx="4" style="transform:scaleY(0)"/>
-          </g>
-          <g class="sc-mm" id="sc-mm" style="display:none"><text x="392" y="58">max</text><text class="v" id="sc-max" x="392" y="80"></text><text x="392" y="118">min</text><text class="v" id="sc-min" x="392" y="140"></text></g>
           <!-- fiume -->
           <path class="sc-fiume via" id="sc-fiume" d="M14 190q27-8 54 0t54 0 54 0 54 0 54 0 54 0 54 0 54 0"/>
           <path class="punti k-prim" id="sc-acqua" d="M14 190q27-8 54 0t54 0 54 0 54 0 54 0 54 0 54 0 54 0"/>
         </svg>
+        <p class="portata">Piave <b id="e-piave">--</b></p>
       </div>
+      <!-- termometro: sempre alto metà del riquadro -->
+      <svg class="termo" id="termo" viewBox="6 .8 98 169.4" role="img" aria-label="Termometro">
+        <path class="sc-tacca" d="M40 30h7M40 60h7M40 90h7M40 120h7"/>
+        <path class="sc-tubo" d="M16 12a10 10 0 0 1 20 0v124a18 18 0 1 1-20 0z"/>
+        <circle class="sc-merc" cx="26" cy="151" r="12"/>
+        <rect class="sc-merc sc-col" id="sc-col" x="21" y="12" width="10" height="134" rx="4" style="transform:scaleY(0)"/>
+        <g class="sc-mm" id="sc-mm" style="display:none"><text x="52" y="34">max</text><text class="v" id="sc-max" x="52" y="52"></text><text x="52" y="104">min</text><text class="v" id="sc-min" x="52" y="122"></text></g>
+      </svg>
     </div>
 
     <div class="card larga" id="c-pioggia" hidden>
@@ -510,6 +530,13 @@ th:first-child { text-align: left; }
       <h2 class="con-sub">Nelle prossime ore</h2>
       <p class="sub">Previsioni, non misure della stazione</p>
       <div class="riquadri" id="prossime"></div>
+    </div>
+
+    <div class="card larga" id="c-zero" hidden>
+      <h2 class="con-sub">Zero termico</h2>
+      <p class="sub" id="z-testo"></p>
+      <div id="g-zero"></div>
+      <p class="nota">È la quota, sul livello del mare, sopra la quale l'aria è sotto 0 °C. È una previsione per le prossime 48 ore, non una misura della stazione.</p>
     </div>
 
     <div class="card larga">
@@ -657,7 +684,7 @@ function chiedi(q) {
 /* ---------- Previsioni (Open-Meteo) ---------- */
 var PREV = 'https://api.open-meteo.com/v1/forecast?latitude=46.0186&longitude=11.9931'
   + '&current=weather_code,is_day,wind_speed_10m'
-  + '&hourly=temperature_2m,precipitation,precipitation_probability,wind_speed_10m,weather_code,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high'
+  + '&hourly=temperature_2m,precipitation,precipitation_probability,wind_speed_10m,weather_code,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,freezing_level_height'
   + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset'
   + '&forecast_days=7&timezone=Europe%2FRome&timeformat=unixtime';
 var prev = null, prevTs = 0, prevErr = false;
@@ -701,6 +728,8 @@ function oreAcqua(quante) {
 }
 var inizio = function (i) { return prev.hourly.time[i] - 3600; };
 var numOra = function (t) { return parseInt(ora(t), 10); };
+/* Stima: la neve di solito arriva circa 300 m sotto lo zero termico. */
+var quotaNeve = function (zero) { return Math.max(0, Math.round((zero - 300) / 100) * 100); };
 var massimo = function (a) { a = a.filter(function (v) { return !manca(v); }); return a.length ? Math.max.apply(null, a) : null; };
 var gradi = function (v) { return manca(v) ? '--' : n(v, 1) + '\u00a0°C'; };
 
@@ -717,7 +746,7 @@ function previsioni() {
         '<span class="tt"><span class="sr">Massima </span><b>' + n(d.temperature_2m_max[i]) + '°</b> <span class="sub"><span class="sr">minima </span>' + n(d.temperature_2m_min[i]) + '°</span></span></div>';
     }).join(''));
   }
-  var h = prev && prev.hourly, i48 = ore(48), i24 = oreAcqua(24);
+  var h = prev && prev.hourly, i48 = ore(48), i24h = ore(24), i24 = oreAcqua(24);
   var linea48 = function (campo, x) {
     return Object.assign({
       tipo: 'linee', da: i48.length ? h.time[i48[0]] : 0, a: i48.length ? h.time[i48[i48.length - 1]] : 1, vuoto: no,
@@ -727,6 +756,17 @@ function previsioni() {
     }, x);
   };
   gPT.dati(linea48('temperature_2m', { unita: '°C', valore: gradi, descr: 'Temperatura prevista nelle prossime 48 ore.', serie: [{ nome: 'Fuori', colore: C.ombra }] }));
+  var zero = h && h.freezing_level_height || [], z24 = i24h.map(function (i) { return zero[i]; }).filter(function (v) { return !manca(v); });
+  $('c-zero').hidden = !z24.length;
+  if (z24.length) {
+    var dieci = function (v) { return n(Math.round(v / 10) * 10) + '\u00a0m'; };
+    var za = zero[i24h[0]], lo = Math.min.apply(null, z24), hi = Math.max.apply(null, z24);
+    var zn = i24.filter(function (i) { return h.precipitation[i] >= .1 && !manca(zero[i]); }).map(function (i) { return zero[i]; });
+    var qn = zn.length ? quotaNeve(Math.min.apply(null, zn)) : null;
+    $('z-testo').textContent = (manca(za) ? '' : 'Adesso a circa ' + dieci(za) + '. ') + (dieci(lo) === dieci(hi) ? 'Stabile nelle prossime 24 ore.' : 'Nelle prossime 24 ore tra ' + n(Math.round(lo / 10) * 10) + ' e ' + dieci(hi) + '.') +
+      (qn === null ? '' : qn <= 300 ? ' Con le precipitazioni previste la neve può arrivare fino a Cesana.' : ' Con le precipitazioni previste la neve può scendere fino a circa ' + n(qn) + '\u00a0m.');
+    gZero.dati(linea48('freezing_level_height', { unita: 'm', passoMin: 100, valore: function (v) { return con(v, 0, 'm'); }, descr: 'Quota dello zero termico prevista nelle prossime 48 ore.', serie: [{ nome: 'Zero termico', colore: C.ombra }] }));
+  }
   gPV.dati(linea48('wind_speed_10m', { unita: 'km/h', min: 0, minimo: 10, valore: function (v) { return con(v, 0, 'km/h'); }, descr: 'Vento previsto nelle prossime 48 ore.', serie: [{ nome: 'Vento', colore: C.altro }] }));
   var secco = i24.length && !massimo(i24.map(function (i) { return h.precipitation[i]; }));
   gPP.dati({
@@ -844,20 +884,32 @@ function piaveStato(v) {
   /* Stesse soglie della stazione meteo. */
   return manca(v) ? '--' : v > 100 ? 'In piena' : v <= 17 ? 'Poca acqua' : 'Normale';
 }
+/* La temperatura "fuori": quella all'ombra, o quella al sole quando è più bassa. */
+function minore(a, b) { return manca(a) || manca(b) || b >= a ? a : b; }
+function fuoriDi(x) { return x ? minore(x.ombra, x.sole) : null; }
+/* Freccia accanto alla temperatura: rispetto a un'ora fa, sotto un quarto di grado è stabile e non c'è freccia. */
+function freccia(v, u) {
+  if (manca(v) || manca(u)) return '';
+  var k = v - u > .25 ? ['su', 'in salita'] : v - u < -.25 ? ['giu', 'in calo'] : null;
+  return (k ? '<i class="fr ' + k[0] + '" title="Temperatura ' + k[1] + '">' + icona('freccia') + '<span class="sr">' + k[1] + '</span></i>' : '') + '<b>' + (v - u >= .05 ? '+' : '') + n(v - u, 1) + '°/h</b>';
+}
 function frase(d, w) {
   var v = d.valori.ombra;
   if (manca(v)) return 'La temperatura non è disponibile in questo momento.';
-  var t = w ? w[0] + '. ' : '', u = d.unOraFa && d.unOraFa.ombra, o = d.oggi.ombra;
-  if (!manca(u)) t += v - u > .25 ? "Più caldo di un'ora fa. " : v - u < -.25 ? "Più freddo di un'ora fa. " : 'Temperatura stabile. ';
-  if (o) t += o.min === o.max ? '' : 'Oggi tra ' + n(o.min, 1) + ' e ' + n(o.max, 1) + '\u00a0°C.';
-  return t;
+  return w ? w[0] : '';
 }
 function disegna() {
   var muto = Date.now() - arrivato > VECCHIO * 1000;
   var fermo = !!ultimo && ultimo.ora - ultimo.ts > VECCHIO;
   var buono = ultimo && !fermo && !muto, d = buono ? ultimo : VUOTA, v = d.valori, w = prev ? tempo(prev.current.weather_code) : null;
   avvisi(fermo, muto);
-  html($('fuori'), manca(v.ombra) ? '--' : n(v.ombra, 1) + '<span>°C</span>');
+  var f = fuoriDi(v);
+  html($('fuori'), manca(f) ? '--' : n(f, 1) + '<span>°C</span><small>' + freccia(f, fuoriDi(d.unOraFa)) + '</small>');
+  $('e-piave').textContent = con(v.piave, 1, 'm³/s');
+  var z0 = prev && prev.hourly.freezing_level_height ? prev.hourly.freezing_level_height[ore(1)[0]] : null;
+  $('e-neve').textContent = manca(z0) ? '--' : con(quotaNeve(z0), 0, 'm');
+  $('e-umid').textContent = manca(v.umidita) ? '--' : n(v.umidita) + '%';
+  $('e-pres').textContent = con(d.pressione.mare, 0, 'hPa');
   $('spiega').textContent = ultimo || fallite ? frase(d, w) : 'Aspetto la prima lettura.';
 
   /* scena: cambiano solo classi e stili, così le animazioni non ripartono */
@@ -866,10 +918,11 @@ function disegna() {
   if ($('cielo').getAttribute('data-c') !== cielo) $('cielo').setAttribute('data-c', cielo);
   var vento = prev ? prev.current.wind_speed_10m : null;
   $('sc-albero').classList.toggle('vento', vento >= 12);
-  $('sc-col').style.transform = 'scaleY(' + (manca(v.ombra) ? 0 : Math.max(.08, Math.min(1, (v.ombra + 15) / 55))) + ')';
-  var mm = d.oggi.ombra;
+  $('sc-col').style.transform = 'scaleY(' + (manca(f) ? 0 : Math.max(.08, Math.min(1, (f + 15) / 55))) + ')';
+  var mo = d.oggi.ombra, ms = d.oggi.sole || {}, mm = mo && { min: minore(mo.min, ms.min), max: minore(mo.max, ms.max) };
   $('sc-mm').style.display = mm ? '' : 'none';
   if (mm) { $('sc-max').textContent = n(mm.max, 1) + '°'; $('sc-min').textContent = n(mm.min, 1) + '°'; }
+  $('termo').setAttribute('aria-label', 'Termometro' + (mm ? ': oggi massima ' + n(mm.max, 1) + '°, minima ' + n(mm.min, 1) + '°' : ''));
   $('sc-fiume').classList.toggle('via', manca(v.piave));
   $('sc-acqua').classList.toggle('on', !manca(v.piave));
 
@@ -879,7 +932,7 @@ function disegna() {
     r.querySelector('b').textContent = gradi(v[k]);
     r.querySelector('.sub').textContent = o ? 'Oggi tra ' + n(o.min, 1) + ' e ' + n(o.max, 1) : '--';
   });
-  elenco($('confronto'), [['Fuori ieri a quest\'ora', gradi(d.ieri && d.ieri.ombra)], ["Fuori un'ora fa", gradi(d.unOraFa && d.unOraFa.ombra)]]);
+  elenco($('confronto'), [['Fuori ieri a quest\'ora', gradi(fuoriDi(d.ieri))], ["Fuori un'ora fa", gradi(fuoriDi(d.unOraFa))]]);
 
   /* umidità */
   var u = v.umidita;
@@ -937,7 +990,8 @@ function avvisi(fermo, muto) {
       st = ['avviso', 'Dati parziali', true];
       a.push(['avviso', m.length > 1 ? 'Alcuni termometri non rispondono' : 'Il termometro ' + m[0] + ' non risponde', (m.length > 1 ? 'Mancano quelli ' + m.join(', ') + '. ' : '') + 'Controlla che la batteria del sensore sia carica.', true]);
     }
-    if (!manca(u.valori.ombra) && u.valori.ombra <= 1) a.push(['info', 'Possibile ghiaccio', 'Fuori ci sono ' + gradi(u.valori.ombra) + ': attenzione su strade, scale e vialetti.', false]);
+    var fu = fuoriDi(u.valori);
+    if (!manca(fu) && fu <= 1) a.push(['info', 'Possibile ghiaccio', 'Fuori ci sono ' + gradi(fu) + ': attenzione su strade, scale e vialetti.', false]);
     if (u.valori.piave > 100) a.push(['info', 'Il Piave è in piena', 'Portata di ' + con(u.valori.piave, 0, 'm³/s') + ': stai lontano dalle rive e segui gli avvisi del Comune.', false]);
   }
   html($('avvisi'), a.map(function (x) { return '<div class="avviso' + (x[3] ? ' guasto' : '') + '">' + icona(x[0]) + '<div><b>' + x[1] + '</b>' + x[2] + '</div></div>'; }).join(''));
@@ -1066,7 +1120,7 @@ function Grafico(id) {
   return g;
 }
 var gTemp = Grafico('g-temp'), gUmid = Grafico('g-umid'), gPiave = Grafico('g-piave'), gPres = Grafico('g-pres'), gPT = Grafico('g-ptemp'), gPP = Grafico('g-ppiog'), gPV = Grafico('g-pvento'),
-  gPiog = Grafico('g-pioggia'), gGT = Grafico('g-gt'), gGP = Grafico('g-gp'), gGN = Grafico('g-gn'), gGV = Grafico('g-gv');
+  gPiog = Grafico('g-pioggia'), gGT = Grafico('g-gt'), gGP = Grafico('g-gp'), gGN = Grafico('g-gn'), gGV = Grafico('g-gv'), gZero = Grafico('g-zero');
 var C = { ombra: 'var(--rete)', sole: 'var(--sole)', altro: 'var(--primary)' };
 
 /* ---------- Storico ---------- */
