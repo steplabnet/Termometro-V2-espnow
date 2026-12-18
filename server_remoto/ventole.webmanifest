@@ -1,0 +1,32 @@
+{
+  "id": "/ventole.php",
+  "name": "Ventole di casa",
+  "short_name": "Ventole",
+  "description": "Ventole di bagno e ufficio: stato e comandi.",
+  "lang": "it",
+  "start_url": "ventole.php",
+  "scope": "ventole.php",
+  "display": "standalone",
+  "background_color": "#f1f5f9",
+  "theme_color": "#0284c7",
+  "icons": [
+    {
+      "src": "ventole-icona-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "ventole-icona-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "ventole-icona-piena-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -28,6 +28,10 @@ const REQ_WAIT     = 5.0;    // seconds to wait for the Pi's snapshot
 const ACK_WAIT     = 15.0;   // seconds to wait for the Pi to confirm a command
 const AUTH_COOKIE  = 'crono_auth';
 const AUTH_DAYS    = 180;
+// Makes the page installable as an app, on the login form too.
+const APP_HEAD     = '<link rel="manifest" href="ventole.webmanifest">'
+                   . '<link rel="icon" type="image/png" sizes="192x192" href="ventole-icona-192.png">'
+                   . '<link rel="apple-touch-icon" href="ventole-icona-180.png">';
 
 function auth_ok(): bool {
   $c = (string)($_COOKIE[AUTH_COOKIE] ?? '');
@@ -66,6 +70,7 @@ if (!auth_ok()) {
 <!DOCTYPE html>
 <html lang="it"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Ventole</title>
+<?= APP_HEAD, PHP_EOL ?>
 <style>
   :root { --bg:#f1f5f9; --card:#fff; --text:#1e293b; --accent:#0284c7; --hot:#dc2626; --line:#e2e8f0; }
   @media (prefers-color-scheme: dark) { :root { --bg:#0f172a; --card:#1e293b; --text:#f1f5f9; --accent:#38bdf8; --hot:#f87171; --line:#334155; } }
@@ -150,6 +155,8 @@ header('Cache-Control: no-store');
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Ventole — Bagno e Ufficio</title>
+  <meta name="theme-color" content="#0284c7">
+  <?= APP_HEAD, PHP_EOL ?>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
   <style>
     :root {
