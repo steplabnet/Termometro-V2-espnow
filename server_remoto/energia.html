@@ -164,6 +164,16 @@ h2 { font-size: 16px; line-height: 24px; font-weight: 500; }
 .fl-nodo .v { fill: var(--testo); font-size: 15px; font-weight: 500; }
 .fl-nodo.via circle, .fl-nodo.via use { opacity: .45; }
 
+/* Elettrodomestici, sotto la scena */
+.elettro { margin-top: 12px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
+.elettro h3 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 500; }
+.elettro h3 + ul { margin-top: 8px; }
+.elettro ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.elettro ul + h3 { margin-top: 12px; }
+.elettro li { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px 0 8px; border-radius: 12px; background: var(--card); color: var(--testo); font-weight: 500; }
+.elettro .ico { width: 20px; height: 20px; color: var(--batt); }
+.elettro .forse .ico { color: var(--sole); }
+
 /* Ripartizione */
 .riparto { display: flex; gap: 2px; height: 20px; border-radius: 6px; overflow: hidden; }
 .riparto:empty { background: var(--sup-alta); }
@@ -329,6 +339,10 @@ th:first-child { text-align: left; }
   <symbol id="i-attesa" viewBox="0 0 24 24"><path d="M6 2v6l4 4-4 4v6h12v-6l-4-4 4-4V2H6z"/></symbol>
   <symbol id="i-nuvola-no" viewBox="0 0 24 24"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4c-1.48 0-2.85.43-4.01 1.17l1.46 1.46C10.21 6.23 11.08 6 12 6c3.04 0 5.5 2.46 5.5 5.5v.5H19c1.66 0 3 1.34 3 3 0 1.13-.64 2.11-1.56 2.62l1.45 1.45C23.16 18.16 24 16.68 24 15c0-2.64-2.05-4.78-4.65-4.96zM3 5.27l2.75 2.74C2.56 8.15 0 10.77 0 14c0 3.31 2.69 6 6 6h11.73l2 2L21 20.73 4.27 4 3 5.27zM7.73 10l8 8H6c-2.21 0-4-1.79-4-4s1.79-4 4-4h1.73z"/></symbol>
   <symbol id="i-meteo" viewBox="0 0 24 24"><path d="M15 13V5c0-1.660-1.340-3-3-3S9 3.340 9 5v8c-1.210.910-2 2.370-2 4 0 2.760 2.240 5 5 5s5-2.240 5-5c0-1.630-.790-3.090-2-4zm-4-8c0-.550.450-1 1-1s1 .450 1 1h-1v1h1v2h-1v1h1v2h-2V5z"/></symbol>
+  <symbol id="i-lavatrice" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M5 2h14a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM6 4.500h5v1.500H6zM16 4.250h2v2h-2zM12 8.500a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11zM12 10.500a3.500 3.500 0 1 1 0 7 3.500 3.500 0 0 1 0-7z"/></symbol>
+  <symbol id="i-lavastoviglie" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M5 2h14a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM6 4.500h5v1.500H6zM16 4.250h2v2h-2zM6 8.500h12v11H6zM8 10.500h1.500v7H8zM11.250 10.500h1.500v7h-1.500zM14.500 10.500H16v7h-1.500z"/></symbol>
+  <symbol id="i-forno" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M5 2h14a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM6 4.250h2v2H6zM11 4.250h2v2h-2zM16 4.250h2v2h-2zM6 9h12v10H6zM8 11h8v1.500H8z"/></symbol>
+  <symbol id="i-piastra" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM8 7.500a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM8 9.500a1 1 0 1 1 0 2 1 1 0 0 1 0-2zM16 7.500a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM16 9.500a1 1 0 1 1 0 2 1 1 0 0 1 0-2zM8 16h8v1.500H8z"/></symbol>
   <symbol id="i-sin" viewBox="0 0 24 24"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></symbol>
   <symbol id="i-des" viewBox="0 0 24 24"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></symbol>
   <symbol id="i-giu" viewBox="0 0 24 24"><path d="M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z"/></symbol>
@@ -395,6 +409,7 @@ th:first-child { text-align: left; }
           </g>
         </svg>
       </div>
+      <div class="elettro" id="elettro" hidden></div>
     </div>
 
     <div class="card">
@@ -603,6 +618,22 @@ function frase(d, f) {
   return t;
 }
 
+/* Gli elettrodomestici li sceglie il server, con le stesse regole della pagina completa.
+   Si vedono solo se c'è sole o se la batteria ha energia oltre la riserva. */
+var EL = { 'Lavatrice': 'lavatrice', 'Lavastoviglie': 'lavastoviglie', 'Forno': 'forno', 'Piastra induzione': 'piastra' };
+function elettrodomestici(d) {
+  var e = d.elettrodomestici, box = $('elettro'), b = d.batteria, t = '';
+  var lista = function (titolo, nomi, c) {
+    return nomi.length ? '<h3>' + titolo + '</h3><ul class="' + c + '">' + nomi.map(function (x) { return '<li>' + icona(EL[x] || 'casa') + x + '</li>'; }).join('') + '</ul>' : '';
+  };
+  if (e && !manca(d.casa) && (d.sole > 0 || b.carica > b.riserva)) {
+    if (!e.manca) t = lista('Adesso puoi usare', e.si, 'ok') + lista(e.si.length ? 'Questi prenderebbero un po\' di energia dalla rete' : 'Puoi usarli, ma con un po\' di energia dalla rete', e.conRete, 'forse');
+    else t = '<h3>Elettrodomestici: meglio aspettare</h3><p>' + (e.manca === 'batteria' ? 'La batteria è sotto il ' + n(e.minBatteria) + '%: lasciala caricare.' :
+      e.manca === 'sole' ? (d.sole > 0 ? 'Il sole non copre ancora quello che la casa sta usando.' : 'In questo momento non c\'è produzione dal sole.') : 'Non so quanta energia c\'è nella batteria.') + '</p>';
+  }
+  box.hidden = !t; html(box, t);
+}
+
 function punti(id, w, inv) {
   var c = $(id).classList; c.toggle('on', w > SOGLIA); c.toggle('inv', !!inv);
 }
@@ -635,6 +666,8 @@ function disegna() {
   $('sc-cassa').classList.toggle('carica', b.ok && b.potenza > SOGLIA);
   $('sc-pct').textContent = $('fl-pct').textContent = manca(b.carica) ? '--' : n(b.carica) + '%';
   $('sc-carica').style.transform = 'scaleY(' + (manca(b.carica) ? 0 : b.carica / 100) + ')';
+
+  elettrodomestici(d);
 
   /* schema */
   ['sc', 'sb', 'sr', 'rc', 'rb', 'bc', 'br'].forEach(function (k) { punti('f-' + k, f ? f[k] : 0); });

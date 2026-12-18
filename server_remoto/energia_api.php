@@ -44,6 +44,34 @@ function num($v): ?float
   return is_numeric($v) ? (float) $v : null;
 }
 
+/**
+ * Which appliances are worth starting now: the rule of the "Carichi
+ * consigliati" card (meteo_payload in instant_lib.php), with its constants.
+ * The panels must exceed what the house uses and the battery must be at least
+ * at CARICHI_MIN_BATT_SOC; each appliance then has its own surplus threshold.
+ * "si" = sun and battery carry it, "conRete" = part of it would be bought.
+ */
+function elettrodomestici(?float $pv, ?float $casa, ?float $soc): array
+{
+  $avanzo = ($pv === null || $casa === null) ? null : $pv - $casa;
+  $manca = match (true) {
+    $avanzo === null => 'dati',
+    $avanzo <= 0 => 'sole',
+    $soc === null => 'dati',
+    $soc < CARICHI_MIN_BATT_SOC => 'batteria',
+    default => null,
+  };
+  $o = ['manca' => $manca, 'minBatteria' => CARICHI_MIN_BATT_SOC, 'si' => [], 'conRete' => []];
+  if ($manca === null) {
+    $soglie = CARICHI;
+    asort($soglie);
+    foreach ($soglie as $nome => $w) {
+      $o[$avanzo >= $w ? 'si' : 'conRete'][] = $nome;
+    }
+  }
+  return $o;
+}
+
 /** The current reading, from the single row the station keeps updating. */
 function adesso(mysqli $link): array
 {
@@ -75,6 +103,7 @@ function adesso(mysqli $link): array
     'soleMax' => round(pvClearSkyW((float) $now)),
     'rete' => $grid,
     'casa' => $casa,
+    'elettrodomestici' => elettrodomestici($pv, $casa, $soc),
     'batteria' => [
       'ok' => $battOk,
       'ts' => $battTs,
