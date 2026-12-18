@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f8f9ff">
 <meta name="description" content="Temperatura, umidità, pressione, fiume Piave e previsioni a Cesana.">
-<title>Meteo di casa</title>
+<title>Meteo Cesana</title>
 <link rel="manifest" href="meteo.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="meteo-icona-192.png">
 <link rel="apple-touch-icon" href="meteo-icona-180.png">
@@ -109,6 +109,17 @@ main { max-width: 1120px; margin: 0 auto; padding: 0 16px; }
 .card { background: var(--card); border-radius: 20px; padding: 16px; min-width: 0; }
 h2 { font-size: 16px; line-height: 24px; font-weight: 500; }
 .sub { color: var(--testo-2); }
+/* Tocco sui dati: il pulsante copre tutta la scheda e porta al grafico */
+.card { scroll-margin-top: calc(72px + var(--sopra)); }
+.card.tocca { position: relative; }
+.apri { position: absolute; inset: 0; z-index: 1; border: 0; border-radius: inherit; background: none; color: inherit; padding: 16px 12px; display: flex; justify-content: flex-end; align-items: flex-start; }
+.apri .ico { color: var(--testo-2); }
+.eroe .apri .ico { color: inherit; }
+button.riq { border: 0; color: inherit; text-align: left; position: relative; }
+button.riq .ico { position: absolute; top: 8px; right: 4px; width: 20px; height: 20px; color: var(--testo-2); }
+.apri:active { background: color-mix(in srgb, currentColor 8%, transparent); }
+button.riq:active { background: var(--sup-alta); }
+@media (hover: hover) { .apri:hover { background: color-mix(in srgb, currentColor 5%, transparent); } button.riq:hover { background: var(--sup-alta); } }
 .card > h2 { margin-bottom: 12px; }
 .card > h2.con-sub { margin-bottom: 0; }
 .card > h2.con-sub + .sub { margin-bottom: 12px; }
@@ -198,6 +209,7 @@ h2 { font-size: 16px; line-height: 24px; font-weight: 500; }
 /* Riquadri */
 .riquadri { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .riq { background: var(--sup); border-radius: 12px; padding: 12px; min-width: 0; }
+.riq span { display: block; }
 .riq .e { font-size: 12px; line-height: 16px; color: var(--testo-2); }
 .riq .v { font-size: 20px; line-height: 28px; font-weight: 500; margin-top: 2px; }
 .riq .n { font-size: 12px; line-height: 16px; color: var(--testo-2); }
@@ -350,7 +362,7 @@ th:first-child { text-align: left; }
 </svg>
 
 <header class="testata">
-  <h1 id="titolo">Meteo di casa</h1>
+  <h1 id="titolo">Meteo Cesana</h1>
   <div class="stato" id="stato" role="status"><svg class="ico" aria-hidden="true"><use href="#i-attesa"/></svg><span>Mi collego…</span></div>
 </header>
 
@@ -366,8 +378,9 @@ th:first-child { text-align: left; }
 
   <!-- ADESSO -->
   <section id="s-adesso" class="griglia" aria-label="Adesso">
-    <div class="card eroe">
+    <div class="card eroe tocca">
       <h2>Fuori ci sono</h2>
+      <button class="apri" type="button" data-vai="storico:g-temp" aria-label="Vedi il grafico della temperatura di oggi"><svg class="ico" aria-hidden="true"><use href="#i-des"/></svg></button>
       <p class="grande" id="fuori">--</p>
       <p class="spiega" id="spiega">Aspetto la prima lettura.</p>
       <div class="scena">
@@ -412,18 +425,19 @@ th:first-child { text-align: left; }
       </div>
     </div>
 
-    <div class="card">
+    <div class="card tocca">
       <h2>Temperature</h2>
+      <button class="apri" type="button" data-vai="storico:g-temp" aria-label="Vedi il grafico delle temperature di oggi"><svg class="ico" aria-hidden="true"><use href="#i-des"/></svg></button>
       <div class="temp" id="temp">
         <div class="voce"><span class="tondo rete"><svg class="ico" aria-hidden="true"><use href="#i-ombra"/></svg></span><span class="nome">All'ombra<span class="sub">--</span></span><b>--</b></div>
         <div class="voce"><span class="tondo sole"><svg class="ico" aria-hidden="true"><use href="#i-sole"/></svg></span><span class="nome">Al sole<span class="sub">--</span></span><b>--</b></div>
-        <div class="voce"><span class="tondo batt"><svg class="ico" aria-hidden="true"><use href="#i-casa"/></svg></span><span class="nome">In casa<span class="sub">--</span></span><b>--</b></div>
       </div>
       <dl class="elenco" id="confronto" style="margin-top:12px"></dl>
     </div>
 
-    <div class="card">
+    <div class="card tocca">
       <h2>Umidità</h2>
+      <button class="apri" type="button" data-vai="storico:g-umid" aria-label="Vedi il grafico dell'umidità di oggi"><svg class="ico" aria-hidden="true"><use href="#i-des"/></svg></button>
       <div class="anello-box">
         <div class="anello">
           <svg viewBox="0 0 148 148" aria-hidden="true"><circle class="fondo" cx="74" cy="74" r="68"/><circle class="arco" id="arco" cx="74" cy="74" r="68" stroke-dasharray="427.26" stroke-dashoffset="427.26" style="opacity:0;stroke:var(--primary)"/></svg>
@@ -433,8 +447,9 @@ th:first-child { text-align: left; }
       </div>
     </div>
 
-    <div class="card">
+    <div class="card tocca">
       <h2>Fiume Piave</h2>
+      <button class="apri" type="button" data-vai="storico:g-piave" aria-label="Vedi il grafico dell'acqua nel Piave di oggi"><svg class="ico" aria-hidden="true"><use href="#i-des"/></svg></button>
       <div class="voce"><span class="tondo neutro"><svg class="ico" aria-hidden="true"><use href="#i-goccia"/></svg></span><span class="nome" id="p-stato">--</span><b id="p-val">--</b></div>
       <dl class="elenco" id="p-dati"></dl>
     </div>
@@ -468,6 +483,11 @@ th:first-child { text-align: left; }
       <p class="sub">Ora per ora, prossime 24 ore</p>
       <div id="g-ppiog"></div>
       <details id="t-ppiog"><summary>Vedi i numeri<svg class="ico" aria-hidden="true"><use href="#i-giu"/></svg></summary><div></div></details>
+    </div>
+    <div class="card larga">
+      <h2 class="con-sub">Vento</h2>
+      <p class="sub">Prossime 48 ore</p>
+      <div id="g-pvento"></div>
     </div>
     <p class="nota larga">Previsioni calcolate da <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> per Cesana. Possono differire dalle misure della stazione.</p>
   </section>
@@ -564,7 +584,13 @@ function quando(ts, adesso) { return !ts ? 'mai' : iso(ts) === iso(adesso) ? 'al
 var MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
 var icona = function (i) { return '<svg class="ico" aria-hidden="true"><use href="#i-' + i + '"/></svg>'; };
 var html = function (el, h) { if (el._h !== h) { el._h = h; el.innerHTML = h; } };
-var riquadri = function (el, r) { html(el, r.map(function (x) { return '<div class="riq"><div class="e">' + x[0] + '</div><div class="v">' + x[1] + '</div>' + (x[2] ? '<div class="n">' + x[2] + '</div>' : '') + '</div>'; }).join('')); };
+/* r: [etichetta, valore, nota, dove portare al tocco] */
+var riquadri = function (el, r) {
+  html(el, r.map(function (x) {
+    return (x[3] ? '<button type="button" class="riq" data-vai="' + x[3] + '">' + icona('des') : '<div class="riq">') + '<span class="e">' + x[0] + '</span><span class="v">' + x[1] + '</span>' +
+      (x[2] ? '<span class="n">' + x[2] + '</span>' : '') + (x[3] ? '<span class="sr">Vedi il grafico</span></button>' : '</div>');
+  }).join(''));
+};
 var elenco = function (el, r) { html(el, r.map(function (x) { return '<div><dt>' + x[0] + '</dt><dd>' + x[1] + '</dd></div>'; }).join('')); };
 
 function chiedi(q) {
@@ -629,12 +655,16 @@ function previsioni() {
     }).join(''));
   }
   var h = prev && prev.hourly, i48 = ore(48), i24 = ore(24);
-  gPT.dati({
-    tipo: 'linee', unita: '°C', da: i48.length ? h.time[i48[0]] : 0, a: i48.length ? h.time[i48[i48.length - 1]] : 1, vuoto: no, descr: 'Temperatura prevista nelle prossime 48 ore.',
-    serie: [{ nome: 'Fuori', colore: C.ombra }], righe: i48.map(function (i) { return { t: h.time[i], v: [h.temperature_2m[i]] }; }),
-    tacche: function (W) { return i48.filter(function (i) { return parseInt(ora(h.time[i]), 10) % (W < 420 ? 12 : 6) === 0; }).map(function (i) { return [h.time[i], ora(h.time[i])]; }); },
-    valore: gradi, titolo: function (k) { return quandoOra(h.time[i48[k]]); }
-  });
+  var linea48 = function (campo, x) {
+    return Object.assign({
+      tipo: 'linee', da: i48.length ? h.time[i48[0]] : 0, a: i48.length ? h.time[i48[i48.length - 1]] : 1, vuoto: no,
+      righe: i48.map(function (i) { return { t: h.time[i], v: [h[campo][i]] }; }),
+      tacche: function (W) { return i48.filter(function (i) { return parseInt(ora(h.time[i]), 10) % (W < 420 ? 12 : 6) === 0; }).map(function (i) { return [h.time[i], ora(h.time[i])]; }); },
+      titolo: function (k) { return quandoOra(h.time[i48[k]]); }
+    }, x);
+  };
+  gPT.dati(linea48('temperature_2m', { unita: '°C', valore: gradi, descr: 'Temperatura prevista nelle prossime 48 ore.', serie: [{ nome: 'Fuori', colore: C.ombra }] }));
+  gPV.dati(linea48('wind_speed_10m', { unita: 'km/h', min: 0, minimo: 10, valore: function (v) { return con(v, 0, 'km/h'); }, descr: 'Vento previsto nelle prossime 48 ore.', serie: [{ nome: 'Vento', colore: C.altro }] }));
   var secco = i24.length && !massimo(i24.map(function (i) { return h.precipitation[i]; }));
   gPP.dati({
     tipo: 'barre', unita: 'mm', vuoto: no, descr: 'Pioggia o neve prevista ora per ora.', minimo: 1,
@@ -683,7 +713,7 @@ function disegna() {
   $('sc-acqua').classList.toggle('on', !manca(v.piave));
 
   /* temperature */
-  ['ombra', 'sole', 'interno'].forEach(function (k, i) {
+  ['ombra', 'sole'].forEach(function (k, i) {
     var r = $('temp').children[i], o = d.oggi[k];
     r.querySelector('b').textContent = gradi(v[k]);
     r.querySelector('.sub').textContent = o ? 'Oggi tra ' + n(o.min, 1) + ' e ' + n(o.max, 1) : '--';
@@ -715,8 +745,8 @@ function disegna() {
   var pr = massimo(i12.map(function (i) { return h.precipitation_probability[i]; }));
   var ve = massimo(i12.map(function (i) { return h.wind_speed_10m[i]; }));
   riquadri($('prossime'), [
-    ['Pioggia in 12 ore', con(mm, 1, 'mm'), manca(pr) ? '' : 'probabilità ' + n(pr) + '%'],
-    ['Vento in 12 ore', con(ve, 0, 'km/h'), manca(ve) ? '' : ve < 12 ? 'debole' : ve < 30 ? 'moderato' : ve < 50 ? 'forte' : 'molto forte'],
+    ['Pioggia in 12 ore', con(mm, 1, 'mm'), manca(pr) ? '' : 'probabilità ' + n(pr) + '%', 'previsioni:g-ppiog'],
+    ['Vento in 12 ore', con(ve, 0, 'km/h'), manca(ve) ? '' : ve < 12 ? 'debole' : ve < 30 ? 'moderato' : ve < 50 ? 'forte' : 'molto forte', 'previsioni:g-pvento'],
     ['Alba', k0 < 0 ? '--' : ora(g.sunrise[k0])], ['Tramonto', k0 < 0 ? '--' : ora(g.sunset[k0])]
   ]);
   elenco($('i-tec'), [
@@ -739,7 +769,7 @@ function avvisi(fermo, muto) {
     st = ['avviso', 'Dati fermi', true];
     a.push(['avviso', 'La stazione non manda dati', "L'ultimo dato è arrivato " + quando(u.ts, u.ora) + '. Controlla che la centralina di casa sia accesa e che la connessione funzioni.', true]);
   } else if (u) {
-    var m = [['ombra', "all'ombra"], ['sole', 'al sole'], ['interno', 'in casa']].filter(function (x) { return manca(u.valori[x[0]]); }).map(function (x) { return x[1]; });
+    var m = [['ombra', "all'ombra"], ['sole', 'al sole']].filter(function (x) { return manca(u.valori[x[0]]); }).map(function (x) { return x[1]; });
     if (m.length) {
       st = ['avviso', 'Dati parziali', true];
       a.push(['avviso', m.length > 1 ? 'Alcuni termometri non rispondono' : 'Il termometro ' + m[0] + ' non risponde', (m.length > 1 ? 'Mancano quelli ' + m.join(', ') + '. ' : '') + 'Controlla che la batteria del sensore sia carica.', true]);
@@ -865,8 +895,8 @@ function Grafico(id) {
   tutti.push(g);
   return g;
 }
-var gTemp = Grafico('g-temp'), gUmid = Grafico('g-umid'), gPiave = Grafico('g-piave'), gPres = Grafico('g-pres'), gPT = Grafico('g-ptemp'), gPP = Grafico('g-ppiog');
-var C = { ombra: 'var(--rete)', sole: 'var(--sole)', interno: 'var(--batt)', altro: 'var(--primary)' };
+var gTemp = Grafico('g-temp'), gUmid = Grafico('g-umid'), gPiave = Grafico('g-piave'), gPres = Grafico('g-pres'), gPT = Grafico('g-ptemp'), gPP = Grafico('g-ppiog'), gPV = Grafico('g-pvento');
+var C = { ombra: 'var(--rete)', sole: 'var(--sole)', altro: 'var(--primary)' };
 
 /* ---------- Storico ---------- */
 var per = { tipo: 'giorno', rif: iso(Date.now() / 1000) }, giro = 0, storico = null, seguiOggi = true;
@@ -905,7 +935,7 @@ function caricaStorico(zitto) {
     storico = r; mostraStorico(r, tipo, k);
   }, function () {
     if (io === giro && !zitto) mostraStorico(null, tipo, k);
-  }).then(function () { if (io === giro) { $('s-storico').classList.remove('carico'); comandi(); } });
+  }).then(function () { if (io === giro) { $('s-storico').classList.remove('carico'); comandi(); if (!zitto) arriva(true); } });
 }
 function tabella(id, intest, righe) {
   $(id).hidden = !righe.length;
@@ -917,8 +947,8 @@ function mostraStorico(r, tipo, k) {
   var niente = r ? 'Non ci sono dati per questo periodo.' : 'Non riesco a caricare i dati. Controlla la connessione e riprova.';
   var momento = function (ts) { return tipo === 'giorno' ? 'alle ' + ora(ts) : dataOraF.format(ts * 1000); };
   riquadri($('st-tot'), [
-    ['Minima fuori', gradi(o && o.min), o ? momento(o.minTs) : ''], ['Massima fuori', gradi(o && o.max), o ? momento(o.maxTs) : ''],
-    ['Media fuori', gradi(o && o.media)], ['Umidità media', t.umidita ? n(t.umidita.media) + '%' : '--']
+    ['Minima fuori', gradi(o && o.min), o ? momento(o.minTs) : '', 'storico:g-temp'], ['Massima fuori', gradi(o && o.max), o ? momento(o.maxTs) : '', 'storico:g-temp'],
+    ['Media fuori', gradi(o && o.media), '', 'storico:g-temp'], ['Umidità media', t.umidita ? n(t.umidita.media) + '%' : '--', '', 'storico:g-umid']
   ]);
   $('st-nota').hidden = !(r && r.altroSensore);
   $('st-nota').textContent = 'Dal 28 novembre 2025 al 4 luglio 2026 la temperatura fuori viene da un altro sensore esterno e l\'umidità non è disponibile.';
@@ -938,7 +968,7 @@ function mostraStorico(r, tipo, k) {
       }, x);
     };
     $('st-t-sub').textContent = ogni;
-    gTemp.dati(linea([1, 2, 3], { unita: '°C', valore: gradi, descr: 'Temperature della giornata.', serie: [{ nome: 'Ombra', colore: C.ombra }, { nome: 'Sole', colore: C.sole }, { nome: 'In casa', colore: C.interno }] }));
+    gTemp.dati(linea([1, 2], { unita: '°C', valore: gradi, descr: 'Temperature della giornata.', serie: [{ nome: 'Ombra', colore: C.ombra }, { nome: 'Sole', colore: C.sole }] }));
     gUmid.dati(linea([4], { unita: '%', min: 0, max: 100, valore: function (v) { return manca(v) ? '--' : n(v) + '%'; }, descr: 'Umidità della giornata.', serie: [{ nome: 'Umidità', colore: C.altro }] }));
     gPiave.dati(linea([5], { unita: 'm³/s', min: 0, valore: function (v) { return con(v, 1, 'm³/s'); }, descr: 'Portata del Piave nella giornata.', serie: [{ nome: 'Piave', colore: C.altro }] }));
     tabella('t-temp', [], []);
@@ -1008,7 +1038,7 @@ $('anim').addEventListener('click', function () {
   document.documentElement.classList.toggle('ferme', !si); this.setAttribute('aria-checked', String(si));
 });
 /* ---------- Sezioni e ciclo ---------- */
-var SEZ = { adesso: 'Meteo di casa', previsioni: 'Previsioni', storico: 'Storico', impostazioni: 'Impostazioni' }, sez = '', cambiata = 0;
+var SEZ = { adesso: 'Meteo Cesana', previsioni: 'Previsioni', storico: 'Storico', impostazioni: 'Impostazioni' }, sez = '', cambiata = 0;
 function vai() {
   var s = location.hash.slice(1); if (!Object.prototype.hasOwnProperty.call(SEZ, s)) s = 'adesso';
   if (s === sez) return;
@@ -1020,12 +1050,34 @@ function vai() {
   });
   document.querySelector('.nav a[href="#adesso"]').title = s === 'adesso' ? 'Torna alla stazione meteo' : '';
   $('titolo').textContent = SEZ[s];
-  document.title = s === 'adesso' ? SEZ[s] : SEZ[s] + ' · Meteo di casa';
+  document.title = s === 'adesso' ? SEZ[s] : SEZ[s] + ' · Meteo Cesana';
   window.scrollTo(0, 0);
   if (s === 'storico') caricaStorico();
   if (s === 'adesso') caricaPressione();
   tutti.forEach(function (g) { g.misura(); });
+  arriva(s !== 'storico');
 }
+/* Un dato toccato porta al suo grafico. Lo storico si riempie dopo la risposta
+   del server: si scorre subito e di nuovo a dati arrivati, se nessuno ha mosso la pagina. */
+var meta = null, fermoA = null;
+function arriva(fine) {
+  if (!meta) return;
+  if (fermoA === null || Math.abs(window.scrollY - fermoA) < 2) {
+    var b = $(meta), a = b.querySelector('.grafico');
+    b.closest('.card').scrollIntoView({ block: 'start' });
+    if (a) a.focus({ preventScroll: true });
+    fermoA = window.scrollY;
+  }
+  if (fine) meta = fermoA = null;
+}
+$('s-adesso').parentNode.addEventListener('click', function (e) {
+  var b = e.target.closest('[data-vai]'); if (!b) return;
+  var x = b.dataset.vai.split(':');
+  meta = x[1]; fermoA = null;
+  if (x[0] === sez) { arriva(true); return; }
+  if (x[0] === 'storico') { per.tipo = 'giorno'; seguiOggi = true; }
+  location.hash = x[0];
+});
 var timer = null, lento = 0, chieste = 0, inCorso = false;
 function ciclo() {
   clearTimeout(timer);

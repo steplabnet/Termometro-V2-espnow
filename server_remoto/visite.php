@@ -36,7 +36,7 @@ const PAGE_NAMES = [
   '/temp_stats.php' => 'Statistiche temperatura',
   '/dashboard.php' => 'Dashboard (Fluent)',
   '/energia.html' => 'Energia di casa',
-  '/meteo.html' => 'Meteo di casa',
+  '/meteo.html' => 'Meteo Cesana',
 ];
 const VAR_NAMES = [
   'temperatura' => 'Sole', 'tombra' => 'Ombra', 'tMobile' => 'Interno', 'press' => 'Pressione',

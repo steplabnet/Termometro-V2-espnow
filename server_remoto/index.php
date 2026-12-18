@@ -2639,13 +2639,13 @@ $casaHref = !empty($p['oraria']['casaShow']) ? '#oraria-casa' : 'grafico.php?var
       </div>
     <?php endif; ?>
 
-    <!-- Meteo di casa: link alla pagina meteo pensata per il telefono. -->
+    <!-- Meteo Cesana: link alla pagina meteo pensata per il telefono. -->
     <div class="card border-sky" data-card="meteoCasa">
       <a href="meteo.html">
         <svg xmlns="http://www.w3.org/2000/svg" class="card-icon" style="color:var(--accent-blue);" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z" />
         </svg>
-        <div class="card-label">Meteo di casa</div>
+        <div class="card-label">Meteo Cesana</div>
         <div class="card-value" style="font-size:1.6rem;">Adesso e previsioni</div>
         <div class="rain-chart-caption" style="margin-top:10px; font-size:0.8rem;">Temperature &middot; Umidit&agrave; &middot; Piave</div>
       </a>

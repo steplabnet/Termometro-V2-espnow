@@ -5,7 +5,7 @@
   "description": "Quanta energia usa la casa e da dove arriva: sole, batteria o rete.",
   "lang": "it",
   "start_url": "energia.html",
-  "scope": "./",
+  "scope": "energia.html",
   "display": "standalone",
   "background_color": "#f8f9ff",
   "theme_color": "#f8f9ff",
