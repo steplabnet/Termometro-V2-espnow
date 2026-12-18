@@ -133,6 +133,7 @@ h2 { font-size: 16px; line-height: 24px; font-weight: 500; }
 .sc-polo { fill: var(--on-primary-c); }
 .sc-carica { fill: var(--batt); transform-box: fill-box; transform-origin: bottom; transition: transform .8s ease; }
 .sc-fulmine { fill: #ffd257; stroke: #001d36; stroke-width: 1; stroke-linejoin: round; opacity: 0; }
+.sc-pct { fill: var(--on-primary-c); font-size: 22px; font-weight: 500; text-anchor: middle; }
 .sc-batt { transition: opacity .4s; }
 .sc-batt.via { opacity: .35; }
 .sc-batt.carica .sc-fulmine { opacity: 1; animation: pulsa 1.6s ease-in-out infinite; }
@@ -373,6 +374,7 @@ th:first-child { text-align: left; }
           <!-- batteria -->
           <path class="sc-filo" d="M296 168H362"/>
           <path class="punti k-batt" id="sc-batt" d="M296 168H362"/>
+          <text class="sc-pct" id="sc-pct" x="390" y="93">--</text>
           <g class="sc-batt via" id="sc-cassa">
             <rect class="sc-polo" x="380" y="104" width="20" height="8" rx="2"/>
             <rect class="sc-cassa" x="363" y="111" width="54" height="80" rx="8"/>
@@ -396,7 +398,7 @@ th:first-child { text-align: left; }
         <path class="punti k-batt" id="f-br" d="M246 160H74"/>
         <g class="fl-nodo" id="n-sole"><circle cx="160" cy="34" r="28" fill="var(--sole-bg)"/><use href="#i-sole" x="148" y="22" width="24" height="24" fill="var(--sole)"/><text class="v" x="160" y="80">--</text><text x="160" y="96">Sole</text></g>
         <g class="fl-nodo" id="n-rete"><circle cx="46" cy="160" r="28" fill="var(--rete-bg)"/><use href="#i-rete" x="34" y="148" width="24" height="24" fill="var(--rete)"/><text class="v" x="46" y="206">--</text><text x="46" y="222">Rete</text></g>
-        <g class="fl-nodo" id="n-batt"><circle cx="274" cy="160" r="28" fill="var(--batt-bg)"/><use href="#i-batt" x="262" y="148" width="24" height="24" fill="var(--batt)"/><text class="v" x="274" y="206">--</text><text x="274" y="222">Batteria</text></g>
+        <g class="fl-nodo" id="n-batt"><circle cx="274" cy="160" r="28" fill="var(--batt-bg)"/><use href="#i-batt" x="262" y="148" width="24" height="24" fill="var(--batt)"/><text class="v" x="274" y="206">--</text><text x="274" y="222">Batteria</text><text class="v" id="fl-pct" x="274" y="123">--</text></g>
         <g class="fl-nodo" id="n-casa"><circle cx="160" cy="248" r="28" fill="var(--secondary-c)"/><use href="#i-casa" x="148" y="236" width="24" height="24" fill="var(--on-secondary-c)"/><text class="v" x="160" y="294">--</text><text x="160" y="310">Casa</text></g>
       </svg>
     </div>
@@ -613,6 +615,7 @@ function disegna() {
   punti('sc-batt', Math.abs(b.potenza || 0), b.potenza < 0);
   $('sc-cassa').classList.toggle('via', !b.ok);
   $('sc-cassa').classList.toggle('carica', b.ok && b.potenza > SOGLIA);
+  $('sc-pct').textContent = $('fl-pct').textContent = manca(b.carica) ? '--' : n(b.carica) + '%';
   $('sc-carica').style.transform = 'scaleY(' + (manca(b.carica) ? 0 : b.carica / 100) + ')';
 
   /* schema */
