@@ -26,6 +26,10 @@ const LOCAL_URL    = 'http://stazionemeteo.local/crono.php';
 const LOCAL_EDITOR = 'http://stazionemeteo.local/cronotermostato.php';
 const AUTH_COOKIE  = 'crono_auth';
 const AUTH_DAYS    = 180;
+// Makes the page installable as an app, on the login form too.
+const APP_HEAD     = '<link rel="manifest" href="crono.webmanifest">'
+                   . '<link rel="icon" type="image/png" sizes="192x192" href="crono-icona-192.png">'
+                   . '<link rel="apple-touch-icon" href="crono-icona-180.png">';
 
 // ── Auth: password → signed cookie (no PHP session, so it survives for months) ─
 function auth_ok(): bool {
@@ -46,6 +50,7 @@ function login_page(string $err): void {
 <!DOCTYPE html>
 <html lang="it"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Crono Ufficio</title>
+<?= APP_HEAD, PHP_EOL ?>
 <style>
   :root { --bg:#f1f5f9; --card:#fff; --text:#1e293b; --muted:#64748b; --accent:#9333ea; --hot:#dc2626; --line:#e2e8f0; }
   @media (prefers-color-scheme: dark) { :root { --bg:#0f172a; --card:#1e293b; --text:#f1f5f9; --muted:#94a3b8; --accent:#a855f7; --hot:#f87171; --line:#334155; } }
@@ -164,6 +169,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 // ── Page ────────────────────────────────────────────────────────────────────
 [$snap, $err] = fetch_snapshot();
+ob_start();
 render_crono_page($snap ?? [], [
   'flash'          => (string)($_GET['m'] ?? ''),
   'flash_ok'       => ($_GET['ok'] ?? '1') === '1',
@@ -174,6 +180,8 @@ render_crono_page($snap ?? [], [
   'other_href'     => LOCAL_URL,
   'other_label'    => 'Versione locale (senza internet) →',
 ]);
-// crono_ui.php is shared with the Pi, so the visit beacon is added here
-// (after </html>: browsers still run it as part of the body).
+// crono_ui.php is shared with the Pi, so what only the remote page needs is
+// added here: the app links in the head and the visit beacon (after </html>:
+// browsers still run it as part of the body).
+echo preg_replace('~</head>~', '  ' . APP_HEAD . PHP_EOL . '</head>', (string)ob_get_clean(), 1);
 echo '<script src="visite.js?v=2" defer></script>', PHP_EOL;
