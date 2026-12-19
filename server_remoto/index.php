@@ -414,7 +414,7 @@ th:first-child { text-align: left; }
 <nav class="nav" aria-label="Sezioni">
   <a href="#adesso"><span class="pillola"><svg class="ico" aria-hidden="true"><use href="#i-casa"/></svg></span>Adesso</a>
   <a href="#previsioni"><span class="pillola"><svg class="ico" aria-hidden="true"><use href="#i-calendario"/></svg></span>Previsioni</a>
-  <a href="#storico"><span class="pillola"><svg class="ico" aria-hidden="true"><use href="#i-storico"/></svg></span>Storico</a>
+  <a href="fulldata.php"><span class="pillola"><svg class="ico" aria-hidden="true"><use href="#i-storico"/></svg></span>Tutti i dati</a>
   <a href="#impostazioni"><span class="pillola"><svg class="ico" aria-hidden="true"><use href="#i-ingr"/></svg></span>Impostazioni</a>
 </nav>
 
@@ -1271,6 +1271,7 @@ function vai() {
   Object.keys(SEZ).forEach(function (k) {
     $('s-' + k).hidden = k !== s;
     var a = document.querySelector('.nav a[href="#' + k + '"]');
+    if (!a) return; /* Storico non ha un tasto nel menu */
     if (k === s) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
   $('titolo').textContent = SEZ[s];
