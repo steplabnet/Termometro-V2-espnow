@@ -60,6 +60,8 @@ TARGETS=(
   "meteo-fan-remote.service|/var/www/html|"
   "bagno_humidity.py|/var/www/html|meteo-bagno-hum.service"
   "meteo-bagno-hum.service|/var/www/html|"
+  "consigli.py|/var/www/html|meteo-consigli.service"
+  "meteo-consigli.service|/var/www/html|"
   # rtl433-collector.py / rtl433-collector.service go to /usr/local/bin and
   # /etc/systemd/system, which need sudo: see RADIO_RTL433.md for the install.
 )

@@ -1,0 +1,23 @@
+# systemd unit for consigli.py (when to run the appliances -> casa/consigli).
+#
+#   sudo cp /var/www/html/meteo-consigli.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now meteo-consigli
+#   journalctl -u meteo-consigli -f
+
+[Unit]
+Description=Appliance advice from the solar forecast -> mqtt1.steplab.net
+After=network-online.target meteo-receiver.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=admin
+WorkingDirectory=/var/www/html
+ExecStart=/usr/bin/python3 /var/www/html/consigli.py
+Restart=always
+RestartSec=10
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

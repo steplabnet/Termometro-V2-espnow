@@ -48,6 +48,7 @@ PHP_FILES=(
   store_lib.php
   ingest.php
   ingest_secret.php
+  consigli_api.php
   carica_dati.php
   crono.php
   mqtt_lite.php

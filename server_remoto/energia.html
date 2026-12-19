@@ -173,6 +173,13 @@ h2 { font-size: 16px; line-height: 24px; font-weight: 500; }
 .elettro li { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px 0 8px; border-radius: 12px; background: var(--card); color: var(--testo); font-weight: 500; }
 .elettro .ico { width: 20px; height: 20px; color: var(--batt); }
 .elettro .forse .ico { color: var(--sole); }
+.elettro .no .ico { color: var(--testo-2); }
+.elettro a { color: inherit; font-weight: 500; display: inline-block; padding: 4px 0; }
+.elettro li .sub { display: block; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--testo-2); }
+.elettro .quando li { padding-top: 6px; padding-bottom: 6px; }
+.elettro * + p { margin-top: 8px; }
+.elettro p + h3 { margin-top: 12px; }
+.elettro h3 + p { margin-top: 0; }
 
 /* Ripartizione */
 .riparto { display: flex; gap: 2px; height: 20px; border-radius: 6px; overflow: hidden; }
@@ -529,6 +536,11 @@ th:first-child { text-align: left; }
     <p class="nota larga">Le impostazioni restano solo su questo dispositivo.</p>
   </section>
 
+  <a class="card meteo" href="elettrodomestici.html">
+    <span class="tondo"><svg class="ico" aria-hidden="true"><use href="#i-lavatrice"/></svg></span>
+    <span class="nome"><b>Elettrodomestici</b><span class="sub">Quando usarli questa settimana</span></span>
+    <svg class="ico" aria-hidden="true"><use href="#i-des"/></svg>
+  </a>
   <a class="card meteo" href="index.php">
     <span class="tondo"><svg class="ico" aria-hidden="true"><use href="#i-meteo"/></svg></span>
     <span class="nome"><b>Stazione meteo</b><span class="sub">Temperature, pioggia e previsioni</span></span>
@@ -579,9 +591,9 @@ var html = function (el, h) { if (el._h !== h) { el._h = h; el.innerHTML = h; } 
 var riquadri = function (el, r) { html(el, r.map(function (x) { return '<div class="riq"><div class="e">' + x[0] + '</div><div class="v">' + x[1] + '</div>' + (x[2] ? '<div class="n">' + x[2] + '</div>' : '') + '</div>'; }).join('')); };
 var elenco = function (el, r) { html(el, r.map(function (x) { return '<div><dt>' + x[0] + '</dt><dd>' + x[1] + '</dd></div>'; }).join('')); };
 
-function chiedi(q) {
+function chiedi(q, api) {
   var c = new AbortController(), t = setTimeout(function () { c.abort(); }, 10000);
-  return fetch(API + (q ? '?' + q : ''), { cache: 'no-store', signal: c.signal }).then(function (r) {
+  return fetch((api || API) + (q ? '?' + q : ''), { cache: 'no-store', signal: c.signal }).then(function (r) {
     if (!r.ok) throw new Error('server');
     return r.json();
   }).finally(function () { clearTimeout(t); });
@@ -618,18 +630,39 @@ function frase(d, f) {
   return t;
 }
 
-/* Gli elettrodomestici li sceglie il server, con le stesse regole della pagina completa.
-   Si vedono solo se c'è sole o se la batteria ha energia oltre la riserva. */
+/* I consigli sugli elettrodomestici li calcola il Raspberry (consigli.py): qui si mostrano e basta. */
 var EL = { 'Lavatrice': 'lavatrice', 'Lavastoviglie': 'lavastoviglie', 'Forno': 'forno', 'Piastra induzione': 'piastra' };
+var cons = null, consTs = 0;
+function caricaConsigli() {
+  chiedi('', 'consigli_api.php').then(function (r) {
+    cons = r.consigli && r.ora - r.consigli.ts < 900 ? r.consigli : null; consTs = Date.now(); disegna();
+  }, function () {});
+}
+var giornoS = new Intl.DateTimeFormat('it-IT', { weekday: 'long', timeZone: ROMA });
+function quandoUsare(p, adesso) {
+  var g = iso(p.da);
+  return (g === iso(adesso) ? 'oggi' : g === iso(adesso + 86400) ? 'domani' : giornoS.format(p.da * 1000)) + ' dalle ' + ora(p.da) + ' alle ' + ora(p.a);
+}
 function elettrodomestici(d) {
-  var e = d.elettrodomestici, box = $('elettro'), b = d.batteria, t = '';
+  var box = $('elettro'), b = d.batteria, t = '', e = cons && Date.now() - consTs < 900000 ? cons.adesso : null;
   var lista = function (titolo, nomi, c) {
     return nomi.length ? '<h3>' + titolo + '</h3><ul class="' + c + '">' + nomi.map(function (x) { return '<li>' + icona(EL[x] || 'casa') + x + '</li>'; }).join('') + '</ul>' : '';
   };
-  if (e && !manca(d.casa) && (d.sole > 0 || b.carica > b.riserva)) {
-    if (!e.manca) t = lista('Adesso puoi usare', e.si, 'ok') + lista(e.si.length ? 'Questi prenderebbero un po\' di energia dalla rete' : 'Puoi usarli, ma con un po\' di energia dalla rete', e.conRete, 'forse');
-    else t = '<h3>Elettrodomestici: meglio aspettare</h3><p>' + (e.manca === 'batteria' ? 'La batteria è sotto il ' + n(e.minBatteria) + '%: lasciala caricare.' :
-      e.manca === 'sole' ? (d.sole > 0 ? 'Il sole non copre ancora quello che la casa sta usando.' : 'In questo momento non c\'è produzione dal sole.') : 'Non so quanta energia c\'è nella batteria.') + '</p>';
+  if (e && !manca(d.casa)) {
+    if (!e.manca) {
+      t = lista('Adesso puoi usare', e.si, 'ok') + lista(e.si.length ? 'Questi prenderebbero un po\' di energia dalla rete' : 'Puoi usarli, ma con un po\' di energia dalla rete', e.conRete, 'forse');
+      if (e.cala) t += '<p>Se ti servono, avviali subito: dalle ' + ora(e.cala.da) + ' è previsto meno sole' + (e.cala.tempo === 'pioggia' || e.cala.tempo === 'neve' ? ', con ' + e.cala.tempo : '') + '.</p>';
+    } else if (e.sole || b.carica > b.riserva) {
+      t = '<h3>Elettrodomestici: meglio aspettare</h3><p>' + (e.manca === 'batteria' ? 'La batteria è sotto il ' + n(e.minBatteria) + '%: lasciala caricare.' :
+        e.manca === 'sole' ? (e.sole ? 'Il sole non copre ancora quello che la casa sta usando.' : 'In questo momento non c\'è produzione dal sole.') : 'Non so quanta energia c\'è nella batteria.') + '</p>';
+    }
+    var v = (cons.settimana ? cons.settimana.apparecchi : []).filter(function (x) { return x.migliore !== null && x.giorni[x.migliore].da > d.ora && e.si.indexOf(x.nome) < 0; });
+    if (v.length) t += '<h3>Orario previsto migliore</h3><ul class="quando">' + v.map(function (x) {
+      var p = x.giorni[x.migliore];
+      return '<li class="' + (p.livello === 'ideale' ? 'ok' : p.livello === 'buono' ? 'forse' : 'no') + '">' + icona(x.icona) + '<span>' + x.nome + '<span class="sub">' +
+        quandoUsare(p, d.ora) + '</span><span class="sub">' + p.tempo + ' · ' + n(p.rete * 100) + '% dalla rete</span></span></li>';
+    }).join('') + '</ul>';
+    if (t) t += '<p><a href="elettrodomestici.html">Consigli per tutta la settimana</a></p>';
   }
   box.hidden = !t; html(box, t);
 }
@@ -1058,7 +1091,7 @@ function ciclo() {
     timer = setTimeout(ciclo, OGNI);
     disegna();
     if (Date.now() - lento > 60000 && !fallite) {
-      lento = Date.now(); caricaOggi();
+      lento = Date.now(); caricaOggi(); caricaConsigli();
       if (sez === 'storico' && seguiOggi) caricaStorico(true);
       if (sez === 'batteria') caricaCarica();
     }

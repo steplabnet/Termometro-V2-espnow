@@ -7,6 +7,9 @@ subscription. This service does: it stays connected to the broker, and every
 message the weather station publishes is POSTed to ingest.php, which owns all
 the storage rules (live row every reading, history row every 10 minutes).
 
+The topic casa/consigli carries the appliance advice the Pi has already worked
+out: it goes as it is to consigli_api.php, through a queue of its own.
+
 Install: see mqtt-ingest.service next to this file.
 
 Every setting can be overridden with an environment variable, so the unit file
@@ -33,9 +36,11 @@ MQTT_USER = os.environ.get("MQTT_USER", "mark")
 MQTT_PASSWORD = os.environ.get("MQTT_PASSWORD", "78f25d")
 MQTT_TOPIC = os.environ.get("MQTT_TOPIC", "casa/stazionemeteo")
 MQTT_TOPIC_STATUS = MQTT_TOPIC + "/status"
+MQTT_TOPIC_CONSIGLI = os.environ.get("MQTT_TOPIC_CONSIGLI", "casa/consigli")
 
 # -------- Ingest endpoint --------
 INGEST_URL = os.environ.get("INGEST_URL", "https://cesana.steplab.net/ingest.php")
+CONSIGLI_URL = os.environ.get("CONSIGLI_URL", INGEST_URL.rsplit("/", 1)[0] + "/consigli_api.php")
 INGEST_TOKEN = os.environ.get(
     "INGEST_TOKEN", "4945cbdbe95752de9c6c6ae67118f10df884d6f87eb8ae16"
 )
@@ -47,6 +52,7 @@ LOG_SUMMARY_INTERVAL = int(os.environ.get("LOG_SUMMARY_INTERVAL", "300"))
 # One slot only: the station publishes complete snapshots, so if the web host
 # stalls there is no point queueing the old ones -- the newest is the truth.
 pending: "queue.Queue[dict]" = queue.Queue(maxsize=1)
+pending_consigli: "queue.Queue[dict]" = queue.Queue(maxsize=1)
 stopping = threading.Event()
 
 
@@ -55,24 +61,24 @@ def log(message):
     print(f"[{stamp}] {message}", flush=True)
 
 
-def submit(payload):
+def submit(payload, slot=pending):
     """Hand a payload to the worker, discarding any older one still waiting."""
     while True:
         try:
-            pending.put_nowait(payload)
+            slot.put_nowait(payload)
             return
         except queue.Full:
             try:
-                pending.get_nowait()
+                slot.get_nowait()
             except queue.Empty:
                 pass
 
 
-def post(payload):
-    """POST one reading to ingest.php; raises on anything but a 2xx."""
+def post(payload, url=INGEST_URL):
+    """POST one message as JSON; raises on anything but a 2xx."""
     body = json.dumps(payload).encode("utf-8")
     request = urllib.request.Request(
-        INGEST_URL,
+        url,
         data=body,
         method="POST",
         headers={
@@ -131,13 +137,38 @@ def worker():
                     pass
 
 
+def worker_consigli():
+    """Forward the appliance advice. Apart from the readings, so that neither
+    can hold the other up."""
+    backoff = 1
+    while not stopping.is_set():
+        try:
+            payload = pending_consigli.get(timeout=1)
+        except queue.Empty:
+            continue
+        while not stopping.is_set():
+            try:
+                post(payload, CONSIGLI_URL)
+                backoff = 1
+                break
+            except Exception as e:
+                log(f"advice not stored ({e}); retrying in {backoff}s")
+                if stopping.wait(backoff):
+                    return
+                backoff = min(backoff * 2, 60)
+                try:
+                    payload = pending_consigli.get_nowait()
+                except queue.Empty:
+                    pass
+
+
 def on_connect(client, userdata, flags, reason_code, properties):
     if reason_code == 0:
         log(f"connected to {MQTT_HOST}:{MQTT_PORT}")
         # The station publishes retained, so subscribing hands us the current
         # readings straight away instead of waiting for the next change.
-        client.subscribe([(MQTT_TOPIC, 1), (MQTT_TOPIC_STATUS, 1)])
-        log(f"subscribed to {MQTT_TOPIC} and {MQTT_TOPIC_STATUS}")
+        client.subscribe([(MQTT_TOPIC, 1), (MQTT_TOPIC_STATUS, 1), (MQTT_TOPIC_CONSIGLI, 1)])
+        log(f"subscribed to {MQTT_TOPIC}, {MQTT_TOPIC_STATUS} and {MQTT_TOPIC_CONSIGLI}")
     else:
         log(f"connection refused, reason code: {reason_code}")
 
@@ -158,6 +189,9 @@ def on_message(client, userdata, msg):
     if not isinstance(payload, dict):
         log(f"ignoring non-object message on {msg.topic}")
         return
+    if msg.topic == MQTT_TOPIC_CONSIGLI:
+        submit(payload, pending_consigli)
+        return
     submit(payload)
 
 
@@ -170,6 +204,7 @@ def main():
     signal.signal(signal.SIGINT, stop)
 
     threading.Thread(target=worker, name="ingest", daemon=True).start()
+    threading.Thread(target=worker_consigli, name="consigli", daemon=True).start()
 
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
     client.username_pw_set(MQTT_USER, MQTT_PASSWORD)

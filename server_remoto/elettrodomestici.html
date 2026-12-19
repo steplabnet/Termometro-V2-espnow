@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="it" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f8f9ff">
+<meta name="description" content="Quando conviene usare gli elettrodomestici questa settimana, in base al sole previsto.">
+<title>Elettrodomestici</title>
+<link rel="manifest" href="elettrodomestici.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="elettrodomestici-icona-192.png">
+<link rel="apple-touch-icon" href="elettrodomestici-icona-180.png">
+<script>
+/* Prima del disegno: applica il tema salvato, così la pagina non lampeggia. */
+(function () {
+  var mq = window.matchMedia('(prefers-color-scheme: dark)');
+  function leggi(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  window.applicaTema = function () {
+    var t = leggi('energia-tema');
+    var scuro = t === 'dark' || (t !== 'light' && mq.matches);
+    document.documentElement.setAttribute('data-theme', scuro ? 'dark' : 'light');
+    document.querySelector('meta[name="theme-color"]').content = scuro ? '#111418' : '#f8f9ff';
+  };
+  window.applicaTema();
+  if (leggi('energia-animazioni') === 'no') document.documentElement.classList.add('ferme');
+  if (mq.addEventListener) mq.addEventListener('change', window.applicaTema);
+})();
+</script>
+<style>
+:root {
+  color-scheme: light;
+  --primary: #36618e; --on-primary: #ffffff;
+  --primary-c: #d1e4ff; --on-primary-c: #001d36;
+  --secondary-c: #d7e3f7; --on-secondary-c: #101c2b;
+  --bg: #f8f9ff; --card: #ffffff;
+  --sup: #eceef4; --sup-alta: #e6e8ee; --sup-altissima: #e1e2e8;
+  --testo: #191c20; --testo-2: #43474e;
+  --bordo: #73777f; --bordo-tenue: #c3c7cf; --linea: #e6e8ee;
+  --errore: #ba1a1a; --errore-c: #ffdad6; --on-errore-c: #410002;
+  --sole: #c77700; --sole-bg: #ffe3bf;
+  --batt: #0b8f6a; --batt-bg: #c5f0de;
+  --rete: #2a78d6; --rete-bg: #d6e6fb;
+  --nav: 80px; --sotto: env(safe-area-inset-bottom, 0px); --sopra: env(safe-area-inset-top, 0px);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --primary: #a0cafd; --on-primary: #003258;
+  --primary-c: #194975; --on-primary-c: #d1e4ff;
+  --secondary-c: #3b4858; --on-secondary-c: #d7e3f7;
+  --bg: #111418; --card: #1a1d21;
+  --sup: #1d2024; --sup-alta: #272a2f; --sup-altissima: #32353a;
+  --testo: #e1e2e8; --testo-2: #c3c7cf;
+  --bordo: #8d9199; --bordo-tenue: #43474e; --linea: #2c2f34;
+  --errore: #ffb4ab; --errore-c: #93000a; --on-errore-c: #ffdad6;
+  --sole: #c98500; --sole-bg: #452c00;
+  --batt: #199e70; --batt-bg: #003d2a;
+  --rete: #3987e5; --rete-bg: #0d335f;
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--testo);
+  font: 400 14px/20px Roboto, "Google Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  padding: calc(64px + var(--sopra)) env(safe-area-inset-right, 0px) calc(var(--nav) + 16px + var(--sotto)) env(safe-area-inset-left, 0px);
+}
+h1, h2, p, dl, dd { margin: 0; padding: 0; }
+svg { display: block; }
+.ico { width: 24px; height: 24px; fill: currentColor; flex: none; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Intestazione */
+.testata {
+  position: fixed; z-index: 5; top: 0; left: 0; right: 0; height: calc(64px + var(--sopra));
+  padding: var(--sopra) 16px 0; background: var(--bg);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+h1 { font-size: 22px; line-height: 28px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stato {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 8px; flex: none;
+  border: 1px solid var(--bordo-tenue); border-radius: 8px; color: var(--testo-2); font-weight: 500; white-space: nowrap;
+}
+.stato .ico { width: 18px; height: 18px; color: var(--primary); }
+.stato.guasto { border-color: var(--errore); }
+.stato.guasto .ico { color: var(--errore); }
+
+/* Navigazione */
+.nav {
+  position: fixed; z-index: 6; left: 0; right: 0; bottom: 0; height: calc(var(--nav) + var(--sotto));
+  padding: 12px env(safe-area-inset-right, 0px) var(--sotto) env(safe-area-inset-left, 0px);
+  background: var(--sup); display: flex; justify-content: space-around; align-items: flex-start;
+}
+.nav a {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px;
+  color: var(--testo-2); text-decoration: none; font-size: 12px; line-height: 16px; font-weight: 500; border-radius: 16px;
+}
+.nav .pillola { width: 64px; height: 32px; border-radius: 16px; display: grid; place-items: center; }
+.nav a:hover .pillola { background: var(--sup-altissima); }
+.nav a[aria-current] { color: var(--testo); }
+.nav a[aria-current] .pillola { background: var(--secondary-c); color: var(--on-secondary-c); }
+
+/* Griglia e card */
+main { max-width: 1120px; margin: 0 auto; padding: 0 16px; }
+.griglia { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+#avvisi:not(:empty) { margin-bottom: 12px; display: grid; gap: 12px; }
+.card { background: var(--card); border-radius: 20px; padding: 16px; min-width: 0; }
+h2 { font-size: 16px; line-height: 24px; font-weight: 500; }
+.sub { color: var(--testo-2); }
+.card > h2 { margin-bottom: 12px; }
+.card > h2.con-sub { margin-bottom: 0; }
+.card > h2.con-sub + .sub { margin-bottom: 12px; }
+
+.tondo { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+.tondo.sole { background: var(--sole-bg); color: var(--sole); }
+.tondo.batt { background: var(--batt-bg); color: var(--batt); }
+.tondo.rete { background: var(--rete-bg); color: var(--rete); }
+.avviso { display: flex; gap: 12px; border-radius: 16px; padding: 16px; background: var(--sup-alta); }
+.avviso.guasto { background: var(--errore-c); color: var(--on-errore-c); }
+.avviso b { display: block; font-size: 16px; line-height: 24px; font-weight: 500; }
+.tondo.neutro { background: var(--secondary-c); color: var(--on-secondary-c); }
+
+/* Riepilogo */
+.card.eroe { background: var(--primary-c); color: var(--on-primary-c); border-radius: 28px; padding: 20px; }
+.card.eroe > h2 { margin: 0; }
+.giornone { font-size: 36px; line-height: 44px; margin: 4px 0; }
+.giornone::first-letter { text-transform: uppercase; }
+.ora-si { margin-top: 12px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
+.ora-si b { font-weight: 500; }
+
+/* Elettrodomestico */
+.el { padding: 16px 0; border-bottom: 1px solid var(--linea); }
+.el:first-child { padding-top: 4px; }
+.el:last-child { border-bottom: 0; padding-bottom: 0; }
+.el .cima { display: flex; align-items: center; gap: 12px; }
+.el .nome { flex: 1; min-width: 0; }
+.el .nome b { display: block; font-size: 16px; line-height: 24px; font-weight: 500; }
+.el .q { display: block; }
+.el .q::first-letter { text-transform: uppercase; }
+.livello { flex: none; border-radius: 8px; padding: 4px 8px; font-size: 12px; line-height: 16px; font-weight: 500; background: var(--sup-alta); color: var(--testo-2); }
+/* verde: sole e batteria; giallo: in parte dalla rete; rosso: solo rete */
+.verde { background: var(--batt-bg); color: #065c43; }
+.giallo { background: var(--sole-bg); color: #7a4900; }
+.rosso { background: var(--errore-c); color: var(--errore); }
+:root[data-theme="dark"] .verde { color: #8fe0c0; }
+:root[data-theme="dark"] .giallo { color: #ffc578; }
+.barra { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; margin: 12px 0 8px; }
+.barra i { min-width: 3px; flex-basis: 0; }
+.voci { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; line-height: 16px; color: var(--testo-2); }
+.voci span { display: inline-flex; align-items: center; gap: 6px; }
+.voci i { width: 10px; height: 10px; border-radius: 3px; }
+.altra { margin-top: 8px; color: var(--testo-2); }
+
+/* Settimana */
+.sette { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; margin-top: 12px; }
+.sette button { border: 0; border-radius: 12px; background: none; padding: 8px 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.sette button[aria-pressed="true"] { background: var(--secondary-c); color: var(--on-secondary-c); }
+@media (hover: hover) { .sette button:not([aria-pressed="true"]):hover { background: var(--sup-alta); } }
+.sette .g { font-weight: 500; }
+.sette .g::first-letter { text-transform: uppercase; }
+.sette .ico { width: 28px; height: 28px; margin: 4px 0; color: var(--testo-2); }
+.sette .ico.sole, .sette .ico.velato { color: var(--sole); }
+.sette .ico.pioggia { color: var(--rete); }
+.sette b { font-size: 16px; line-height: 24px; font-weight: 500; }
+.sette .u { font-size: 12px; line-height: 16px; }
+.sette .app { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; margin-top: 4px; }
+.sette .app .ico { width: 20px; height: 20px; margin: 0; color: inherit; }
+.sette .app.tardi { opacity: .4; }
+.legenda { margin-top: 12px; }
+.legenda i.verde { background: var(--batt); } .legenda i.giallo { background: var(--sole); } .legenda i.rosso { background: #d32f2f; }
+#giorno:not(:empty) { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--linea); }
+#giorno h3 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 500; }
+#giorno h3::first-letter { text-transform: uppercase; }
+.elenco { margin: 0; }
+.elenco > div { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--linea); }
+.elenco dt { color: var(--testo-2); }
+.elenco dd { font-weight: 500; text-align: right; }
+.nota { margin-top: 12px; color: var(--testo-2); }
+@media (min-width: 840px) {
+  .griglia { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .card.eroe, .card.larga { grid-column: 1 / -1; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-casa" viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></symbol>
+  <symbol id="i-batt" viewBox="0 0 24 24"><path d="M15.67 4H14V2h-4v2H8.33C7.6 4 7 4.6 7 5.33v15.33C7 21.4 7.6 22 8.33 22h7.33c.74 0 1.34-.6 1.34-1.33V5.33C17 4.6 16.4 4 15.67 4z"/></symbol>
+  <symbol id="i-ingr" viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></symbol>
+  <symbol id="i-sole" viewBox="0 0 24 24"><path d="M6.76 4.84l-1.8-1.79-1.41 1.41 1.79 1.79 1.42-1.41zM4 10.5H1v2h3v-2zm9-9.95h-2V3.5h2V.55zm7.45 3.91l-1.41-1.41-1.79 1.79 1.41 1.41 1.79-1.79zm-3.21 13.7l1.79 1.8 1.41-1.41-1.8-1.79-1.4 1.4zM20 10.5v2h3v-2h-3zm-8-5c-3.31 0-6 2.69-6 6s2.69 6 6 6 6-2.69 6-6-2.69-6-6-6zm-1 16.95h2V19.5h-2v2.95zm-7.45-3.91l1.41 1.41 1.79-1.8-1.41-1.41-1.79 1.8z"/></symbol>
+  <symbol id="i-velato" viewBox="0 0 24 24"><path d="M9 1h2v3H9zM1 9h3v2H1zM3.300 4.700l1.400-1.400 2.100 2.100-1.400 1.400zM13.200 5.400l2.100-2.100 1.400 1.400-1.600 1.600A7 7 0 0 0 13.200 5.400zM10 5.500a4.500 4.500 0 0 1 2 .500A7.200 7.200 0 0 0 7.200 10 5.600 5.600 0 0 0 5.700 11.400 4.500 4.500 0 0 1 10 5.500zM19.900 13.100a5.800 5.800 0 0 0-11-1.200A4.600 4.600 0 0 0 9.400 21h9.800a4 4 0 0 0 .700-7.900z"/></symbol>
+  <symbol id="i-nuvola" viewBox="0 0 24 24"><path d="M19.350 10.040C18.670 6.590 15.640 4 12 4 9.110 4 6.600 5.640 5.350 8.040 2.340 8.360 0 10.910 0 14c0 3.310 2.690 6 6 6h13c2.760 0 5-2.240 5-5 0-2.640-2.050-4.780-4.650-4.960z"/></symbol>
+  <symbol id="i-pioggia" viewBox="0 0 24 24"><path d="M18.200 7.100A6.500 6.500 0 0 0 5.800 5.700 5 5 0 0 0 6 15.500h11.500a4.200 4.200 0 0 0 .700-8.400z"/><path d="M8 17.500l-1.500 4M13 17.500l-1.500 4M18 17.500l-1.500 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-neve" viewBox="0 0 24 24"><path d="M18.200 7.100A6.500 6.500 0 0 0 5.800 5.700 5 5 0 0 0 6 15.500h11.500a4.200 4.200 0 0 0 .700-8.400z"/><circle cx="7" cy="18.500" r="1.400"/><circle cx="12" cy="18.500" r="1.400"/><circle cx="17" cy="18.500" r="1.400"/><circle cx="9.500" cy="22" r="1.400"/><circle cx="14.500" cy="22" r="1.400"/></symbol>
+  <symbol id="i-avviso" viewBox="0 0 24 24"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></symbol>
+  <symbol id="i-attesa" viewBox="0 0 24 24"><path d="M6 2v6l4 4-4 4v6h12v-6l-4-4 4-4V2H6z"/></symbol>
+  <symbol id="i-nuvola-no" viewBox="0 0 24 24"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4c-1.48 0-2.85.43-4.01 1.17l1.46 1.46C10.21 6.23 11.08 6 12 6c3.04 0 5.5 2.46 5.5 5.5v.5H19c1.66 0 3 1.34 3 3 0 1.13-.64 2.11-1.56 2.62l1.45 1.45C23.16 18.16 24 16.68 24 15c0-2.64-2.05-4.78-4.65-4.96zM3 5.27l2.75 2.74C2.56 8.15 0 10.77 0 14c0 3.31 2.69 6 6 6h11.73l2 2L21 20.73 4.27 4 3 5.27zM7.73 10l8 8H6c-2.21 0-4-1.79-4-4s1.79-4 4-4h1.73z"/></symbol>
+  <symbol id="i-lavatrice" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M5 2h14a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM6 4.500h5v1.500H6zM16 4.250h2v2h-2zM12 8.500a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11zM12 10.500a3.500 3.500 0 1 1 0 7 3.500 3.500 0 0 1 0-7z"/></symbol>
+  <symbol id="i-lavastoviglie" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M5 2h14a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM6 4.500h5v1.500H6zM16 4.250h2v2h-2zM6 8.500h12v11H6zM8 10.500h1.500v7H8zM11.250 10.500h1.500v7h-1.500zM14.500 10.500H16v7h-1.500z"/></symbol>
+  <symbol id="i-forno" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M5 2h14a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM6 4.250h2v2H6zM11 4.250h2v2h-2zM16 4.250h2v2h-2zM6 9h12v10H6zM8 11h8v1.500H8z"/></symbol>
+  <symbol id="i-piastra" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM8 7.500a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM8 9.500a1 1 0 1 1 0 2 1 1 0 0 1 0-2zM16 7.500a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM16 9.500a1 1 0 1 1 0 2 1 1 0 0 1 0-2zM8 16h8v1.500H8z"/></symbol>
+</svg>
+
+<header class="testata"><h1>Elettrodomestici</h1><span class="stato" id="stato" role="status"></span></header>
+
+<nav class="nav" aria-label="Sezioni">
+  <a href="energia.html"><span class="pillola"><svg class="ico" aria-hidden="true"><use href="#i-casa"/></svg></span>Energia</a>
+  <a href="elettrodomestici.html" aria-current="page"><span class="pillola"><svg class="ico" aria-hidden="true"><use href="#i-lavatrice"/></svg></span>Quando usarli</a>
+  <a href="energia.html#batteria"><span class="pillola"><svg class="ico" aria-hidden="true"><use href="#i-batt"/></svg></span>Batteria</a>
+  <a href="energia.html#impostazioni"><span class="pillola"><svg class="ico" aria-hidden="true"><use href="#i-ingr"/></svg></span>Impostazioni</a>
+</nav>
+
+<main>
+  <div id="avvisi" role="alert"></div>
+  <div class="griglia">
+    <section class="card larga">
+      <h2 class="con-sub">I prossimi giorni</h2>
+      <p class="sub">Energia prevista dal sole. Tocca un giorno per gli orari</p>
+      <div class="sette" id="sette"></div>
+      <div class="voci legenda"><span><i class="verde"></i>Sole e batteria</span><span><i class="giallo"></i>In parte dalla rete</span><span><i class="rosso"></i>Solo rete</span></div>
+      <div id="giorno"></div>
+    </section>
+    <section class="card eroe">
+      <h2>Il giorno con più sole</h2>
+      <p class="giornone" id="top">--</p>
+      <p id="top-nota">Aspetto i consigli.</p>
+      <p class="ora-si" id="adesso" hidden></p>
+    </section>
+    <section class="card">
+      <h2 class="con-sub">Il momento migliore della settimana</h2>
+      <p class="sub">La barra mostra da dove arriverebbe l'energia</p>
+      <div id="migliori"></div>
+    </section>
+    <section class="card">
+      <h2>Come nascono i consigli</h2>
+      <p class="sub">Li calcola il Raspberry di casa. Parte dal sole previsto sui pannelli, con nuvole, pioggia e neve. Toglie quello che la casa usa di solito a quell'ora e calcola quanto può dare la batteria. Ogni elettrodomestico è calcolato da solo: usandone due insieme serve più energia dalla rete.</p>
+      <dl class="elenco" id="profili"></dl>
+      <p class="nota" id="fonte"></p>
+      <p class="nota">Oltre i 3 giorni le previsioni sono solo indicative: ricontrolla il giorno prima.</p>
+    </section>
+  </div>
+</main>
+
+<noscript><p style="padding:16px">Per vedere i consigli attiva JavaScript nel browser.</p></noscript>
+<script>
+/* Qui non si calcola niente: i consigli arrivano già pronti dal Raspberry (consigli.py). */
+(function () {
+'use strict';
+var $ = function (id) { return document.getElementById(id); };
+var OGNI = 30000, VECCHIO = 900, ROMA = 'Europe/Rome';
+var n = function (v, dec) { return new Intl.NumberFormat('it-IT', { minimumFractionDigits: dec || 0, maximumFractionDigits: dec || 0 }).format(v); };
+var kWh = function (wh) { return n(wh / 1000, 1) + '\u00a0kWh'; };
+var icona = function (i, c) { return '<svg class="ico ' + (c || '') + '" aria-hidden="true"><use href="#i-' + i + '"/></svg>'; };
+var html = function (el, h) { if (el._h !== h) { el._h = h; el.innerHTML = h; } };
+var formato = function (l, o) { o.timeZone = ROMA; var f = new Intl.DateTimeFormat(l, o); return function (t) { return f.format(t * 1000); }; };
+var iso = formato('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }), ora = formato('it-IT', { hour: '2-digit', minute: '2-digit' });
+var corto = formato('it-IT', { weekday: 'short' }), lungo = formato('it-IT', { weekday: 'long' });
+var dataOra = formato('it-IT', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+var LIV = { verde: 'Sole e batteria', giallo: 'Parziale', rosso: 'Solo rete' };
+/* Sotto il 5% di sole e batteria è di fatto solo rete. "ideale" lo decide il Raspberry: al massimo 15% dalla rete. */
+function colore(p) { return p.livello === 'ideale' ? 'verde' : p.rete >= .95 ? 'rosso' : 'giallo'; }
+var ricevuto = null, errori = 0, scelto = null;
+
+function giorno(t, adesso) { var g = iso(t); return g === iso(adesso) ? 'oggi' : g === iso(adesso + 86400) ? 'domani' : lungo(t); }
+function fascia(p) { return 'dalle ' + ora(p.da) + ' alle ' + ora(p.a); }
+function barra(p) {
+  var v = [['sole', 'sole', p.sole], ['batt', 'batteria', p.batt], ['rete', 'rete', p.rete]].filter(function (x) { return x[2] >= .005; });
+  return '<div class="barra" aria-hidden="true">' + v.map(function (x) { return '<i style="background:var(--' + x[0] + ');flex-grow:' + x[2] + '"></i>'; }).join('') + '</div>' +
+    '<div class="voci">' + v.map(function (x) { return '<span><i style="background:var(--' + x[0] + ')"></i>' + n(x[2] * 100) + '% ' + x[1] + '</span>'; }).join('') + '</div>';
+}
+function riga(a, p, quando, sotto) {
+  return '<div class="el"><div class="cima"><span class="tondo ' + (p ? colore(p) : 'neutro') + '">' + icona(a.icona) + '</span><span class="nome"><b>' + a.nome + '</b><span class="q">' + quando +
+    '</span></span>' + (p ? '<span class="livello ' + colore(p) + '">' + LIV[colore(p)] + '</span>' : '') + '</div>' + (p ? barra(p) : '') + sotto + '</div>';
+}
+function avviso(i, guasto, titolo, testo) { return '<div class="avviso' + (guasto ? ' guasto' : '') + '">' + icona(i) + '<div><b>' + titolo + '</b>' + testo + '</div></div>'; }
+
+function disegna() {
+  var c = ricevuto && ricevuto.consigli, adesso = ricevuto ? ricevuto.ora : Date.now() / 1000, s = c && c.settimana, a = '';
+  var fermo = !!ricevuto && (!c || adesso - c.ts > VECCHIO);
+  if (errori > 1 || errori && !ricevuto) a = avviso('nuvola-no', false, 'Non riesco a ricevere i consigli', 'Controlla la connessione a internet: riprovo da solo.');
+  else if (fermo) a = avviso('avviso', true, 'Il Raspberry non manda consigli', (c ? "L'ultimo è arrivato il " + dataOra(c.ts) + '. ' : '') + 'Controlla che la centralina di casa sia accesa e collegata a internet.');
+  else if (c && !s) a = avviso('nuvola-no', false, 'Previsioni non disponibili', 'Il Raspberry non riesce a scaricare le previsioni del tempo e riprova da solo.');
+  html($('avvisi'), a);
+  html($('stato'), icona(a ? 'avviso' : c ? 'ok' : 'attesa') + '<span>' + (a ? 'Dati parziali' : c ? 'Aggiornato' : 'Mi collego…') + '</span>');
+
+  var e = c && !fermo && errori < 2 ? c.adesso : null;
+  $('adesso').hidden = !e;
+  if (e) html($('adesso'), e.si.length ? '<b>Adesso puoi usare:</b> ' + e.si.join(', ') + '.' + (e.cala ? ' Avviali subito: dalle ' + ora(e.cala.da) + ' è previsto meno sole.' : '') :
+    e.conRete.length ? "<b>Adesso</b> puoi usarli, ma con un po' di energia dalla rete." : '<b>Adesso</b> è meglio aspettare: ' +
+    (e.manca === 'batteria' ? 'la batteria è sotto il ' + n(e.minBatteria) + '%.' : e.manca !== 'sole' ? 'mancano alcuni dati di casa.' : e.sole ? 'il sole non copre quello che la casa sta usando.' : 'non c\'è produzione dal sole.'));
+  if (!s || !s.giorni.length) return;
+
+  var g = s.giorni, top = g[s.piuSole];
+  $('top').textContent = giorno(top.t, adesso);
+  $('top-nota').textContent = 'Previsti ' + kWh(top.wh) + ' dal sole, ' + top.tempo + '.';
+
+  html($('migliori'), s.apparecchi.map(function (x) {
+    var p = x.migliore === null ? null : x.giorni[x.migliore], q = x.altra === null ? null : x.giorni[x.altra];
+    if (!p) return riga(x, null, 'Nessun orario disponibile', '');
+    return riga(x, p, giorno(p.da, adesso) + ' ' + fascia(p), '<p class="altra">' + (q ? 'In alternativa ' + giorno(q.da, adesso) + ' ' + fascia(q) + ', ' + n(q.rete * 100) + '% dalla rete.' :
+      p.livello === 'scarso' ? "Questa settimana il sole non basta: è solo l'orario in cui serve meno rete." : 'Negli altri giorni servirebbe soprattutto la rete.') + '</p>');
+  }).join(''));
+
+  if (!g.some(function (x) { return x.iso === scelto; })) scelto = top.iso;
+  html($('sette'), g.map(function (x) {
+    return '<button type="button" data-g="' + x.iso + '" aria-pressed="' + (x.iso === scelto) + '"><span class="g">' + (x.iso === iso(adesso) ? 'Oggi' : corto(x.t)) + '</span>' + icona(x.icona, x.icona) +
+      '<span class="sr">' + x.tempo + '</span><b>' + n(x.wh / 1000, 1) + '</b><span class="u">kWh</span>' + s.apparecchi.map(function (y) {
+        var p = y.giorni[g.indexOf(x)];
+        return '<span class="app ' + (p ? colore(p) : 'tardi') + '" title="' + y.nome + ': ' + (p ? LIV[colore(p)] : 'troppo tardi') + '">' + icona(y.icona) + '<span class="sr">' + y.nome + ': ' + (p ? LIV[colore(p)] : 'troppo tardi') + '</span></span>';
+      }).join('') + '</button>';
+  }).join(''));
+  var i = g.map(function (x) { return x.iso; }).indexOf(scelto), d = g[i];
+  html($('giorno'), '<h3>' + giorno(d.t, adesso) + '</h3><p class="sub">' + (d.iso === iso(adesso) ? 'Da adesso previsti ' : 'Previsti ') + kWh(d.wh) + ' dal sole, ' + d.tempo + '.</p><div>' + s.apparecchi.map(function (x) {
+    var p = x.giorni[i];
+    if (p && colore(p) === 'rosso') return riga(x, p, 'Nessun orario conviene', '');
+    return riga(x, p, p ? fascia(p) : 'Per questo giorno è tardi', '');
+  }).join('') + '</div>');
+
+  html($('profili'), s.apparecchi.map(function (x) {
+    return '<div><dt>' + x.nome + '</dt><dd>' + (x.minuti < 60 ? x.minuti + ' min' : n(x.minuti / 60, x.minuti % 60 ? 1 : 0) + (x.minuti === 60 ? ' ora' : ' ore')) + ' · ' + kWh(x.wh) + '</dd></div>';
+  }).join(''));
+  var stime = s.apparecchi.filter(function (x) { return x.fonte !== 'presa'; }).map(function (x) { return x.nome.toLowerCase(); });
+  $('fonte').textContent = !stime.length ? 'Durata e consumo sono misurati dalle prese.' :
+    'Durata e consumo sono valori tipici, non misurati' + (stime.length < s.apparecchi.length ? ', per: ' + stime.join(', ') : '') + '.';
+}
+$('sette').addEventListener('click', function (e) {
+  var b = e.target.closest('button'); if (!b) return;
+  scelto = b.dataset.g; disegna();
+  $('sette').querySelector('[aria-pressed="true"]').focus();
+});
+
+var timer = null, inCorso = false;
+function ciclo() {
+  clearTimeout(timer);
+  if (document.hidden || inCorso) return;
+  inCorso = true;
+  var c = new AbortController(), k = setTimeout(function () { c.abort(); }, 10000);
+  fetch('consigli_api.php', { cache: 'no-store', signal: c.signal }).then(function (r) { if (!r.ok) throw new Error('server'); return r.json(); })
+    .then(function (r) { ricevuto = r; errori = 0; }, function () { errori++; })
+    .then(function () { clearTimeout(k); inCorso = false; timer = setTimeout(ciclo, OGNI); disegna(); });
+}
+document.addEventListener('visibilitychange', function () { if (!document.hidden) ciclo(); });
+window.addEventListener('online', ciclo);
+disegna(); ciclo();
+})();
+</script>
+<script src="visite.js?v=2" defer></script>
+</body>
+</html>
