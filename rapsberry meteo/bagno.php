@@ -200,6 +200,7 @@ if (isset($_GET['sethum'])) {
 // (the running script adopts an external change as its own state and would
 // otherwise keep it on, cut only by its 50-min-per-hour limit).
 const FAN_MINUTES = [10, 20, 30];
+const FAN_MANUAL = '/dev/shm/bagno_manual.json';
 if (isset($_GET['setfan'])) {
     bagno_post_only();
     $act = (string)($_POST['act'] ?? '');
@@ -209,6 +210,14 @@ if (isset($_GET['setfan'])) {
     else bagno_fail('Comando non valido');
     $host = bagno_host();
     if (bagno_rpc($host, 'Switch.Set', $params) === null) bagno_fail('Shelly non raggiungibile', 502);
+    // Remember manual starts: fan_remote.py tells the remote page why the fan
+    // came on, and nothing else records that it was a button.
+    if ($act === 'on') {
+        $man = is_file(FAN_MANUAL) ? json_decode((string)@file_get_contents(FAN_MANUAL), true) : null;
+        $list = is_array($man['starts'] ?? null) ? $man['starts'] : [];
+        array_unshift($list, ['ts' => time(), 'min' => $min]);
+        hum_write(FAN_MANUAL, ['starts' => array_slice($list, 0, 50)]);
+    }
     // A manual off also ends a forced humidity run (until the humidity has
     // gone back under the threshold), or the service would restart the fan.
     if ($act === 'off') hum_write(HUM_CMD, ['cancel_at' => time()]);

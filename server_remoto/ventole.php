@@ -197,6 +197,9 @@ header('Cache-Control: no-store');
 
     .extra { font-size: .82rem; color: var(--muted); margin-bottom: .8rem; display: grid; gap: .2rem; }
     .extra b { color: var(--text); font-weight: 600; }
+    .age::before { content: ''; display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; margin: 0 .3rem 0 .4rem; background: var(--ok); }
+    .age.old::before { background: var(--sw); }
+    .age.stale::before { background: var(--bad); }
 
     .chart-wrap { position: relative; height: 120px; margin-bottom: .8rem; }
 
@@ -375,6 +378,20 @@ header('Cache-Control: no-store');
 
     const stat = (l, v, s, cls = '') => `<div class="stat"><div class="l">${l}</div><div class="v ${cls}">${v}</div><div class="s">${s}</div></div>`;
 
+    // Dot next to a sensor reading: green up to 3 min old, yellow up to 10, then
+    // red. It keeps ageing between refreshes and while the Pi does not answer.
+    let skew = 0;   // server clock - browser clock, s
+    const ageDot = ts => `<span class="age" data-ts="${+ts}"></span>`;
+    function paintDots() {
+      document.querySelectorAll('.age').forEach(el => {
+        const age = Math.max(0, Date.now() / 1000 + skew - el.dataset.ts);
+        el.className = 'age' + (age > 600 ? ' stale' : age > 180 ? ' old' : '');
+        el.textContent = age > 180 ? fmtDur(age) + ' fa' : '';
+        el.title = 'Ultimo dato ricevuto ' + fmtDur(age) + ' fa';
+      });
+    }
+    setInterval(paintDots, 5000);
+
     function renderFan(key, f, snap) {
       const el = document.querySelector(`.fan[data-fan="${key}"]`);
       const now = snap.now;
@@ -407,6 +424,10 @@ header('Cache-Control: no-store');
 
       const ex = [];
       if (key === 'bagno') {
+        // Why the fan came on, worked out on the Pi (fan_remote.py, start_reasons).
+        const run = cur || prevRun;
+        const why = run && [...(f.starts || [])].reverse().find(x => x[0] <= run.on + 1);
+        if (why) ex.push(`${cur ? 'Accesa per' : 'Ultima accensione per'}: <b>${esc(why[1])}</b>`);
         const h = f.hum || {};
         if (h.enabled) {
           const alive = h.ts && now - h.ts < 120;
@@ -415,7 +436,7 @@ header('Cache-Control: no-store');
         } else ex.push('Avvio per umidità: <b>disabilitato</b>');
         if (snap.interior) {
           const i = snap.interior;
-          ex.push(`Interno: <b>${(+i.temp).toFixed(1)} °C</b>` + (i.hum !== null ? ` · <b>${i.hum}%</b>` : '') + (now - i.ts > 300 ? ` (${fmtDur(now - i.ts)} fa)` : ''));
+          ex.push(`Interno: <b>${(+i.temp).toFixed(1)} °C</b>` + (i.hum !== null ? ` · <b>${i.hum}%</b>` : '') + ageDot(i.seen ?? i.ts));
         }
         if (f.script && f.script.length) ex.push(`Script Shelly: <b>${esc(f.script.join(', '))}</b>`);
       }
@@ -423,7 +444,7 @@ header('Cache-Control: no-store');
         // Same sensor crono.php regulates on.
         const o = snap.office;
         ex.push(`Ufficio: <b>${(+o.temp).toFixed(1)} °C</b>` + (o.hum !== null ? ` · <b>${o.hum}%</b>` : '') +
-          (now - o.ts > 300 ? ` (${fmtDur(now - o.ts)} fa)` : '') + ' <span style="opacity:.7">· sensore crono</span>');
+          ageDot(o.ts));
       }
       if (f.temp != null) ex.push(`Temperatura Shelly: ${(+f.temp).toFixed(1)} °C`);
       el.querySelector('.extra').innerHTML = ex.map(x => `<div>${x}</div>`).join('');
@@ -448,6 +469,8 @@ header('Cache-Control: no-store');
       warn.style.display = 'none';
       renderFan('bagno', s.fans.bagno, s);
       renderFan('ufficio', s.fans.ufficio, s);
+      skew = s.now - Date.now() / 1000;
+      paintDots();
       document.getElementById('upd').textContent = 'Aggiornato ' + new Date().toLocaleTimeString('it-IT') + ' · dati delle ' + new Date(s.ts * 1000).toLocaleTimeString('it-IT');
     }
 

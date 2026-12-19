@@ -57,6 +57,7 @@ FANS = {
 HUM_CFG = "/var/www/html/bagno_hum.json"
 HUM_STATE = "/dev/shm/bagno_hum_state.json"
 SCRIPT_CACHE = "/dev/shm/bagno_scripts.json"
+MANUAL_LOG = "/dev/shm/bagno_manual.json"      # bagno.php: {"starts": [{"ts", "min"}]}
 METEO_DB = "/dev/shm/meteo.db"
 
 # ── Tuning ──────────────────────────────────────────────────────────────────
@@ -108,20 +109,74 @@ def fan_log(db_path, table, since):
     }
 
 
+def start_reasons(f, hum, manual):
+    """[[ts, why], ...] for every off -> on change of the bathroom relay in the log.
+
+    Nothing logs the reason itself, so it is worked out: buttons from bagno.php's
+    list, humidity runs from bagno_humidity.py's events, the rest from the wall
+    switch and the delays of the Shelly script "Inverno" (AFTER_WAIT 5 min,
+    POST_WAIT 30 min, IDLE_MAX 20 h): change them there, change them here."""
+    def near(items, ts):
+        return next((i for i in items if isinstance(i, dict) and abs(i.get("ts", 0) - ts) <= 15), None)
+
+    buttons = manual.get("starts") or []
+    events = [e for e in hum.get("events") or []
+              if str(e.get("msg", "")).startswith(("Avvio forzato", "Ventola riaccesa"))]
+    out, switch_off, relay_off = [], None, None
+    inp = rel = None
+    for ts, i, o, _online in ([f["prev"]] if f["prev"] else []) + f["rows"]:
+        if inp == 1 and i == 0:
+            switch_off = ts
+        if rel == 1 and o == 0:
+            relay_off = ts
+        if rel == 0 and o == 1:
+            b, e = near(buttons, ts), near(events, ts)
+            since_switch = None if switch_off is None else ts - switch_off
+            if b:
+                why = f"Pulsante della pagina ({b.get('min')} min)"
+            elif e:
+                m = str(e["msg"])
+                why = "Umidità" + (m.split("umidità", 1)[1] if "umidità" in m else " ancora alta, dopo la pausa")
+            elif i == 1:
+                why = "Interruttore a muro"
+            elif since_switch is not None and (since_switch <= 10 or 290 <= since_switch <= 320):
+                why = "Ciclo dopo l'uso dell'interruttore"
+            elif since_switch is not None and 1790 <= since_switch <= 1830:
+                why = "Ciclo dopo un uso prolungato dell'interruttore"
+            elif relay_off is not None and ts - relay_off >= 20 * 3600 - 60:
+                why = "Ciclo automatico (ferma da 20 ore)"
+            else:
+                why = "Non riconosciuto (script o app Shelly)"
+            out.append([ts, why])
+        inp = i if i is not None else inp
+        rel = o if o is not None else rel
+    return out
+
+
 def interior():
-    """Last interior reading (tMobile / hMobile) from meteo.db."""
+    """Last interior reading (tMobile / hMobile) from meteo.db.
+
+    meteo.py logs a row every minute even when the radio sensor is silent (it
+    repeats the last value for up to 20 min), so "ts" is not the age of the
+    reading: "seen" is when the sensor was last heard, from sensor_status."""
     try:
         con = sqlite3.connect(f"file:{METEO_DB}?mode=ro", uri=True, timeout=2)
         try:
             r = con.execute("SELECT CAST(strftime('%s', timestamp) AS INTEGER), tMobile, hMobile "
                             "FROM meteo WHERE tMobile > -99 ORDER BY id DESC LIMIT 1").fetchone()
+            try:
+                seen = con.execute("SELECT CAST(strftime('%s', last_seen) AS INTEGER) "
+                                   "FROM sensor_status WHERE sensor_key = 'mobile'").fetchone()
+            except sqlite3.Error:
+                seen = None
         finally:
             con.close()
     except sqlite3.Error:
         return None
     if not r:
         return None
-    return {"ts": r[0], "temp": r[1], "hum": r[2] if r[2] is not None and r[2] >= 0 else None}
+    return {"ts": r[0], "seen": seen[0] if seen and seen[0] else r[0],
+            "temp": r[1], "hum": r[2] if r[2] is not None and r[2] >= 0 else None}
 
 
 def office():
@@ -160,6 +215,8 @@ def read_snapshot():
             "ts": hum.get("ts"), "status": hum.get("status"), "forced": hum.get("forced"),
             "since": hum.get("since"),
         }
+        if "rows" in b:
+            b["starts"] = start_reasons(b, hum, read_json(MANUAL_LOG) or {})
         sc = read_json(SCRIPT_CACHE) or {}
         b["script"] = [s.get("name") or f"Script {s.get('id')}" for s in sc.get("scripts", []) if s.get("running")]
     return {"fans": fans, "interior": interior(), "office": office()}
