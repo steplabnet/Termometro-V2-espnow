@@ -209,12 +209,21 @@ function adesso(mysqli $link): array
   $pOra = mediana($hist, $now, 1200);
   $pTre = mediana($hist, $now - 10800, 1800);
 
-  $oggi = [];
-  foreach (righe($link, mktime(0, 0, 0), $now + 1) as $t => $x) {
-    somma($oggi, $t, $x);
+  // Midnight can be more than 24 hours ago on the day summer time ends.
+  $oggi = $ult24 = [];
+  $mezzanotte = mktime(0, 0, 0);
+  $da24 = $now - 86400;
+  foreach (righe($link, min($mezzanotte, $da24), $now + 1) as $t => $x) {
+    if ($t >= $mezzanotte) {
+      somma($oggi, $t, $x);
+    }
+    if ($t >= $da24) {
+      somma($ult24, $t, $x);
+    }
   }
   if ($now - (int) ($r['data'] ?? 0) <= 600) {
     somma($oggi, (int) $r['data'], $v);
+    somma($ult24, (int) $r['data'], $v);
   }
 
   return [
@@ -224,6 +233,7 @@ function adesso(mysqli $link): array
     'unOraFa' => vicina($link, $now - 3600),
     'ieri' => vicina($link, (int) strtotime('-1 day', $now)),
     'oggi' => chiudi($oggi),
+    'ultime24' => chiudi($ult24),
     'piaveTs' => $piaveTs ?: null,
     'pressione' => [
       'ts' => $ult[0] ?? null,

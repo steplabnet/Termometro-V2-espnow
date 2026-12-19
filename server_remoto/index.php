@@ -878,15 +878,17 @@ function quandoOra(t) { return (iso(t) === iso(adessoTs()) ? 'Oggi' : giornoF.fo
 
 /* ---------- Adesso ---------- */
 var ultimo = null, arrivato = 0, fallite = 0;
-var VUOTA = { valori: {}, oggi: {}, unOraFa: null, ieri: null, pressione: {} };
+var VUOTA = { valori: {}, oggi: {}, ultime24: {}, unOraFa: null, ieri: null, pressione: {} };
 
 function piaveStato(v) {
   /* Stesse soglie della stazione meteo. */
   return manca(v) ? '--' : v > 100 ? 'In piena' : v <= 17 ? 'Poca acqua' : 'Normale';
 }
-/* La temperatura "fuori": quella all'ombra, o quella al sole quando è più bassa. */
-function minore(a, b) { return manca(a) || manca(b) || b >= a ? a : b; }
+/* La temperatura "fuori": la più bassa tra ombra e sole, o l'unica disponibile se un termometro non risponde. */
+function minore(a, b) { return manca(a) ? b : manca(b) || b >= a ? a : b; }
 function fuoriDi(x) { return x ? minore(x.ombra, x.sole) : null; }
+/* Come fuoriDi(x), ma solo con i termometri che rispondono in v: così la variazione confronta gli stessi sensori. */
+function fuoriCome(x, v) { return x ? minore(manca(v.ombra) ? null : x.ombra, manca(v.sole) ? null : x.sole) : null; }
 /* Freccia accanto alla temperatura: rispetto a un'ora fa, sotto un quarto di grado è stabile e non c'è freccia. */
 function freccia(v, u) {
   if (manca(v) || manca(u)) return '';
@@ -894,8 +896,7 @@ function freccia(v, u) {
   return (k ? '<i class="fr ' + k[0] + '" title="Temperatura ' + k[1] + '">' + icona('freccia') + '<span class="sr">' + k[1] + '</span></i>' : '') + '<b>' + (v - u >= .05 ? '+' : '') + n(v - u, 1) + '°/h</b>';
 }
 function frase(d, w) {
-  var v = d.valori.ombra;
-  if (manca(v)) return 'La temperatura non è disponibile in questo momento.';
+  if (manca(fuoriDi(d.valori))) return 'La temperatura non è disponibile in questo momento.';
   return w ? w[0] : '';
 }
 function disegna() {
@@ -904,7 +905,7 @@ function disegna() {
   var buono = ultimo && !fermo && !muto, d = buono ? ultimo : VUOTA, v = d.valori, w = prev ? tempo(prev.current.weather_code) : null;
   avvisi(fermo, muto);
   var f = fuoriDi(v);
-  html($('fuori'), manca(f) ? '--' : n(f, 1) + '<span>°C</span><small>' + freccia(f, fuoriDi(d.unOraFa)) + '</small>');
+  html($('fuori'), manca(f) ? '--' : n(f, 1) + '<span>°C</span><small>' + freccia(f, fuoriCome(d.unOraFa, v)) + '</small>');
   $('e-piave').textContent = con(v.piave, 1, 'm³/s');
   var z0 = prev && prev.hourly.freezing_level_height ? prev.hourly.freezing_level_height[ore(1)[0]] : null;
   $('e-neve').textContent = manca(z0) ? '--' : con(quotaNeve(z0), 0, 'm');
@@ -919,10 +920,11 @@ function disegna() {
   var vento = prev ? prev.current.wind_speed_10m : null;
   $('sc-albero').classList.toggle('vento', vento >= 12);
   $('sc-col').style.transform = 'scaleY(' + (manca(f) ? 0 : Math.max(.08, Math.min(1, (f + 15) / 55))) + ')';
-  var mo = d.oggi.ombra, ms = d.oggi.sole || {}, mm = mo && { min: minore(mo.min, ms.min), max: minore(mo.max, ms.max) };
+  /* massima e minima delle ultime 24 ore */
+  var u24 = d.ultime24 || {}, mo = u24.ombra || {}, ms = u24.sole || {}, mm = (u24.ombra || u24.sole) && { min: minore(mo.min, ms.min), max: minore(mo.max, ms.max) };
   $('sc-mm').style.display = mm ? '' : 'none';
   if (mm) { $('sc-max').textContent = n(mm.max, 1) + '°'; $('sc-min').textContent = n(mm.min, 1) + '°'; }
-  $('termo').setAttribute('aria-label', 'Termometro' + (mm ? ': oggi massima ' + n(mm.max, 1) + '°, minima ' + n(mm.min, 1) + '°' : ''));
+  $('termo').setAttribute('aria-label', 'Termometro' + (mm ? ': nelle ultime 24 ore massima ' + n(mm.max, 1) + '°, minima ' + n(mm.min, 1) + '°' : ''));
   $('sc-fiume').classList.toggle('via', manca(v.piave));
   $('sc-acqua').classList.toggle('on', !manca(v.piave));
 
@@ -985,12 +987,12 @@ function avvisi(fermo, muto) {
     st = ['avviso', 'Dati fermi', true];
     a.push(['avviso', 'La stazione non manda dati', "L'ultimo dato è arrivato " + quando(u.ts, u.ora) + '. Controlla che la centralina di casa sia accesa e che la connessione funzioni.', true]);
   } else if (u) {
-    var m = [['ombra', "all'ombra"], ['sole', 'al sole']].filter(function (x) { return manca(u.valori[x[0]]); }).map(function (x) { return x[1]; });
-    if (m.length) {
-      st = ['avviso', 'Dati parziali', true];
-      a.push(['avviso', m.length > 1 ? 'Alcuni termometri non rispondono' : 'Il termometro ' + m[0] + ' non risponde', (m.length > 1 ? 'Mancano quelli ' + m.join(', ') + '. ' : '') + 'Controlla che la batteria del sensore sia carica.', true]);
-    }
+    /* Se ne manca uno solo si usa l'altro, senza avviso. */
     var fu = fuoriDi(u.valori);
+    if (manca(fu)) {
+      st = ['avviso', 'Dati parziali', true];
+      a.push(['avviso', 'I termometri non rispondono', 'Mancano sia quello all\'ombra sia quello al sole. Controlla che le batterie dei sensori siano cariche.', true]);
+    }
     if (!manca(fu) && fu <= 1) a.push(['info', 'Possibile ghiaccio', 'Fuori ci sono ' + gradi(fu) + ': attenzione su strade, scale e vialetti.', false]);
     if (u.valori.piave > 100) a.push(['info', 'Il Piave è in piena', 'Portata di ' + con(u.valori.piave, 0, 'm³/s') + ': stai lontano dalle rive e segui gli avvisi del Comune.', false]);
   }
