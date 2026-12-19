@@ -4,8 +4,8 @@ declare(strict_types=1);
 /**
  * ingest.php — the MQTT bridge's way into the database.
  *
- * mqtt_ingest.py holds the subscription to casa/stazionemeteo and POSTs each
- * message here as JSON, authenticated with the shared secret in
+ * mqtt_ingest.py subscribes to casa/stazionemeteo (weather) and casa/energia,
+ * merges the two and POSTs each reading here as JSON, authenticated with the shared secret in
  * ingest_secret.php. All the actual storage rules (live row every reading,
  * history row every 10 minutes, RAM snapshot, cached Piave flow) live in
  * store_lib.php, which carica_dati.php uses too.

@@ -10,7 +10,7 @@
 # Everything else the script needs is in the Python standard library.
 
 [Unit]
-Description=MQTT bridge: casa/stazionemeteo -> ingest.php
+Description=MQTT bridge: casa/stazionemeteo + casa/energia -> ingest.php
 After=network-online.target mosquitto.service apache2.service
 Wants=network-online.target
 
@@ -29,6 +29,7 @@ Environment=MQTT_PORT=1883
 Environment=MQTT_USER=mark
 Environment=MQTT_PASSWORD=78f25d
 Environment=MQTT_TOPIC=casa/stazionemeteo
+Environment=MQTT_TOPIC_ENERGY=casa/energia
 Environment=INGEST_URL=https://cesana.steplab.net/ingest.php
 Environment=INGEST_TOKEN=4945cbdbe95752de9c6c6ae67118f10df884d6f87eb8ae16
 

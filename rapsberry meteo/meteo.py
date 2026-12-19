@@ -64,7 +64,8 @@ MQTT_HOST = "mqtt1.steplab.net"
 MQTT_PORT = 1883
 MQTT_USER = "mark"
 MQTT_PASSWORD = "78f25d"
-MQTT_TOPIC = "casa/stazionemeteo"
+MQTT_TOPIC = "casa/stazionemeteo"           # weather + the station's own state
+MQTT_TOPIC_ENERGY = "casa/energia"          # PV, grid, house, battery
 MQTT_TOPIC_STATUS = "casa/stazionemeteo/status"  # retained online/offline (LWT)
 
 # -------- Publish cadence --------
@@ -919,7 +920,7 @@ def mqtt_connect():
     return client
 
 
-def mqtt_publish_payload(client, payload):
+def mqtt_publish_payload(client, topic, payload):
     """Publish retained at QoS 1.
 
     Retained so the server-side subscriber gets the current readings the moment
@@ -927,7 +928,7 @@ def mqtt_publish_payload(client, payload):
     drop does not silently swallow a reading.
     """
     try:
-        info = client.publish(MQTT_TOPIC, json.dumps(payload), qos=1, retain=True)
+        info = client.publish(topic, json.dumps(payload), qos=1, retain=True)
         if info.rc != mqtt.MQTT_ERR_SUCCESS:
             print("MQTT publish queued with rc:", info.rc)
     except Exception as e:
@@ -966,6 +967,33 @@ def payload_changed(new_payload, old_payload):
                 return True
 
     return False
+
+
+class TopicPublisher:
+    """Publishes one topic on change, with its own rate floor and heartbeat."""
+
+    def __init__(self, topic):
+        self.topic = topic
+        self.last_publish = 0.0
+        self.last_payload = None
+
+    def publish_if_due(self, client, payload, now):
+        """Publish if changed or if the heartbeat is due; True when sent.
+
+        PUBLISH_MIN_INTERVAL keeps a jittery sensor from flooding the broker,
+        and the heartbeat refreshes the retained message even through a
+        completely still night.
+        """
+        since = now - self.last_publish
+        if since < PUBLISH_HEARTBEAT and not (
+            since >= PUBLISH_MIN_INTERVAL and payload_changed(payload, self.last_payload)
+        ):
+            return False
+        mqtt_publish_payload(client, self.topic, payload)
+        self.last_publish = now
+        self.last_payload = payload
+        return True
+
 
 def read_weather(ow, roles):
     """One full read of the Tinkerforge station plus both remote sensors.
@@ -1110,9 +1138,9 @@ def main():
 
     last_sensor_poll = time()
     last_cpu_poll = last_sensor_poll
-    last_publish = 0.0
     last_local_log = 0.0
-    last_payload = None
+    weather_pub = TopicPublisher(MQTT_TOPIC)
+    energy_pub = TopicPublisher(MQTT_TOPIC_ENERGY)
 
     while True:
         # ADS1115 temporaneamente disattivato: senza la lettura ADC il ritmo
@@ -1159,6 +1187,11 @@ def main():
             # adc_voltage / adc_raw non vengono piu' calcolati ne' inviati.
             "station_id": weather["station_id"],
             "data_valid": weather["data_valid"],
+            "timestamp": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+
+        # PV, grid, house and battery travel on their own topic.
+        energy_payload = {
             "pvPower": energy.get("pv_power"),
             "gridPower": energy.get("grid_power"),
             "casaPower": energy.get("casa_power"),
@@ -1178,23 +1211,20 @@ def main():
             **battery,
             **read_topups(),
             **read_control(),
-            "timestamp": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "timestamp": payload["timestamp"],
         }
 
         # Publish on change, not on a timer: a reading reaches the dashboard as
-        # soon as it exists. PUBLISH_MIN_INTERVAL keeps a jittery sensor from
-        # flooding the broker, and the heartbeat refreshes the retained message
-        # even through a completely still night.
-        since_publish = now - last_publish
-        if since_publish >= PUBLISH_HEARTBEAT or (
-            since_publish >= PUBLISH_MIN_INTERVAL and payload_changed(payload, last_payload)
-        ):
-            mqtt_publish_payload(mqtt_client, payload)
-            print(f"[{payload['timestamp']}] published "
-                  f"temp={payload['temp']} tombra={payload['tombra']} "
-                  f"pv={payload['pvPower']}")
-            last_publish = now
-            last_payload = payload
+        # soon as it exists. Each topic has its own change detection and
+        # heartbeat, so a busy meter does not resend the weather.
+        # Energy goes first: while moving from the old single payload, the
+        # server must never see a weather message with no energy to go with it.
+        if energy_pub.publish_if_due(mqtt_client, energy_payload, now):
+            print(f"[{energy_payload['timestamp']}] published energy "
+                  f"pv={energy_payload['pvPower']} grid={energy_payload['gridPower']}")
+        if weather_pub.publish_if_due(mqtt_client, payload, now):
+            print(f"[{payload['timestamp']}] published weather "
+                  f"temp={payload['temp']} tombra={payload['tombra']}")
 
         # The local tmpfs log stays at its original cadence: it feeds the Pi's
         # own pages and alarm watchers, which do not need per-second history.

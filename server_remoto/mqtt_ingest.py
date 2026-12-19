@@ -7,8 +7,13 @@ subscription. This service does: it stays connected to the broker, and every
 message the weather station publishes is POSTed to ingest.php, which owns all
 the storage rules (live row every reading, history row every 10 minutes).
 
-The topic casa/consigli carries the appliance advice the Pi has already worked
-out: it goes as it is to consigli_api.php, through a queue of its own.
+The station uses two topics, casa/stazionemeteo (weather) and casa/energia (PV,
+grid, battery). They are merged here into one reading: a history row is written
+from a single POST, so sending the halves separately would leave the columns of
+the other half NULL.
+
+A third topic, casa/consigli, carries the appliance advice the Pi has already
+worked out: it goes as it is to consigli_api.php, through a queue of its own.
 
 Install: see mqtt-ingest.service next to this file.
 
@@ -36,7 +41,13 @@ MQTT_USER = os.environ.get("MQTT_USER", "mark")
 MQTT_PASSWORD = os.environ.get("MQTT_PASSWORD", "78f25d")
 MQTT_TOPIC = os.environ.get("MQTT_TOPIC", "casa/stazionemeteo")
 MQTT_TOPIC_STATUS = MQTT_TOPIC + "/status"
+MQTT_TOPIC_ENERGY = os.environ.get("MQTT_TOPIC_ENERGY", "casa/energia")
 MQTT_TOPIC_CONSIGLI = os.environ.get("MQTT_TOPIC_CONSIGLI", "casa/consigli")
+# Each topic is republished at least every 60 s. A half not heard for longer
+# than this is left out, so dead figures are not stored again as if live.
+HALF_MAX_AGE = 180
+# Pause before the first POST, so both retained messages are in.
+STARTUP_GRACE = 2
 
 # -------- Ingest endpoint --------
 INGEST_URL = os.environ.get("INGEST_URL", "https://cesana.steplab.net/ingest.php")
@@ -54,6 +65,8 @@ LOG_SUMMARY_INTERVAL = int(os.environ.get("LOG_SUMMARY_INTERVAL", "300"))
 pending: "queue.Queue[dict]" = queue.Queue(maxsize=1)
 pending_consigli: "queue.Queue[dict]" = queue.Queue(maxsize=1)
 stopping = threading.Event()
+# topic -> (monotonic arrival time, payload). MQTT thread only.
+latest = {}
 
 
 def log(message):
@@ -72,6 +85,16 @@ def submit(payload, slot=pending):
                 slot.get_nowait()
             except queue.Empty:
                 pass
+
+
+def merged_reading():
+    """The latest weather and energy payloads as one, stale halves left out."""
+    now = time.monotonic()
+    reading = {}
+    for topic in (MQTT_TOPIC, MQTT_TOPIC_ENERGY):
+        if topic in latest and now - latest[topic][0] <= HALF_MAX_AGE:
+            reading.update(latest[topic][1])
+    return reading
 
 
 def post(payload, url=INGEST_URL):
@@ -101,11 +124,19 @@ def worker():
     backoff = 1
     forwarded = 0
     last_summary = time.monotonic()
+    first = True
     while not stopping.is_set():
         try:
             payload = pending.get(timeout=1)
         except queue.Empty:
             continue
+        if first:
+            first = False
+            stopping.wait(STARTUP_GRACE)
+            try:
+                payload = pending.get_nowait()
+            except queue.Empty:
+                pass
 
         while not stopping.is_set():
             try:
@@ -167,8 +198,9 @@ def on_connect(client, userdata, flags, reason_code, properties):
         log(f"connected to {MQTT_HOST}:{MQTT_PORT}")
         # The station publishes retained, so subscribing hands us the current
         # readings straight away instead of waiting for the next change.
-        client.subscribe([(MQTT_TOPIC, 1), (MQTT_TOPIC_STATUS, 1), (MQTT_TOPIC_CONSIGLI, 1)])
-        log(f"subscribed to {MQTT_TOPIC}, {MQTT_TOPIC_STATUS} and {MQTT_TOPIC_CONSIGLI}")
+        client.subscribe([(MQTT_TOPIC, 1), (MQTT_TOPIC_ENERGY, 1),
+                          (MQTT_TOPIC_STATUS, 1), (MQTT_TOPIC_CONSIGLI, 1)])
+        log(f"subscribed to {MQTT_TOPIC}, {MQTT_TOPIC_ENERGY}, {MQTT_TOPIC_STATUS} and {MQTT_TOPIC_CONSIGLI}")
     else:
         log(f"connection refused, reason code: {reason_code}")
 
@@ -192,7 +224,8 @@ def on_message(client, userdata, msg):
     if msg.topic == MQTT_TOPIC_CONSIGLI:
         submit(payload, pending_consigli)
         return
-    submit(payload)
+    latest[msg.topic] = (time.monotonic(), payload)
+    submit(merged_reading())
 
 
 def main():
