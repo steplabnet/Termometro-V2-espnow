@@ -162,6 +162,8 @@ button.riq:active { background: var(--sup-alta); }
 .sc-tacca { stroke: var(--on-primary-c); stroke-width: 2; stroke-linecap: round; opacity: .6; }
 .portata { text-align: center; line-height: 24px; }
 .portata b { font-size: 16px; font-weight: 500; }
+.portata .sub { display: block; font-size: 12px; line-height: 16px; }
+.portata .fr, #p-dati .fr, .avviso .fr { display: inline-block; vertical-align: -3px; }
 .termo { position: absolute; right: 20px; bottom: 66px; height: 50%; width: auto; }
 .sc-mm { fill: var(--on-primary-c); font-size: 14px; }
 .sc-mm .v { font-size: 17px; font-weight: 500; }
@@ -463,7 +465,7 @@ th:first-child { text-align: left; }
           <path class="sc-fiume via" id="sc-fiume" d="M14 190q27-8 54 0t54 0 54 0 54 0 54 0 54 0 54 0 54 0"/>
           <path class="punti k-prim" id="sc-acqua" d="M14 190q27-8 54 0t54 0 54 0 54 0 54 0 54 0 54 0 54 0"/>
         </svg>
-        <p class="portata">Piave <b id="e-piave">--</b></p>
+        <p class="portata">Piave <b id="e-piave">--</b><span class="sub" id="e-piave-tr" hidden></span></p>
       </div>
       <!-- termometro: sempre alto metà del riquadro -->
       <svg class="termo" id="termo" viewBox="6 .8 98 169.4" role="img" aria-label="Termometro">
@@ -895,6 +897,14 @@ function freccia(v, u) {
   var k = v - u > .25 ? ['su', 'in salita'] : v - u < -.25 ? ['giu', 'in calo'] : null;
   return (k ? '<i class="fr ' + k[0] + '" title="Temperatura ' + k[1] + '">' + icona('freccia') + '<span class="sr">' + k[1] + '</span></i>' : '') + '<b>' + (v - u >= .05 ? '+' : '') + n(v - u, 1) + '°/h</b>';
 }
+/* Oltre questa portata (m³/s) compare l'avviso di pericolo. */
+var PIAVE_PERICOLO = 200;
+/* Variazione del Piave: sotto il 5% della portata (o mezzo m³/s) è stabile. */
+function piaveTrend(x, v) {
+  if (manca(x) || manca(v)) return '--';
+  if (Math.abs(x) < Math.max(.5, v * .05)) return 'stabile';
+  return '<i class="fr ' + (x > 0 ? 'su' : 'giu') + '">' + icona('freccia') + '<span class="sr">' + (x > 0 ? 'in salita' : 'in calo') + '</span></i>' + (x > 0 ? '+' : '') + con(x, 1, 'm³/s');
+}
 function frase(d, w) {
   if (manca(fuoriDi(d.valori))) return 'La temperatura non è disponibile in questo momento.';
   return w ? w[0] : '';
@@ -907,6 +917,9 @@ function disegna() {
   var f = fuoriDi(v);
   html($('fuori'), manca(f) ? '--' : n(f, 1) + '<span>°C</span><small>' + freccia(f, fuoriCome(d.unOraFa, v)) + '</small>');
   $('e-piave').textContent = con(v.piave, 1, 'm³/s');
+  var pt = d.piaveTrend || {}, pt1 = piaveTrend(pt.ora, v.piave);
+  $('e-piave-tr').hidden = pt1 === '--';
+  html($('e-piave-tr'), pt1 + " nell'ultima ora");
   var z0 = prev && prev.hourly.freezing_level_height ? prev.hourly.freezing_level_height[ore(1)[0]] : null;
   $('e-neve').textContent = manca(z0) ? '--' : con(quotaNeve(z0), 0, 'm');
   $('e-umid').textContent = manca(v.umidita) ? '--' : n(v.umidita) + '%';
@@ -920,8 +933,8 @@ function disegna() {
   var vento = prev ? prev.current.wind_speed_10m : null;
   $('sc-albero').classList.toggle('vento', vento >= 12);
   $('sc-col').style.transform = 'scaleY(' + (manca(f) ? 0 : Math.max(.08, Math.min(1, (f + 15) / 55))) + ')';
-  /* massima e minima delle ultime 24 ore */
-  var u24 = d.ultime24 || {}, mo = u24.ombra || {}, ms = u24.sole || {}, mm = (u24.ombra || u24.sole) && { min: minore(mo.min, ms.min), max: minore(mo.max, ms.max) };
+  /* massima e minima, nelle ultime 24 ore, della temperatura mostrata qui sopra */
+  var mm = (d.ultime24 || {}).fuori;
   $('sc-mm').style.display = mm ? '' : 'none';
   if (mm) { $('sc-max').textContent = n(mm.max, 1) + '°'; $('sc-min').textContent = n(mm.min, 1) + '°'; }
   $('termo').setAttribute('aria-label', 'Termometro' + (mm ? ': nelle ultime 24 ore massima ' + n(mm.max, 1) + '°, minima ' + n(mm.min, 1) + '°' : ''));
@@ -948,7 +961,7 @@ function disegna() {
   $('p-stato').textContent = piaveStato(v.piave);
   $('p-val').textContent = con(v.piave, 1, 'm³/s');
   var po = d.oggi.piave;
-  elenco($('p-dati'), [['Oggi', po && !manca(v.piave) ? 'tra ' + n(po.min, 1) + ' e ' + con(po.max, 1, 'm³/s') : '--'], ["Ieri a quest'ora", con(d.ieri && d.ieri.piave, 1, 'm³/s')]]);
+  elenco($('p-dati'), [["Nell'ultima ora", pt1], ['Nelle ultime 2 ore', piaveTrend(pt.dueOre, v.piave)], ['Oggi', po && !manca(v.piave) ? 'tra ' + n(po.min, 1) + ' e ' + con(po.max, 1, 'm³/s') : '--'], ["Ieri a quest'ora", con(d.ieri && d.ieri.piave, 1, 'm³/s')]]);
 
   /* pressione */
   var p = d.pressione, t3 = p.treOre;
@@ -994,7 +1007,9 @@ function avvisi(fermo, muto) {
       a.push(['avviso', 'I termometri non rispondono', 'Mancano sia quello all\'ombra sia quello al sole. Controlla che le batterie dei sensori siano cariche.', true]);
     }
     if (!manca(fu) && fu <= 1) a.push(['info', 'Possibile ghiaccio', 'Fuori ci sono ' + gradi(fu) + ': attenzione su strade, scale e vialetti.', false]);
-    if (u.valori.piave > 100) a.push(['info', 'Il Piave è in piena', 'Portata di ' + con(u.valori.piave, 0, 'm³/s') + ': stai lontano dalle rive e segui gli avvisi del Comune.', false]);
+    var pv = u.valori.piave, pt = u.piaveTrend || {};
+    if (pv > PIAVE_PERICOLO) a.push(['avviso', 'Piave in piena: ' + con(pv, 0, 'm³/s'), manca(pt.ora) ? 'Tendenza non disponibile.' :
+      piaveTrend(pt.ora, pv) + " nell'ultima ora" + (manca(pt.dueOre) ? '' : '<br>' + piaveTrend(pt.dueOre, pv) + ' nelle ultime 2 ore'), true]);
   }
   html($('avvisi'), a.map(function (x) { return '<div class="avviso' + (x[3] ? ' guasto' : '') + '">' + icona(x[0]) + '<div><b>' + x[1] + '</b>' + x[2] + '</div></div>'; }).join(''));
   html($('stato'), icona(st[0]) + '<span>' + st[1] + '</span>');

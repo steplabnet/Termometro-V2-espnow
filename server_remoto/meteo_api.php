@@ -27,6 +27,8 @@ const CURVA_BUCO = 1500;
 /** The barometer logs every minute, the river is fetched every 10. */
 const PRES_VECCHIA = 1800;
 const PIAVE_VECCHIO = 10800;
+/** A flow older than this is still shown, but says nothing about the trend. */
+const PIAVE_TREND_MAX = 1800;
 /**
  * The sensors changed place over the years (monthly means checked against each
  * other on 2026-12-18). From FUORI_DA to FUORI_A the one logged as "tombra" sat
@@ -109,6 +111,13 @@ function chiudi(array $s): array
     ];
   }
   return $o;
+}
+
+/** Outdoor temperature: the lower of shade and sun, or the only one that answers. */
+function fuori(array $v): ?float
+{
+  $t = array_filter([$v['ombra'], $v['sole']], static fn($x) => $x !== null);
+  return $t ? min($t) : null;
 }
 
 function righe(mysqli $link, int $t0, int $t1): Generator
@@ -210,7 +219,8 @@ function adesso(mysqli $link): array
   $pTre = mediana($hist, $now - 10800, 1800);
 
   // Midnight can be more than 24 hours ago on the day summer time ends.
-  $oggi = $ult24 = [];
+  $oggi = $ult24 = $fuori24 = [];
+  $piaveRiga = null;   // last stored flow: [ts, m3/s]
   $mezzanotte = mktime(0, 0, 0);
   $da24 = $now - 86400;
   foreach (righe($link, min($mezzanotte, $da24), $now + 1) as $t => $x) {
@@ -219,12 +229,28 @@ function adesso(mysqli $link): array
     }
     if ($t >= $da24) {
       somma($ult24, $t, $x);
+      somma($fuori24, $t, ['fuori' => fuori($x)]);
+    }
+    if ($x['piave'] !== null) {
+      $piaveRiga = [$t, $x['piave']];
     }
   }
   if ($now - (int) ($r['data'] ?? 0) <= 600) {
     somma($oggi, (int) $r['data'], $v);
     somma($ult24, (int) $r['data'], $v);
+    somma($fuori24, (int) $r['data'], ['fuori' => fuori($v)]);
   }
+
+  // Change of the flow (m3/s) over one and two hours. Counted back from the last
+  // stored row, not from now: the flow only moves every 10 minutes, and a moving
+  // reference would change the trend while the river reading stands still.
+  $piaveDa = static function (int $s) use ($link, $now, $v, $piaveTs, $piaveRiga): ?float {
+    if ($v['piave'] === null || $piaveRiga === null || $now - min($piaveTs, $piaveRiga[0]) > PIAVE_TREND_MAX) {
+      return null;
+    }
+    $x = vicina($link, $piaveRiga[0] - $s)['piave'] ?? null;
+    return $x === null ? null : round($piaveRiga[1] - $x, 1);
+  };
 
   return [
     'ora' => $now,
@@ -233,8 +259,9 @@ function adesso(mysqli $link): array
     'unOraFa' => vicina($link, $now - 3600),
     'ieri' => vicina($link, (int) strtotime('-1 day', $now)),
     'oggi' => chiudi($oggi),
-    'ultime24' => chiudi($ult24),
+    'ultime24' => chiudi($ult24) + ['fuori' => isset($fuori24['fuori']) ? ['min' => $fuori24['fuori']['min'], 'max' => $fuori24['fuori']['max']] : null],
     'piaveTs' => $piaveTs ?: null,
+    'piaveTrend' => ['ora' => $piaveDa(3600), 'dueOre' => $piaveDa(7200)],
     'pressione' => [
       'ts' => $ult[0] ?? null,
       'valore' => $pres,
