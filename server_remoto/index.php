@@ -163,6 +163,10 @@ button.riq:active { background: var(--sup-alta); }
 .portata { text-align: center; line-height: 24px; }
 .portata b { font-size: 16px; font-weight: 500; }
 .portata .sub { display: block; font-size: 12px; line-height: 16px; }
+.fr-grande { margin-left: auto; align-self: center; flex: none; }
+.fr-grande .ico { width: 48px; height: 48px; }
+.fr-grande.giu .ico { transform: rotate(180deg); }
+.fr-grande.pari .ico { transform: rotate(90deg); }
 .portata .fr, #p-dati .fr, .avviso .fr { display: inline-block; vertical-align: -3px; }
 .termo { position: absolute; right: 20px; bottom: 66px; height: 50%; width: auto; }
 .sc-mm { fill: var(--on-primary-c); font-size: 14px; }
@@ -899,11 +903,18 @@ function freccia(v, u) {
 }
 /* Oltre questa portata (m³/s) compare l'avviso di pericolo. */
 var PIAVE_PERICOLO = 200;
-/* Variazione del Piave: sotto il 5% della portata (o mezzo m³/s) è stabile. */
+/* Variazione del Piave: è stabile sotto il 5% della portata, ma almeno mezzo e al massimo 5 m³/s: in piena il 5% nasconderebbe una salita veloce. */
+function piaveStabile(x, v) { return Math.abs(x) < Math.max(.5, Math.min(5, v * .05)); }
 function piaveTrend(x, v) {
   if (manca(x) || manca(v)) return '--';
-  if (Math.abs(x) < Math.max(.5, v * .05)) return 'stabile';
+  if (piaveStabile(x, v)) return 'stabile';
   return '<i class="fr ' + (x > 0 ? 'su' : 'giu') + '">' + icona('freccia') + '<span class="sr">' + (x > 0 ? 'in salita' : 'in calo') + '</span></i>' + (x > 0 ? '+' : '') + con(x, 1, 'm³/s');
+}
+/* Freccia grande a destra dell'avviso: su, giù, o di lato se è stabile. */
+function piaveFreccia(x, v) {
+  if (manca(x) || manca(v)) return '';
+  var k = piaveStabile(x, v) ? ['pari', 'stabile'] : x > 0 ? ['su', 'in salita'] : ['giu', 'in calo'];
+  return '<span class="fr-grande ' + k[0] + '" title="Negli ultimi 20 minuti: ' + k[1] + '" aria-hidden="true">' + icona('freccia') + '</span>';
 }
 /* Le variazioni disponibili, dalla più recente. */
 function piaveTrends(pt, v) {
@@ -1013,9 +1024,9 @@ function avvisi(fermo, muto) {
     }
     if (!manca(fu) && fu <= 1) a.push(['info', 'Possibile ghiaccio', 'Fuori ci sono ' + gradi(fu) + ': attenzione su strade, scale e vialetti.', false]);
     var pv = u.valori.piave, pt = u.piaveTrend || {};
-    if (pv > PIAVE_PERICOLO) a.push(['avviso', 'Piave in piena: ' + con(pv, 0, 'm³/s'), piaveTrends(pt, pv).join('<br>') || 'Tendenza non disponibile.', true]);
+    if (pv > PIAVE_PERICOLO) a.push(['avviso', 'Piave in piena: ' + con(pv, 0, 'm³/s'), piaveTrends(pt, pv).join('<br>') || 'Tendenza non disponibile.', true, piaveFreccia(pt.venti, pv)]);
   }
-  html($('avvisi'), a.map(function (x) { return '<div class="avviso' + (x[3] ? ' guasto' : '') + '">' + icona(x[0]) + '<div><b>' + x[1] + '</b>' + x[2] + '</div></div>'; }).join(''));
+  html($('avvisi'), a.map(function (x) { return '<div class="avviso' + (x[3] ? ' guasto' : '') + '">' + icona(x[0]) + '<div><b>' + x[1] + '</b>' + x[2] + '</div>' + (x[4] || '') + '</div>'; }).join(''));
   html($('stato'), icona(st[0]) + '<span>' + st[1] + '</span>');
   $('stato').classList.toggle('guasto', st[2]);
 }
