@@ -159,11 +159,11 @@ function righe(mysqli $link, int $t0, int $t1): Generator
   $res->free();
 }
 
-/** The stored row closest to $ts, at most 20 minutes away. */
-function vicina(mysqli $link, int $ts): ?array
+/** The stored row closest to $ts, at most $max seconds away. */
+function vicina(mysqli $link, int $ts, int $max = 1200): ?array
 {
   $best = null;
-  foreach (righe($link, $ts - 1200, $ts + 1200) as $t => $v) {
+  foreach (righe($link, $ts - $max, $ts + $max) as $t => $v) {
     if ($best === null || abs($t - $ts) < abs($best[0] - $ts)) {
       $best = [$t, $v];
     }
@@ -241,14 +241,14 @@ function adesso(mysqli $link): array
     somma($fuori24, (int) $r['data'], ['fuori' => fuori($v)]);
   }
 
-  // Change of the flow (m3/s) over one and two hours. Counted back from the last
+  // Change of the flow (m3/s) over 20 minutes, one and two hours. Counted back from the last
   // stored row, not from now: the flow only moves every 10 minutes, and a moving
   // reference would change the trend while the river reading stands still.
   $piaveDa = static function (int $s) use ($link, $now, $v, $piaveTs, $piaveRiga): ?float {
     if ($v['piave'] === null || $piaveRiga === null || $now - min($piaveTs, $piaveRiga[0]) > PIAVE_TREND_MAX) {
       return null;
     }
-    $x = vicina($link, $piaveRiga[0] - $s)['piave'] ?? null;
+    $x = vicina($link, $piaveRiga[0] - $s, min(1200, intdiv($s, 3)))['piave'] ?? null;
     return $x === null ? null : round($piaveRiga[1] - $x, 1);
   };
 
@@ -261,7 +261,7 @@ function adesso(mysqli $link): array
     'oggi' => chiudi($oggi),
     'ultime24' => chiudi($ult24) + ['fuori' => isset($fuori24['fuori']) ? ['min' => $fuori24['fuori']['min'], 'max' => $fuori24['fuori']['max']] : null],
     'piaveTs' => $piaveTs ?: null,
-    'piaveTrend' => ['ora' => $piaveDa(3600), 'dueOre' => $piaveDa(7200)],
+    'piaveTrend' => ['venti' => $piaveDa(1200), 'ora' => $piaveDa(3600), 'dueOre' => $piaveDa(7200)],
     'pressione' => [
       'ts' => $ult[0] ?? null,
       'valore' => $pres,
