@@ -224,7 +224,7 @@ h2 { font-size: 16px; line-height: 24px; font-weight: 500; }
       <div id="giorno"></div>
     </section>
     <section class="card eroe">
-      <h2>Il giorno con più sole</h2>
+      <h2 id="top-titolo">Giorno consigliato</h2>
       <p class="giornone" id="top">--</p>
       <p id="top-nota">Aspetto i consigli.</p>
       <p class="ora-si" id="adesso" hidden></p>
@@ -293,9 +293,14 @@ function disegna() {
     (e.manca === 'batteria' ? 'la batteria è sotto il ' + n(e.minBatteria) + '%.' : e.manca !== 'sole' ? 'mancano alcuni dati di casa.' : e.sole ? 'il sole non copre quello che la casa sta usando.' : 'non c\'è produzione dal sole.'));
   if (!s || !s.giorni.length) return;
 
-  var g = s.giorni, top = g[s.piuSole];
+  /* Il primo giorno con almeno un verde; se non c'è, quello con più sole. */
+  var g = s.giorni, verde = s.consigliato != null, top = g[verde ? s.consigliato : s.piuSole];
+  $('top-titolo').textContent = verde ? 'Giorno consigliato' : 'Il giorno con più sole';
   $('top').textContent = giorno(top.t, adesso);
-  $('top-nota').textContent = 'Previsti ' + kWh(top.wh) + ' dal sole, ' + top.tempo + '.';
+  $('top-nota').textContent = (verde ? 'Sole e batteria dovrebbero bastare per: ' + s.apparecchi.filter(function (x) {
+    var p = x.giorni[s.consigliato]; return p && colore(p) === 'verde';
+  }).map(function (x) { return x.nome.toLowerCase(); }).join(', ') + '.' : 'Nei prossimi giorni sole e batteria non bastano per nessun elettrodomestico.') +
+    ' Previsti ' + kWh(top.wh) + ' dal sole, ' + top.tempo + '.';
 
   html($('migliori'), s.apparecchi.map(function (x) {
     var p = x.migliore === null ? null : x.giorni[x.migliore], q = x.altra === null ? null : x.giorni[x.altra];

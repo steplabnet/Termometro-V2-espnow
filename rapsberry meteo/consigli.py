@@ -313,7 +313,11 @@ def settimana(meteo, resa, fondo, soc, adesso):
         g["wh"] = round(g["wh"])
         del g["ore"], g["i"]
     sole = max(range(len(giorni)), key=lambda i: giorni[i]["wh"], default=None)
-    return {"giorni": giorni, "piuSole": sole, "apparecchi": out}
+    # The day to recommend: the first with at least one appliance the sun and the
+    # battery can carry ("ideale", green on the page). None when there is none.
+    verde = next((i for i in range(len(giorni))
+                  if any(a["giorni"][i] and a["giorni"][i]["livello"] == "ideale" for a in out)), None)
+    return {"giorni": giorni, "piuSole": sole, "consigliato": verde, "apparecchi": out}
 
 
 # ── Right now ───────────────────────────────────────────────────────────────
