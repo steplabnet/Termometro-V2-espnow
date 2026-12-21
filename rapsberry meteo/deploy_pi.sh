@@ -62,6 +62,9 @@ TARGETS=(
   "meteo-bagno-hum.service|/var/www/html|"
   "consigli.py|/var/www/html|meteo-consigli.service"
   "meteo-consigli.service|/var/www/html|"
+  "shelly_emulator.py|/var/www/html|meteo-shelly-emu.service"
+  "meteo-shelly-emu.service|/var/www/html|"
+  "shelly_emu.php|/var/www/html|"
   # rtl433-collector.py / rtl433-collector.service go to /usr/local/bin and
   # /etc/systemd/system, which need sudo: see RADIO_RTL433.md for the install.
 )
@@ -143,7 +146,7 @@ done
 if [ -n "${present:-}" ]; then
   echo
   sh_remote "systemctl --no-pager --property=Id,ActiveState,SubState show$present | grep -v '^$'" || true
-  sh_remote "pgrep -af 'meteo.py|bagno_humidity.py|mqtt_receiver.py|alarm_watcher.py|crono_watcher.py|crono_remote.py|fan_remote.py|battery_bridge.py'"
+  sh_remote "pgrep -af 'meteo.py|bagno_humidity.py|mqtt_receiver.py|alarm_watcher.py|crono_watcher.py|crono_remote.py|fan_remote.py|battery_bridge.py|shelly_emulator.py'"
 fi
 
 echo

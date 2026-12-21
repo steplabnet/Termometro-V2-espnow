@@ -601,6 +601,7 @@ if ($api !== '') {
         </svg>
         Carichi
       </a>
+      <a class="header-link" href="shelly_emu.php" title="Modalità dello Shelly simulato">Shelly simulato</a>
       <a class="header-link" href="alarms.php" title="Configura allarmi">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
           stroke-linejoin="round" aria-hidden="true">

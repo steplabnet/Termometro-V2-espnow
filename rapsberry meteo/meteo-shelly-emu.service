@@ -1,0 +1,19 @@
+[Unit]
+Description=Emulated Shelly Pro 3EM for the Marstek Venus E battery
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=admin
+WorkingDirectory=/var/www/html
+ExecStart=/usr/bin/python3 /var/www/html/shelly_emulator.py
+# UDP 1010 is a privileged port
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

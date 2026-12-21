@@ -374,6 +374,44 @@ What the house load means changed with it — see `ENERGY_METER.md`.
 
 ---
 
+## Emulated meter — `shelly_emulator.py`
+
+Optional: the Pi can stand in for the Shelly the battery follows in Anti-feed.
+It answers the battery's `EM.GetStatus` polls (UDP 1010 and 2220) as a Shelly
+Pro 3EM, reading the grid clamp of the real Pro EM-50 over UDP 2223 on every
+poll. If the real meter does not answer, neither does the emulator.
+
+Install, after `./deploy_pi.sh shelly_emulator.py meteo-shelly-emu.service`:
+
+```bash
+sudo cp /var/www/html/meteo-shelly-emu.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now meteo-shelly-emu
+python3 /var/www/html/shelly_emulator.py --query 127.0.0.1
+```
+
+Then pick **Shelly Pro 3EM** as the meter in the Marstek app and watch
+`journalctl -u meteo-shelly-emu -f` for `client <battery IP> polling`. To go
+back, pick the Pro EM in the app again; the real Shelly is left untouched.
+
+While it is in use the Pi is part of the control loop: Pi down means the battery
+has no meter.
+
+`shelly_emu.php` sets the mode (saved in `/var/www/html/shelly_emu.json`, picked
+up within 2 s):
+
+- **estate**: real readings, plus an optional fixed correction.
+- **inverno**: at `soc_hold` (18 %) and below the grid import is hidden, so the
+  battery stops discharging (again allowed 1 point above); PV surplus still
+  charges it. At `soc_start` (16 %) the battery is charged from the grid at
+  `charge_w` (500 W) up to `soc_stop` (20 %), then real readings again. The value
+  sent is the distance from the wanted power, not a constant: the battery adds
+  each reading to its output, so a constant would ramp it to full power. The
+  charge is cut back when the grid import passes `max_grid_w`.
+
+Real readings also go out when the battery data is older than 60 s, and while
+`battery_bridge.py` charges over Modbus (its own top-up, at 11 %).
+
 ## Not done yet
 
 - **The register map is now validated where it is used** — all ten fields

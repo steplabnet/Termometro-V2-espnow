@@ -1,0 +1,544 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Emulated Shelly energy meter for the Marstek Venus E 3.0.
+
+The battery polls its meter with Shelly RPC calls (JSON over UDP). This script
+answers those calls in the place of a real meter:
+
+    Venus E -- UDP 1010 / 2220, EM.GetStatus --> shelly_emulator.py
+                                                     |
+                                                     | UDP 2223, EM1.GetStatus
+                                                     v
+                                          real Shelly Pro EM-50 (grid clamp)
+
+It poses as a Shelly Pro 3EM by default, on purpose: the real meter in the
+house is a Pro EM-50, which answers neither those ports nor that method, so the
+battery cannot mix the two up.
+
+Every poll triggers a new read of the real meter. The battery corrects its
+output by each value it is given, so an old value makes it repeat a correction
+and swing: /dev/shm/energy_latest.json and the MQTT topic (one message every
+4-7 s) are too slow for this. When the meter cannot be read NO answer is sent,
+which to the battery is a meter that went offline.
+
+What is sent can differ from what was read, see Control: shelly_emu.php picks
+the mode ("estate" = real readings, "inverno" = recharge from the grid when the
+SoC is low, no discharge below a threshold) and shows the state written to
+STATE_PATH.
+
+Sign, same as the real meter: + = importing from the grid, - = exporting.
+
+    python3 shelly_emulator.py                  # normal use
+    python3 shelly_emulator.py --fixed 150      # bench test, this machine only
+    python3 shelly_emulator.py --query 127.0.0.1    # act as the battery, once
+
+Port 1010 needs root or CAP_NET_BIND_SERVICE (see meteo-shelly-emu.service).
+"""
+
+import argparse
+import json
+import os
+import select
+import socket
+import sys
+from collections import deque
+from time import monotonic, time
+
+# -------- Real meter --------
+METER_MAC = "44:1d:64:74:e3:84"   # Shelly Pro EM-50; its address is DHCP
+METER_PORT = 2223                 # "RPC over UDP" listen port on the Shelly
+METER_CHANNEL = 0                 # em1:0 = grid clamp (em1:1 is the PV)
+METER_TIMEOUT = 0.5               # seconds per try; it normally takes 0.03
+METER_TRIES = 2
+
+# -------- Emulated meter --------
+# type -> (UDP ports, device id). Venus firmwares use 1010 or 2220 for the 3EM.
+DEVICES = {
+    "pro3em": ((1010, 2220), "shellypro3em-c0ffee001010"),
+    "proem50": ((2223,), "shellyproem50-c0ffee002223"),
+}
+
+# -------- Modes --------
+CFG_PATH = "/var/www/html/shelly_emu.json"       # written by shelly_emu.php
+STATE_PATH = "/dev/shm/shelly_emu_state.json"    # read by shelly_emu.php
+BATTERY_PATH = "/dev/shm/battery_latest.json"    # mqtt_receiver.py, every ~7 s
+RS485_PATH = "/dev/shm/battery_control.json"     # battery_bridge.py
+RS485_ON = 21930                  # battery driven over Modbus, meter ignored
+BATTERY_MAX_AGE = 60              # s; older battery data = real readings only
+STATE_INTERVAL = 2                # s between state files
+HISTORY_STEP = 5                  # s between points of the page's chart
+HISTORY_POINTS = 180              # 15 minutes
+HOLD_RELEASE = 1                  # %, above soc_hold before discharging again
+IDLE_W = 20                       # W, a battery below this counts as stopped
+TRIM_GAIN = 0.1
+TRIM_MAX = 200                    # W
+
+# name -> (default, min, max); shelly_emu.php checks the same ranges
+PARAMS = {
+    "soc_start": (16, 12, 90),        # %, winter: a charge starts at or below
+    "soc_hold": (18, 12, 100),        # %, winter: no discharge at or below
+    "soc_stop": (20, 13, 100),        # %, winter: and ends at or above
+    "charge_w": (500, 100, 2500),     # W, winter charge power
+    "max_grid_w": (3000, 500, 6000),  # W, the charge is cut back above this
+    "offset_w": (0, -500, 500),       # W added to the real readings
+}
+
+STATS_INTERVAL = 600              # seconds between summary lines in the journal
+METER_LOG_AFTER = 10              # s without the meter before it is logged: single
+                                  # lost reads are routine, once a minute or so
+CLIENT_QUIET = 120                # a client silent this long is reported
+
+
+def log(msg):
+    # No timestamp: journald adds its own.
+    print(msg, flush=True)
+
+
+class Meter:
+    """Reads the grid power from the real Shelly over UDP."""
+
+    def __init__(self, host=None):
+        self.fixed_host = host
+        self.host = host
+        self.request_id = 0
+
+    def find(self):
+        """Current address of the meter, from its MAC in the ARP table."""
+        if self.fixed_host:
+            return self.fixed_host
+        try:
+            with open("/proc/net/arp") as f:
+                for line in f:
+                    cols = line.split()
+                    # Flags 0x0 is an entry the kernel never resolved.
+                    if (len(cols) >= 4 and cols[3].lower() == METER_MAC
+                            and cols[2] != "0x0"):
+                        return cols[0]
+        except OSError:
+            pass
+        return None
+
+    def read(self):
+        """Grid power in W. Raises OSError when the meter does not answer."""
+        error = OSError("meter not in the ARP table")
+        for _ in range(METER_TRIES):
+            host = self.host or self.find()
+            if not host:
+                break
+            try:
+                power = self._ask(host)
+            except (OSError, ValueError) as e:
+                error = e
+                self.host = None          # look its address up again
+            else:
+                self.host = host
+                return power
+        raise OSError(f"meter unreadable: {error}")
+
+    def _ask(self, host):
+        self.request_id += 1
+        request = {"id": self.request_id, "src": "shelly_emulator",
+                   "method": "EM1.GetStatus", "params": {"id": METER_CHANNEL}}
+        # A new socket per read: a late answer to an earlier read is dropped.
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(METER_TIMEOUT)
+            s.connect((host, METER_PORT))
+            s.send(json.dumps(request).encode())
+            reply = json.loads(s.recv(4096))
+        try:
+            return float(reply["result"]["act_power"])
+        except (KeyError, TypeError) as e:
+            raise ValueError(f"unexpected answer {reply}") from e
+
+
+def load_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            v = json.load(f)
+        return v if isinstance(v, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def clean_cfg(raw):
+    """A usable configuration whatever the file holds."""
+    cfg = {"mode": "inverno" if raw.get("mode") == "inverno" else "estate"}
+    for key, (default, low, high) in PARAMS.items():
+        value = raw.get(key, default)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            value = default
+        cfg[key] = min(high, max(low, value))
+    if cfg["soc_stop"] <= cfg["soc_start"]:
+        cfg["soc_stop"] = cfg["soc_start"] + 1
+    cfg["soc_hold"] = max(cfg["soc_hold"], cfg["soc_start"])
+    return cfg
+
+
+class Control:
+    """Decides what the battery is told, given what the meter really reads.
+
+    The battery drives the reading to zero by adding it to its own output, so
+    a constant fake value would ramp it to full power. To charge at charge_w it
+    is sent the DISTANCE from that power instead: "exporting 500 W" while it is
+    idle, about zero once it charges at 500 W.
+
+    Its real power is only measured every ~7 s, too slow for that. In between
+    it is worked out from the meter: at each battery measurement the rest of
+    the house is grid - charge, and until the next one charge = grid - rest.
+
+    At or below soc_hold the grid import is hidden, so the battery does not
+    discharge; PV surplus is still shown, so it can charge. A battery that is
+    discharging when the hold begins is first sent the value that stops it: a
+    plain 0 means "carry on as you are" and it would keep discharging.
+
+    With no fresh battery data, or while battery_bridge.py is charging it over
+    Modbus, the readings go out unaltered.
+    """
+
+    def __init__(self):
+        self.cfg = clean_cfg({})
+        self.charging = False
+        self.holding = False
+        self.since = None
+        self.soc = self.charge = None
+        self.battery_ts = 0           # mtime of the last battery data used
+        self.rest = None              # W, grid power without the battery
+        self.trim = 0.0
+        self.limited = False
+        self.grid_log = deque(maxlen=40)
+        self.note = ""
+        self.real = self.sent = None
+        self.sent_ts = None
+        self.history = deque(maxlen=HISTORY_POINTS)
+        self.next_state = self.next_point = 0
+
+    def resume(self, now):
+        """Pick up a charge that was running before a restart."""
+        old = load_json(STATE_PATH)
+        if now - old.get("ts", 0) >= 600:
+            return
+        self.holding = old.get("holding") is True
+        if old.get("charging") is True:
+            self.charging = True
+            self.since = old.get("since")
+            log("resuming the winter charge")
+
+    def refresh(self, now):
+        cfg = clean_cfg(load_json(CFG_PATH))
+        if cfg != self.cfg:
+            log(f"settings: {cfg}")
+            self.cfg = cfg
+        try:
+            ts = os.stat(BATTERY_PATH).st_mtime
+        except OSError:
+            ts = 0
+        battery = load_json(BATTERY_PATH) if ts != self.battery_ts else {}
+        rs485 = load_json(RS485_PATH)
+        modbus = (rs485.get("rs485") == RS485_ON
+                  and now - rs485.get("ts", 0) < BATTERY_MAX_AGE)
+        self.update(now, ts, battery, modbus)
+
+    def update(self, now, battery_ts, battery, modbus):
+        """Take in a battery measurement and move the winter charge along."""
+        soc, ac = battery.get("soc"), battery.get("ac_power")
+        if soc is not None and ac is not None:
+            self.battery_ts = battery_ts
+            self.soc = soc
+            self.charge = -ac         # ac_power is negative while charging
+            self.measured()
+        if self.cfg["mode"] != "inverno":
+            self.stop("letture reali")
+            self.holding = False
+        elif self.holding and now - self.battery_ts > BATTERY_MAX_AGE:
+            self.note = "blocco scarica"      # the safe side without a SoC
+        elif now - self.battery_ts > BATTERY_MAX_AGE:
+            # Not the end of the charge: it goes on when the data is back.
+            self.note = "dati batteria assenti: letture reali"
+        elif modbus:
+            self.note = "carica via Modbus in corso: letture reali"
+        elif self.charging and self.soc >= self.cfg["soc_stop"]:
+            self.stop("letture reali")
+            self.hold()
+        elif not self.charging and self.soc <= self.cfg["soc_start"]:
+            self.charging, self.since = True, int(now)
+            self.trim = 0.0
+            self.note = "carica"
+            log(f"winter charge: start, SoC {self.soc} %")
+        elif self.charging:
+            self.note = "carica"
+        else:
+            self.hold()
+
+    def hold(self):
+        """Whether discharging is blocked, when no charge is running."""
+        limit = self.cfg["soc_hold"]
+        if self.holding:
+            limit += HOLD_RELEASE - 0.01      # released AT the upper level
+        holding = self.soc <= limit
+        if holding != self.holding:
+            log(f"discharge {'blocked' if holding else 'allowed'}, "
+                f"SoC {self.soc} %")
+        self.holding = holding
+        self.note = "blocco scarica" if holding else "letture reali"
+
+    def stop(self, note):
+        if self.charging:
+            log(f"winter charge: stop, SoC {self.soc} %")
+        self.charging, self.since = False, None
+        self.trim = 0.0
+        self.note = note
+
+    def measured(self):
+        if self.grid_log:
+            # The reading taken with the measurement, about 1 s before its file.
+            when = self.battery_ts - 1
+            ts, grid = min(self.grid_log, key=lambda e: abs(e[0] - when))
+            if abs(ts - when) < 5:
+                self.rest = grid - self.charge
+        if self.charging and not self.limited:
+            # Takes out a constant error: the battery does not hold exactly 0.
+            self.trim += TRIM_GAIN * (self.cfg["charge_w"] - self.charge)
+            self.trim = min(TRIM_MAX, max(-TRIM_MAX, self.trim))
+
+    def reading(self, grid, now):
+        """The value to send for a real reading of `grid` W."""
+        self.grid_log.append((now, grid))
+        self.limited = False
+        if self.note == "blocco scarica":
+            value = self.hold_reading(grid)
+        elif self.note != "carica":
+            value = grid + self.cfg["offset_w"]
+        else:
+            if self.rest is None:
+                self.rest = grid - (self.charge or 0)
+            target = self.cfg["charge_w"] + self.trim
+            value = (grid - self.rest) - target
+            # A load switching on looks like charge until the next measurement:
+            # do not let it throw the battery into a deep discharge.
+            value = min(300, max(-target, value))
+            value = min(value, grid)          # more PV surplus than that: take it
+            over = grid - self.cfg["max_grid_w"]
+            if over > value:
+                value, self.limited = over, True
+        self.real, self.sent, self.sent_ts = grid, value, int(now)
+        return value
+
+    def hold_reading(self, grid):
+        charge = self.charge or 0
+        now_charge = charge if self.rest is None else grid - self.rest
+        if charge < -IDLE_W:              # still discharging: make it stop
+            return max(charge, min(0, now_charge))
+        if charge > IDLE_W:               # on PV surplus: follow it, never below 0
+            return min(grid, now_charge, charge)
+        return min(0, grid, charge)       # charge: take out the last few W
+
+    def publish(self, now, clients):
+        if now >= self.next_point and self.real is not None:
+            self.next_point = now + HISTORY_STEP
+            self.history.append([int(now), round(self.real), round(self.sent),
+                                 None if self.charge is None else round(self.charge)])
+        if now < self.next_state:
+            return
+        self.next_state = now + STATE_INTERVAL
+        state = {"ts": int(now), "mode": self.cfg["mode"], "note": self.note,
+                 "charging": self.charging, "holding": self.holding,
+                 "since": self.since,
+                 "limited": self.limited, "soc": self.soc, "charge": self.charge,
+                 "battery_ts": int(self.battery_ts), "real": self.real,
+                 "sent": self.sent, "sent_ts": self.sent_ts,
+                 "clients": clients, "history": list(self.history)}
+        try:
+            tmp = STATE_PATH + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(state, f)
+            os.replace(tmp, STATE_PATH)
+        except OSError as e:
+            log(f"state not written: {e}")
+
+
+class FixedMeter:
+    def __init__(self, power):
+        self.power = power
+
+    def read(self):
+        return self.power
+
+
+def decimal(power):
+    """Batteries are known to misread whole numbers: always send decimals."""
+    power = round(power, 1)
+    return power + 0.001 if power == int(power) else power
+
+
+def parse_request(data):
+    """The RPC call in a datagram, or None if it is not one we serve."""
+    try:
+        request = json.loads(data)
+    except ValueError:                    # also covers non-UTF-8 bytes
+        return None
+    if (isinstance(request, dict)
+            and request.get("method") in ("EM.GetStatus", "EM1.GetStatus")):
+        return request
+    return None
+
+
+def build_reply(request, device_id, power):
+    if request["method"] == "EM.GetStatus":
+        # Single-phase house: everything on phase A.
+        result = {"a_act_power": decimal(power), "b_act_power": decimal(0),
+                  "c_act_power": decimal(0), "total_act_power": decimal(power)}
+    else:
+        result = {"act_power": decimal(power)}
+    return {"id": request.get("id", 0), "src": device_id,
+            "dst": request.get("src", "unknown"), "result": result}
+
+
+def serve(meter, ports, device_id, bind, control=None):
+    socks = []
+    for port in ports:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.setblocking(False)
+        try:
+            s.bind((bind, port))
+        except OSError as e:
+            log(f"cannot listen on UDP {port}: {e}")
+            s.close()
+            continue
+        socks.append(s)
+        log(f"listening on UDP {port} as {device_id}")
+    if not socks:
+        sys.exit("no UDP port available")
+
+    clients = {}          # ip -> time of its last poll
+    quiet = set()
+    meter_ok = True
+    last_read = monotonic()
+    answered = failed = 0
+    last_power = None
+    next_stats = monotonic() + STATS_INTERVAL
+
+    if control:
+        control.resume(time())
+
+    while True:
+        ready = select.select(socks, [], [], 2)[0]
+        if control:
+            control.refresh(time())
+        for s in ready:
+            # Keep only the newest poll of each client: answering a backlog
+            # would hand the battery the same correction several times.
+            pending = {}
+            while True:
+                try:
+                    data, addr = s.recvfrom(4096)
+                except BlockingIOError:
+                    break
+                except OSError:           # e.g. ICMP refusal of an old answer
+                    continue
+                request = parse_request(data)
+                if request:
+                    pending[addr[0]] = (addr, request)
+            if not pending:
+                continue
+
+            for ip, (_, request) in pending.items():
+                if ip not in clients or ip in quiet:
+                    log(f"client {ip} polling {request['method']} "
+                        f"on UDP {s.getsockname()[1]}")
+                    quiet.discard(ip)
+                clients[ip] = monotonic()
+
+            try:
+                power = meter.read()
+            except OSError as e:
+                failed += len(pending)
+                if meter_ok and monotonic() - last_read > METER_LOG_AFTER:
+                    log(f"{e} -- not answering until it is back")
+                    meter_ok = False
+                continue
+            last_read = monotonic()
+            if not meter_ok:
+                log("meter back")
+                meter_ok = True
+            if control:
+                power = control.reading(power, time())
+            last_power = power
+
+            for addr, request in pending.values():
+                reply = build_reply(request, device_id, power)
+                try:
+                    s.sendto(json.dumps(reply, separators=(",", ":")).encode(),
+                             addr)
+                    answered += 1
+                except OSError as e:
+                    failed += 1
+                    log(f"cannot answer {addr[0]}: {e}")
+
+        mono = monotonic()
+        if control:
+            control.publish(time(), {ip: round(mono - seen)
+                                     for ip, seen in clients.items()})
+        for ip, seen in clients.items():
+            if ip not in quiet and mono - seen > CLIENT_QUIET:
+                log(f"client {ip} stopped polling")
+                quiet.add(ip)
+        if mono >= next_stats:
+            next_stats = mono + STATS_INTERVAL
+            if answered or failed:
+                log(f"last {STATS_INTERVAL // 60} min: {answered} answered, "
+                    f"{failed} not, last value sent {last_power} W")
+            answered = failed = 0
+
+
+def query(host, ports, method):
+    """Ask an emulator what the battery would ask it. True if any answered."""
+    found = False
+    for port in ports:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(2)
+            try:
+                s.connect((host, port))
+                start = monotonic()
+                s.send(json.dumps({"id": 1, "src": "test", "method": method,
+                                   "params": {"id": 0}}).encode())
+                data = s.recv(4096).decode()
+            except OSError as e:
+                print(f"UDP {port}: no answer ({e})")
+                continue
+            found = True
+            print(f"UDP {port}: {(monotonic() - start) * 1000:.0f} ms  {data}")
+    return found
+
+
+def main():
+    p = argparse.ArgumentParser(
+        description="Emulated Shelly energy meter for the Marstek Venus E")
+    p.add_argument("--type", choices=DEVICES, default="pro3em",
+                   help="meter to pose as (default: %(default)s)")
+    p.add_argument("--meter", metavar="IP",
+                   help="address of the real Shelly (default: found by MAC)")
+    p.add_argument("--fixed", type=float, metavar="W",
+                   help="always answer this value; reachable from this machine "
+                        "only, because a battery fed a constant never sees its "
+                        "own effect and ramps to full power")
+    p.add_argument("--query", metavar="HOST",
+                   help="poll an emulator once, as the battery does, and exit")
+    args = p.parse_args()
+
+    ports, device_id = DEVICES[args.type]
+    if args.query:
+        method = "EM.GetStatus" if args.type == "pro3em" else "EM1.GetStatus"
+        sys.exit(0 if query(args.query, ports, method) else 1)
+
+    if args.fixed is not None:
+        meter, bind, control = FixedMeter(args.fixed), "127.0.0.1", None
+    else:
+        meter, bind, control = Meter(args.meter), "", Control()
+    try:
+        serve(meter, ports, device_id, bind, control)
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
