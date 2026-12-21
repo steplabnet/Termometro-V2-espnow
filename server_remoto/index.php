@@ -163,6 +163,10 @@ button.riq:active { background: var(--sup-alta); }
 .portata { text-align: center; line-height: 24px; }
 .portata b { font-size: 16px; font-weight: 500; }
 .portata .sub { display: block; font-size: 12px; line-height: 16px; }
+.avviso .av-grafico { align-self: center; flex: none; color: inherit; background: color-mix(in srgb, currentColor 16%, transparent); }
+.avviso .av-grafico { margin-left: auto; }
+.avviso .av-grafico:hover { background: color-mix(in srgb, currentColor 26%, transparent); }
+.fr-grande + .av-grafico { margin-left: 4px; }
 .fr-grande { margin-left: auto; align-self: center; flex: none; }
 .fr-grande .ico { width: 48px; height: 48px; }
 .fr-grande.giu .ico { transform: rotate(180deg); }
@@ -431,7 +435,7 @@ th:first-child { text-align: left; }
   <section id="s-adesso" class="griglia" aria-label="Adesso">
     <div class="card eroe tocca">
       <h2>Fuori ci sono</h2>
-      <button class="apri" type="button" data-vai="storico:g-temp" aria-label="Vedi il grafico della temperatura di oggi"><svg class="ico" aria-hidden="true"><use href="#i-des"/></svg></button>
+      <button class="apri" type="button" data-vai="storico:g-temp" aria-label="Vedi il grafico della temperatura delle ultime 24 ore"><svg class="ico" aria-hidden="true"><use href="#i-des"/></svg></button>
       <p class="grande" id="fuori">--</p>
       <p class="altri"><span>Umidità <b id="e-umid">--</b></span><span>Pressione <b id="e-pres">--</b></span><span>Quota neve <b id="e-neve">--</b></span></p>
       <p class="spiega" id="spiega">Aspetto la prima lettura.</p>
@@ -505,7 +509,7 @@ th:first-child { text-align: left; }
 
     <div class="card tocca">
       <h2>Temperature</h2>
-      <button class="apri" type="button" data-vai="storico:g-temp" aria-label="Vedi il grafico delle temperature di oggi"><svg class="ico" aria-hidden="true"><use href="#i-des"/></svg></button>
+      <button class="apri" type="button" data-vai="storico:g-temp" aria-label="Vedi il grafico delle temperature delle ultime 24 ore"><svg class="ico" aria-hidden="true"><use href="#i-des"/></svg></button>
       <div class="temp" id="temp">
         <div class="voce"><span class="tondo rete"><svg class="ico" aria-hidden="true"><use href="#i-ombra"/></svg></span><span class="nome">All'ombra<span class="sub">--</span></span><b>--</b></div>
         <div class="voce"><span class="tondo sole"><svg class="ico" aria-hidden="true"><use href="#i-sole"/></svg></span><span class="nome">Al sole<span class="sub">--</span></span><b>--</b></div>
@@ -515,7 +519,7 @@ th:first-child { text-align: left; }
 
     <div class="card tocca">
       <h2>Umidità</h2>
-      <button class="apri" type="button" data-vai="storico:g-umid" aria-label="Vedi il grafico dell'umidità di oggi"><svg class="ico" aria-hidden="true"><use href="#i-des"/></svg></button>
+      <button class="apri" type="button" data-vai="storico:g-umid" aria-label="Vedi il grafico dell'umidità delle ultime 24 ore"><svg class="ico" aria-hidden="true"><use href="#i-des"/></svg></button>
       <div class="anello-box">
         <div class="anello">
           <svg viewBox="0 0 148 148" aria-hidden="true"><circle class="fondo" cx="74" cy="74" r="68"/><circle class="arco" id="arco" cx="74" cy="74" r="68" stroke-dasharray="427.26" stroke-dashoffset="427.26" style="opacity:0;stroke:var(--primary)"/></svg>
@@ -527,7 +531,7 @@ th:first-child { text-align: left; }
 
     <div class="card tocca">
       <h2>Fiume Piave</h2>
-      <button class="apri" type="button" data-vai="storico:g-piave" aria-label="Vedi il grafico dell'acqua nel Piave di oggi"><svg class="ico" aria-hidden="true"><use href="#i-des"/></svg></button>
+      <button class="apri" type="button" data-vai="storico:g-piave" aria-label="Vedi il grafico dell'acqua nel Piave delle ultime 24 ore"><svg class="ico" aria-hidden="true"><use href="#i-des"/></svg></button>
       <div class="voce"><span class="tondo neutro"><svg class="ico" aria-hidden="true"><use href="#i-goccia"/></svg></span><span class="nome" id="p-stato">--</span><b id="p-val">--</b></div>
       <dl class="elenco" id="p-dati"></dl>
     </div>
@@ -999,7 +1003,7 @@ function disegna() {
   elenco($('i-tec'), [
     ['Ultima lettura ricevuta', ultimo ? quando(ultimo.ts, ultimo.ora) : '--'],
     ['Ultima lettura della pressione', ultimo && ultimo.pressione.ts ? quando(ultimo.pressione.ts, ultimo.ora) : '--'],
-    ['Ultima lettura del fiume', ultimo && ultimo.piaveTs ? quando(ultimo.piaveTs, ultimo.ora) : '--'],
+    ['Ultima misura del fiume', ultimo && ultimo.piaveTs ? quando(ultimo.piaveTs, ultimo.ora) : '--'],
     ['Previsioni aggiornate', prevTs ? quando(prevTs / 1000, Date.now() / 1000) : '--'],
     ['Pressione alla stazione', con(p.valore, 1, 'hPa')], ['Pressione al livello del mare', con(p.mare, 1, 'hPa')],
     ['Aggiornamento', 'ogni 15 secondi'], ['Dati del fiume', 'ARPA Veneto'], ['Previsioni', 'Open-Meteo']
@@ -1024,7 +1028,9 @@ function avvisi(fermo, muto) {
     }
     if (!manca(fu) && fu <= 1) a.push(['info', 'Possibile ghiaccio', 'Fuori ci sono ' + gradi(fu) + ': attenzione su strade, scale e vialetti.', false]);
     var pv = u.valori.piave, pt = u.piaveTrend || {};
-    if (pv > PIAVE_PERICOLO) a.push(['avviso', 'Piave in piena: ' + con(pv, 0, 'm³/s'), piaveTrends(pt, pv).join('<br>') || 'Tendenza non disponibile.', true, piaveFreccia(pt.venti, pv)]);
+    if (pv > PIAVE_PERICOLO) a.push(['avviso', 'Piave in piena: ' + con(pv, 0, 'm³/s'), (u.piaveTs ? 'Misurato ' + quando(u.piaveTs, u.ora) + '<br>' : '') +
+      (piaveTrends(pt, pv).join('<br>') || 'Tendenza non disponibile.'), true, piaveFreccia(pt.venti, pv) +
+      '<button class="tondino av-grafico" type="button" data-vai="storico:g-piave" aria-label="Grafico del Piave nelle ultime 24 ore" title="Grafico delle ultime 24 ore">' + icona('storico') + '</button>']);
   }
   html($('avvisi'), a.map(function (x) { return '<div class="avviso' + (x[3] ? ' guasto' : '') + '">' + icona(x[0]) + '<div><b>' + x[1] + '</b>' + x[2] + '</div>' + (x[4] || '') + '</div>'; }).join(''));
   html($('stato'), icona(st[0]) + '<span>' + st[1] + '</span>');
@@ -1156,9 +1162,10 @@ var gTemp = Grafico('g-temp'), gUmid = Grafico('g-umid'), gPiave = Grafico('g-pi
 var C = { ombra: 'var(--rete)', sole: 'var(--sole)', altro: 'var(--primary)' };
 
 /* ---------- Storico ---------- */
-var per = { tipo: 'giorno', rif: iso(Date.now() / 1000) }, giro = 0, storico = null, seguiOggi = true;
+/* '24h' sono le ultime 24 ore: la scelta predefinita, sempre aggiornata, senza frecce. */
+var per = { tipo: '24h', rif: iso(Date.now() / 1000) }, giro = 0, storico = null, seguiOggi = true;
 function oggiIso() { return iso(ultimo ? ultimo.ora : Date.now() / 1000); }
-var LUNG = { giorno: 10, mese: 7, anno: 4 };
+var LUNG = { '24h': 10, giorno: 10, mese: 7, anno: 4 };
 function sposta(k) {
   var p = per.rif.split('-').map(Number), d = new Date(Date.UTC(p[0], per.tipo === 'anno' ? 0 : p[1] - 1, per.tipo === 'giorno' ? p[2] : 1));
   if (per.tipo === 'giorno') d.setUTCDate(d.getUTCDate() + k);
@@ -1171,23 +1178,24 @@ function nomePeriodo() {
   var p = per.rif.split('-').map(Number);
   if (per.tipo === 'anno') return String(p[0]);
   if (per.tipo === 'mese') return MESI[p[1] - 1] + ' ' + p[0];
+  if (per.tipo === '24h') return 'Ultime 24 ore';
   if (per.rif === oggiIso()) return 'Oggi';
   return new Intl.DateTimeFormat('it-IT', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(Date.UTC(p[0], p[1] - 1, p[2]));
 }
 function comandi() {
-  html($('per-tipo'), [['giorno', 'Giorno'], ['mese', 'Mese'], ['anno', 'Anno']].map(function (t) {
+  html($('per-tipo'), [['24h', '24 ore'], ['giorno', 'Giorno'], ['mese', 'Mese'], ['anno', 'Anno']].map(function (t) {
     return '<button type="button" data-v="' + t[0] + '" aria-pressed="' + (per.tipo === t[0]) + '">' + icona('spunta') + t[1] + '</button>';
   }).join(''));
   if ($('per-nome').textContent !== nomePeriodo()) $('per-nome').textContent = nomePeriodo();
   $('per-dopo').disabled = chiave(per.rif) >= chiave(oggiIso());
-  $('per-prima').disabled = !!(storico && storico.primo && chiave(per.rif) <= chiave(storico.primo));
+  $('per-prima').disabled = per.tipo === '24h' || !!(storico && storico.primo && chiave(per.rif) <= chiave(storico.primo));
 }
 function caricaStorico(zitto) {
   if (seguiOggi) per.rif = oggiIso();
   comandi();
   var io = ++giro, tipo = per.tipo, k = chiave(per.rif);
   if (!zitto) $('s-storico').classList.add('carico');
-  chiedi(tipo + '=' + k).then(function (r) {
+  chiedi(tipo === '24h' ? 'ore24=1' : tipo + '=' + k).then(function (r) {
     if (io !== giro) return;
     storico = r; mostraStorico(r, tipo, k);
   }, function () {
@@ -1202,7 +1210,7 @@ function tabella(id, intest, righe) {
 function mostraStorico(r, tipo, k) {
   var t = r ? r.totale : {}, p = k.split('-').map(Number), o = t.ombra, voci = r && r.voci || [];
   var niente = r ? 'Non ci sono dati per questo periodo.' : 'Non riesco a caricare i dati. Controlla la connessione e riprova.';
-  var momento = function (ts) { return tipo === 'giorno' ? 'alle ' + ora(ts) : dataOraF.format(ts * 1000); };
+  var momento = function (ts) { return tipo === '24h' ? (iso(ts) === oggiIso() ? 'oggi' : 'ieri') + ' alle ' + ora(ts) : tipo === 'giorno' ? 'alle ' + ora(ts) : dataOraF.format(ts * 1000); };
   riquadri($('st-tot'), [
     ['Minima fuori', gradi(o && o.min), o ? momento(o.minTs) : '', 'storico:g-temp'], ['Massima fuori', gradi(o && o.max), o ? momento(o.maxTs) : '', 'storico:g-temp'],
     ['Media fuori', gradi(o && o.media), '', 'storico:g-temp'], ['Umidità media', t.umidita ? n(t.umidita.media) + '%' : '--', '', 'storico:g-umid']
@@ -1212,22 +1220,28 @@ function mostraStorico(r, tipo, k) {
 
   var nome = function (v) { return tipo === 'mese' ? v + ' ' + MESI[p[1] - 1] : MESI[v - 1] + ' ' + p[0]; };
   var breve = function (v) { return tipo === 'mese' ? String(v) : MESI[v - 1].slice(0, 3); };
-  var ogni = { giorno: 'Durante il giorno', mese: 'Media di ogni giorno', anno: 'Media di ogni mese' }[tipo];
+  var ogni = { '24h': 'Nelle ultime 24 ore', giorno: 'Durante il giorno', mese: 'Media di ogni giorno', anno: 'Media di ogni mese' }[tipo];
   $('st-u-sub').textContent = $('st-p-sub').textContent = ogni;
 
-  if (tipo === 'giorno') {
+  if (tipo === 'giorno' || tipo === '24h') {
     var linea = function (cols, x) {
       return Object.assign({
         tipo: 'linee', k: k, da: r ? r.da : 0, a: r ? r.a : 1, vuoto: niente,
         righe: (r ? r.curva : []).map(function (q) { return { t: q[0], v: cols.map(function (c) { return q[c]; }) }; }),
-        tacche: function (W) { var a = []; for (var h = 0; h < 24; h += W < 420 ? 6 : 3) a.push([r.da + h * 3600, String(parseInt(ora(r.da + h * 3600), 10))]); return a; },
+        /* ogni 3 o 6 ore piene: nel giorno partono dalla mezzanotte, nelle 24 ore dalla prima ora piena */
+        tacche: function (W) {
+          var a = [], k = W < 420 ? 6 : 3, t = Math.ceil(r.da / 3600) * 3600;
+          while (parseInt(ora(t), 10) % k) t += 3600;
+          for (; t < r.a - 900; t += k * 3600) a.push([t, String(parseInt(ora(t), 10))]);
+          return a;
+        },
         titolo: function (i) { return 'Ore ' + ora(r.curva[i][0]); }
       }, x);
     };
     $('st-t-sub').textContent = ogni;
-    gTemp.dati(linea([1, 2], { unita: '°C', valore: gradi, descr: 'Temperature della giornata.', serie: [{ nome: 'Ombra', colore: C.ombra }, { nome: 'Sole', colore: C.sole }] }));
-    gUmid.dati(linea([4], { unita: '%', min: 0, max: 100, valore: function (v) { return manca(v) ? '--' : n(v) + '%'; }, descr: 'Umidità della giornata.', serie: [{ nome: 'Umidità', colore: C.altro }] }));
-    gPiave.dati(linea([5], { unita: 'm³/s', min: 0, valore: function (v) { return con(v, 1, 'm³/s'); }, descr: 'Portata del Piave nella giornata.', serie: [{ nome: 'Piave', colore: C.altro }] }));
+    gTemp.dati(linea([1, 2], { unita: '°C', valore: gradi, descr: tipo === '24h' ? 'Temperature delle ultime 24 ore.' : 'Temperature della giornata.', serie: [{ nome: 'Ombra', colore: C.ombra }, { nome: 'Sole', colore: C.sole }] }));
+    gUmid.dati(linea([4], { unita: '%', min: 0, max: 100, valore: function (v) { return manca(v) ? '--' : n(v) + '%'; }, descr: tipo === '24h' ? 'Umidità delle ultime 24 ore.' : 'Umidità della giornata.', serie: [{ nome: 'Umidità', colore: C.altro }] }));
+    gPiave.dati(linea([5], { unita: 'm³/s', min: 0, valore: function (v) { return con(v, 1, 'm³/s'); }, descr: tipo === '24h' ? 'Portata del Piave nelle ultime 24 ore.' : 'Portata del Piave nella giornata.', serie: [{ nome: 'Piave', colore: C.altro }] }));
     tabella('t-temp', [], []);
     return;
   }
@@ -1251,7 +1265,8 @@ function mostraStorico(r, tipo, k) {
 }
 $('per-tipo').addEventListener('click', function (e) {
   var b = e.target.closest('button'); if (!b || b.dataset.v === per.tipo) return;
-  per.tipo = b.dataset.v; seguiOggi = chiave(per.rif) >= chiave(oggiIso());
+  per.tipo = b.dataset.v; if (per.tipo === '24h') per.rif = oggiIso();
+  seguiOggi = chiave(per.rif) >= chiave(oggiIso());
   caricaStorico();
   $('per-tipo').querySelector('[aria-pressed="true"]').focus();
 });
@@ -1331,8 +1346,8 @@ $('s-adesso').parentNode.addEventListener('click', function (e) {
   var b = e.target.closest('[data-vai]'); if (!b) return;
   var x = b.dataset.vai.split(':');
   meta = x[1]; fermoA = null;
-  if (x[0] === sez) { arriva(true); return; }
-  if (x[0] === 'storico') { per.tipo = 'giorno'; seguiOggi = true; }
+  if (x[0] === 'storico') { per.tipo = '24h'; seguiOggi = true; }
+  if (x[0] === sez) { if (sez === 'storico') caricaStorico(); else arriva(true); return; }
   location.hash = x[0];
 });
 var timer = null, lento = 0, chieste = 0, inCorso = false;

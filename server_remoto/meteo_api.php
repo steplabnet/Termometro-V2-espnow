@@ -24,11 +24,11 @@ header('Cache-Control: no-store');
 const CAMPI = ['ombra' => 'tombra', 'sole' => 'temperatura', 'interno' => 'tMobile', 'umidita' => 'hombra', 'piave' => 'portata'];
 /** dati_meteo has a row every 10 minutes: a longer hole breaks the line. */
 const CURVA_BUCO = 1500;
-/** The barometer logs every minute, the river is fetched every 10. */
+/** The barometer logs every minute. The river's age counts from its measurement. */
 const PRES_VECCHIA = 1800;
 const PIAVE_VECCHIO = 10800;
-/** A flow older than this is still shown, but says nothing about the trend. */
-const PIAVE_TREND_MAX = 1800;
+/** A flow measured longer ago than this is still shown, but without a trend. */
+const PIAVE_TREND_MAX = 3600;
 /**
  * The sensors changed place over the years (monthly means checked against each
  * other on 2026-12-18). From FUORI_DA to FUORI_A the one logged as "tombra" sat
@@ -207,7 +207,7 @@ function adesso(mysqli $link): array
   $v = riga($r);
 
   $portata = json_decode((string) @file_get_contents('/dev/shm/thermo_data/portata.json'), true);
-  $piaveTs = is_array($portata) ? (int) ($portata['fetched_at'] ?? 0) : 0;
+  $piaveTs = is_array($portata) ? (int) ($portata['misura'] ?? 0) : 0;
   if ($now - $piaveTs > PIAVE_VECCHIO) {
     $v['piave'] = null;
   }
@@ -245,7 +245,7 @@ function adesso(mysqli $link): array
   // stored row, not from now: the flow only moves every 10 minutes, and a moving
   // reference would change the trend while the river reading stands still.
   $piaveDa = static function (int $s) use ($link, $now, $v, $piaveTs, $piaveRiga): ?float {
-    if ($v['piave'] === null || $piaveRiga === null || $now - min($piaveTs, $piaveRiga[0]) > PIAVE_TREND_MAX) {
+    if ($v['piave'] === null || $piaveRiga === null || $now - $piaveTs > PIAVE_TREND_MAX || $now - $piaveRiga[0] > 1800) {
       return null;
     }
     $x = vicina($link, $piaveRiga[0] - $s, min(1200, intdiv($s, 3)))['piave'] ?? null;
@@ -315,6 +315,12 @@ try {
   $link = meteo_db();
   if (!$link) {
     out(['errore' => 'archivio non raggiungibile'], 503);
+  }
+
+  // The last 24 hours, in the same shape as a day.
+  if (isset($_GET['ore24'])) {
+    $now = time();
+    out(periodo($link, $now - 86400, $now + 1, [], null));
   }
 
   if (isset($_GET['giorno'])) {

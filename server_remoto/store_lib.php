@@ -76,6 +76,32 @@ function ensure_column(mysqli $link, string $table, string $column, string $defi
 }
 
 /**
+ * Newest flow in an ARPA answer, as [value, time it was measured], or ['', 0].
+ *
+ * ARPA times carry no zone. They are Italian solar time (UTC+1): checked on
+ * 2026-12-20, when its own "aggiornamento" ran one hour ahead of UTC. Not yet
+ * checked while summer time is on: they are assumed to stay on solar time.
+ * Readings come out 15-25 minutes after they are taken. An old one is returned
+ * too: the cache keeps its time, and the pages decide from that how far to trust
+ * it.
+ */
+function portata_ultima(array $righe): array
+{
+  $ultima = ['', 0];
+  foreach ($righe as $item) {
+    // "PORT" is the flow-rate series; the others are the river level.
+    if (($item['tipo'] ?? '') !== 'PORT' || !is_numeric($item['valore'] ?? null)) {
+      continue;
+    }
+    $ts = strtotime(($item['dataora'] ?? '') . ' +01:00');
+    if ($ts !== false && $ts > $ultima[1]) {
+      $ultima = [trim((string) $item['valore']), $ts];
+    }
+  }
+  return $ultima;
+}
+
+/**
  * Current Piave flow, cached in RAM.
  *
  * The MQTT feed can deliver a reading every couple of seconds; ARPA must not be
@@ -89,7 +115,7 @@ function store_portata(): string
   $cached = null;
   if (is_readable($cache)) {
     $decoded = json_decode((string) @file_get_contents($cache), true);
-    if (is_array($decoded) && isset($decoded['fetched_at'])) {
+    if (is_array($decoded) && isset($decoded['fetched_at'], $decoded['misura'])) {
       $cached = $decoded;
       if (time() - (int) $decoded['fetched_at'] < PORTATA_TTL) {
         return (string) ($decoded['portata'] ?? '');
@@ -98,38 +124,25 @@ function store_portata(): string
   }
 
   $portata = '';
+  $misura = 0;
   try {
     $ctx = stream_context_create(['http' => ['timeout' => 8]]);
     $json = @file_get_contents(ARPA_PORTATA_URL, false, $ctx);
     $data = ($json === false) ? null : json_decode($json, true);
-    foreach ($data['data'] ?? [] as $item) {
-      // "PORT" is the flow-rate series; anything older than ~12 min is not the
-      // current reading and is ignored.
-      //
-      // ARPA timestamps carry no zone and are UTC, so ' UTC' has to be spelled
-      // out: this used to run before date_default_timezone_set('Europe/Rome')
-      // and silently relied on the ambient default being UTC. Read as Rome
-      // time every row looks two hours old and none of them qualify.
-      if (($item['tipo'] ?? '') !== 'PORT') {
-        continue;
-      }
-      if (strtotime(($item['dataora'] ?? '') . ' UTC') > time() - 700) {
-        $portata = trim((string) $item['valore']);
-      }
-    }
+    [$portata, $misura] = portata_ultima($data['data'] ?? []);
   } catch (Throwable $e) {
     $portata = '';
   }
 
   if ($portata === '') {
-    // ARPA is unreachable or has nothing fresh: keep serving the last value we
+    // ARPA is unreachable or sent no flow at all: keep serving the last value we
     // did get, and retry on the next call rather than storing a blank.
     return (string) ($cached['portata'] ?? '');
   }
 
   @file_put_contents(
     $cache,
-    json_encode(['portata' => $portata, 'fetched_at' => time()]),
+    json_encode(['portata' => $portata, 'fetched_at' => time(), 'misura' => $misura]),
     LOCK_EX
   );
   return $portata;
