@@ -914,11 +914,12 @@ function piaveTrend(x, v) {
   if (piaveStabile(x, v)) return 'stabile';
   return '<i class="fr ' + (x > 0 ? 'su' : 'giu') + '">' + icona('freccia') + '<span class="sr">' + (x > 0 ? 'in salita' : 'in calo') + '</span></i>' + (x > 0 ? '+' : '') + con(x, 1, 'm³/s');
 }
+/* Ora di un momento delle ultime 24 ore: oggi o ieri alle HH:MM. */
+function alle24(t, adesso) { return (iso(t) === iso(adesso) ? 'oggi' : 'ieri') + ' alle ' + ora(t); }
 /* Massimo e minimo del Piave nelle ultime 24 ore, con l'ora. */
 function piave24(p, adesso) {
   if (!p || manca(p.max) || manca(p.min)) return '';
-  var q = function (t) { return (iso(t) === iso(adesso) ? 'oggi' : 'ieri') + ' alle ' + ora(t); };
-  return '<br>Massimo in 24 ore: ' + con(p.max, 0, 'm³/s') + ', ' + q(p.maxTs) + '<br>Minimo in 24 ore: ' + con(p.min, 0, 'm³/s') + ', ' + q(p.minTs);
+  return '<br>Massimo in 24 ore: ' + con(p.max, 0, 'm³/s') + ', ' + alle24(p.maxTs, adesso) + '<br>Minimo in 24 ore: ' + con(p.min, 0, 'm³/s') + ', ' + alle24(p.minTs, adesso);
 }
 /* Freccia grande a destra dell'avviso, sulla tendenza dell'ultima ora: su, giù, o di lato se è stabile. */
 function piaveFreccia(x, v) {
@@ -986,8 +987,9 @@ function disegna() {
   /* Piave */
   $('p-stato').textContent = piaveStato(v.piave);
   $('p-val').textContent = con(v.piave, 1, 'm³/s');
-  var po = d.oggi.piave;
-  elenco($('p-dati'), [['Negli ultimi 20 minuti', piaveTrend(pt.venti, v.piave)], ["Nell'ultima ora", piaveTrend(pt.ora, v.piave)], ['Nelle ultime 2 ore', piaveTrend(pt.dueOre, v.piave)], ['Oggi', po && !manca(v.piave) ? 'tra ' + n(po.min, 1) + ' e ' + con(po.max, 1, 'm³/s') : '--'], ["Ieri a quest'ora", con(d.ieri && d.ieri.piave, 1, 'm³/s')]]);
+  var po = d.oggi.piave, p24 = (d.ultime24 || {}).piave;
+  var mm24 = function (k) { return p24 && !manca(p24[k]) ? con(p24[k], 1, 'm³/s') + ', ' + alle24(p24[k + 'Ts'], d.ora) : '--'; };
+  elenco($('p-dati'), [['Negli ultimi 20 minuti', piaveTrend(pt.venti, v.piave)], ["Nell'ultima ora", piaveTrend(pt.ora, v.piave)], ['Nelle ultime 2 ore', piaveTrend(pt.dueOre, v.piave)], ['Massimo nelle ultime 24 ore', mm24('max')], ['Minimo nelle ultime 24 ore', mm24('min')], ['Oggi', po && !manca(v.piave) ? 'tra ' + n(po.min, 1) + ' e ' + con(po.max, 1, 'm³/s') : '--'], ["Ieri a quest'ora", con(d.ieri && d.ieri.piave, 1, 'm³/s')]]);
 
   /* pressione */
   var p = d.pressione, t3 = p.treOre;
