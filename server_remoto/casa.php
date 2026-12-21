@@ -46,6 +46,10 @@ header('Cache-Control: no-store');
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Casa</title>
+  <meta name="theme-color" content="#9333ea">
+  <link rel="manifest" href="casa.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="casa-icona-192.png">
+  <link rel="apple-touch-icon" href="casa-icona-180.png">
   <style>
     :root {
       --bg: #f1f5f9; --card: #fff; --text: #1e293b; --muted: #64748b; --line: #e2e8f0;

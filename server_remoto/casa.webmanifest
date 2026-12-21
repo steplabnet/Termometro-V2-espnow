@@ -1,0 +1,32 @@
+{
+  "id": "/casa.php",
+  "name": "Casa",
+  "short_name": "Casa",
+  "description": "Comandi di casa: cronotermostato, ventole e presa.",
+  "lang": "it",
+  "start_url": "casa.php",
+  "scope": "casa.php",
+  "display": "standalone",
+  "background_color": "#f1f5f9",
+  "theme_color": "#9333ea",
+  "icons": [
+    {
+      "src": "casa-icona-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "casa-icona-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "casa-icona-piena-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
