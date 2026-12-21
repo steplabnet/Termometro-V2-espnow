@@ -914,11 +914,17 @@ function piaveTrend(x, v) {
   if (piaveStabile(x, v)) return 'stabile';
   return '<i class="fr ' + (x > 0 ? 'su' : 'giu') + '">' + icona('freccia') + '<span class="sr">' + (x > 0 ? 'in salita' : 'in calo') + '</span></i>' + (x > 0 ? '+' : '') + con(x, 1, 'm³/s');
 }
-/* Freccia grande a destra dell'avviso: su, giù, o di lato se è stabile. */
+/* Massimo e minimo del Piave nelle ultime 24 ore, con l'ora. */
+function piave24(p, adesso) {
+  if (!p || manca(p.max) || manca(p.min)) return '';
+  var q = function (t) { return (iso(t) === iso(adesso) ? 'oggi' : 'ieri') + ' alle ' + ora(t); };
+  return '<br>Massimo in 24 ore: ' + con(p.max, 0, 'm³/s') + ', ' + q(p.maxTs) + '<br>Minimo in 24 ore: ' + con(p.min, 0, 'm³/s') + ', ' + q(p.minTs);
+}
+/* Freccia grande a destra dell'avviso, sulla tendenza dell'ultima ora: su, giù, o di lato se è stabile. */
 function piaveFreccia(x, v) {
   if (manca(x) || manca(v)) return '';
   var k = piaveStabile(x, v) ? ['pari', 'stabile'] : x > 0 ? ['su', 'in salita'] : ['giu', 'in calo'];
-  return '<span class="fr-grande ' + k[0] + '" title="Negli ultimi 20 minuti: ' + k[1] + '" aria-hidden="true">' + icona('freccia') + '</span>';
+  return '<span class="fr-grande ' + k[0] + '" title="Nell\'ultima ora: ' + k[1] + '" aria-hidden="true">' + icona('freccia') + '</span>';
 }
 /* Le variazioni disponibili, dalla più recente. */
 function piaveTrends(pt, v) {
@@ -1029,7 +1035,7 @@ function avvisi(fermo, muto) {
     if (!manca(fu) && fu <= 1) a.push(['info', 'Possibile ghiaccio', 'Fuori ci sono ' + gradi(fu) + ': attenzione su strade, scale e vialetti.', false]);
     var pv = u.valori.piave, pt = u.piaveTrend || {};
     if (pv > PIAVE_PERICOLO) a.push(['avviso', 'Piave in piena: ' + con(pv, 0, 'm³/s'), (u.piaveTs ? 'Misurato ' + quando(u.piaveTs, u.ora) + '<br>' : '') +
-      (piaveTrends(pt, pv).join('<br>') || 'Tendenza non disponibile.'), true, piaveFreccia(pt.venti, pv) +
+      (piaveTrends(pt, pv).join('<br>') || 'Tendenza non disponibile.') + piave24((u.ultime24 || {}).piave, u.ora), true, piaveFreccia(pt.ora, pv) +
       '<button class="tondino av-grafico" type="button" data-vai="storico:g-piave" aria-label="Grafico del Piave nelle ultime 24 ore" title="Grafico delle ultime 24 ore">' + icona('storico') + '</button>']);
   }
   html($('avvisi'), a.map(function (x) { return '<div class="avviso' + (x[3] ? ' guasto' : '') + '">' + icona(x[0]) + '<div><b>' + x[1] + '</b>' + x[2] + '</div>' + (x[4] || '') + '</div>'; }).join(''));
