@@ -191,7 +191,7 @@ battery_last_write = 0.0
 # its own tmpfs file (never flash), pruned to its keep_days.
 #   bagno           bathroom fan, a Shelly script drives the relay (bagno.php)
 #   ventolaufficio  office fan, relay follows the switch (ventola_ufficio.php)
-#   presa/lavatrice  smart plug with power metering (presa.php)
+# The smart plugs with power metering (presa.php) are listed in prese.json.
 FAN_HEARTBEAT = 600        # seconds: re-log an unchanged state this often
 FAN_PRUNE_INTERVAL = 3600  # seconds between retention passes
 
@@ -905,11 +905,22 @@ class PlugLog(FanLog):
                   f"power={row['power']}")
 
 
+def plug_logs():
+    """One log per plug of prese.json: /dev/shm/presa_<key>.db."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prese.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return [PlugLog(p["topic"], f"/dev/shm/presa_{key}.db", "presa", 31, "Presa " + p["nome"])
+                    for key, p in json.load(f).items()]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        print("prese.json not usable, no plug is logged:", e)   # the rest must run
+        return []
+
+
 FAN_LOGS = [
     FanLog("bagno", "/dev/shm/bagno.db", "bagno", 7, "Bagno"),
     FanLog("ventolaufficio", "/dev/shm/ventolaufficio.db", "ventola", 31, "Ventola ufficio"),
-    PlugLog("presa/lavatrice", "/dev/shm/presa.db", "presa", 31, "Presa"),
-]
+] + plug_logs()
 
 
 def fan_bool(v):

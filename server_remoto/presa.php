@@ -1,13 +1,14 @@
 <?php
-// Remote view of the Shelly smart plug, with on/off control.
+// Remote view of the Shelly smart plugs, with on/off control. ?p=<key> picks one;
+// the Pi knows which there are (prese.json) and sends the list with each profile.
 //
-// The Pi stays in charge: the plug is only reachable from the house network.
+// The Pi stays in charge: the plugs are only reachable from the house network.
 // Each question here goes to fan_remote.py on the Pi (request on
 // casa/presa/req, answer on casa/presa/resp/<id>), which passes on what its own
 // presa.php says. A button sends a command on casa/presa/cmd, confirmed on
 // casa/presa/ack/<id>.
 //
-// Nothing about the plug is stored on this server: no database, no file, no
+// Nothing about the plugs is stored on this server: no database, no file, no
 // session, and no retained MQTT message.
 //
 // Login: the same password and cookie as crono.php (crono_secret.php).
@@ -111,12 +112,14 @@ function ask_pi(string $topic, string $reply, array $msg, float $wait): ?array {
 }
 
 $api = (string)($_GET['api'] ?? '');
+$key = (string)($_GET['p'] ?? '');
+if (!preg_match('/^[a-z0-9_-]{1,30}$/', $key)) $key = '';   // '' = the first one
 
 if (in_array($api, ['live', 'data', 'profilo'], true)) {
   $hours = (int)($_GET['hours'] ?? 24);
   if (!in_array($hours, RANGES, true)) $hours = 24;
   try {
-    $r = ask_pi(TOPIC_REQ, TOPIC_RESP, ['what' => $api, 'hours' => $hours], REQ_WAIT);
+    $r = ask_pi(TOPIC_REQ, TOPIC_RESP, ['presa' => $key, 'what' => $api, 'hours' => $hours], REQ_WAIT);
   } catch (Throwable $e) {
     json_out(['error' => 'Broker MQTT non raggiungibile: ' . $e->getMessage()]);
   }
@@ -136,12 +139,12 @@ if ($api === 'cmd') {
   } elseif ($act === 'apparecchio') {      // the Pi checks the name
     $msg = ['act' => $act, 'nome' => mb_substr((string)($_POST['nome'] ?? ''), 0, 60)];
   } elseif ($act === 'scarta' || $act === 'riprendi') {
-    $msg = ['act' => $act, 'uso' => (int)($_POST['id'] ?? 0)];
+    $msg = ['act' => $act, 'uso' => substr((string)($_POST['id'] ?? ''), 0, 60)];
   } else {
     json_out(['ok' => false, 'msg' => 'Comando non valido'], 400);
   }
   try {
-    $r = ask_pi(TOPIC_CMD, TOPIC_ACK, $msg, ACK_WAIT);
+    $r = ask_pi(TOPIC_CMD, TOPIC_ACK, ['presa' => $key] + $msg, ACK_WAIT);
   } catch (Throwable $e) {
     json_out(['ok' => false, 'msg' => 'Errore: ' . $e->getMessage()]);
   }
@@ -196,8 +199,8 @@ header('Cache-Control: no-store');
     .info { font-size: .8rem; color: var(--muted); }
     .info.err { color: var(--bad); }
     .ranges { display: flex; gap: .3rem; flex-wrap: wrap; }
-    .ranges button { border: 1px solid var(--border); background: var(--card); color: var(--text); border-radius: .4rem; padding: .25rem .6rem; font-size: .8rem; cursor: pointer; }
-    .ranges button.active { background: var(--btn); border-color: var(--btn); color: #fff; }
+    .ranges button, .ranges a { text-decoration: none; border: 1px solid var(--border); background: var(--card); color: var(--text); border-radius: .4rem; padding: .25rem .6rem; font-size: .8rem; cursor: pointer; }
+    .ranges .active { background: var(--btn); border-color: var(--btn); color: #fff; }
     .chart-wrap { position: relative; height: 240px; }
     .legend { display: flex; gap: 1.2rem; flex-wrap: wrap; font-size: .75rem; color: var(--muted); margin-top: .6rem; }
     .legend i { display: inline-block; width: .8rem; height: .8rem; border-radius: .15rem; vertical-align: -.1rem; margin-right: .3rem; }
@@ -235,9 +238,10 @@ header('Cache-Control: no-store');
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5" />
       </svg>
-      Presa Shelly
+      <span id="nome">Presa</span>
     </h1>
     <div class="header-meta">
+      <nav class="ranges" id="prese"></nav>
       <a class="header-link" href="casa.php">Casa</a>
       <a class="header-link" href="index.php">Meteo</a>
       <span id="last-update">Caricamento…</span>
@@ -322,6 +326,7 @@ header('Cache-Control: no-store');
   <script>
     const $ = id => document.getElementById(id);
     const RANGES = <?= json_encode(RANGES) ?>;
+    const PAGE = 'presa.php?p=<?= $key ?>';
     let hours = +(localStorage.getItem('presaHours') || 24);
     if (!RANGES.includes(hours)) hours = 24;
     let live = null, busy = false;
@@ -361,7 +366,7 @@ header('Cache-Control: no-store');
     async function loadLive() {
       if (busy) return;
       let r;
-      try { r = await getJson('presa.php?api=live'); } catch (e) { r = null; }
+      try { r = await getJson(PAGE + '&api=live'); } catch (e) { r = null; }
       if (busy) return;   // a command started meanwhile: its answer is newer
       live = r;
       showLive();
@@ -423,7 +428,7 @@ header('Cache-Control: no-store');
     async function loadData() {
       const asked = hours;
       let w;
-      try { w = await getJson('presa.php?api=data&hours=' + asked); }
+      try { w = await getJson(PAGE + '&api=data&hours=' + asked); }
       catch (e) { $('warn-data').textContent = 'Storico non disponibile: errore di rete.'; return; }
       if (asked !== hours) return;
       $('warn-data').textContent = !w.error ? '' : w.error === 'nodb'
@@ -451,7 +456,7 @@ header('Cache-Control: no-store');
       msg.className = 'info'; msg.textContent = 'Invio al Raspberry…';
       try {
         const body = new URLSearchParams({ act: btn.dataset.act, min: btn.dataset.min || 0 });
-        const r = await getJson('presa.php?api=cmd', { method: 'POST', body });
+        const r = await getJson(PAGE + '&api=cmd', { method: 'POST', body });
         if (!r.ok) throw new Error(r.msg || 'comando non riuscito');
         if (r.live) { live = r.live; showLive(); }
         msg.textContent = r.msg;
@@ -507,7 +512,7 @@ header('Cache-Control: no-store');
 
       $('p-box').hidden = !s.cicli.length;
       if (!s.cicli.length) return;
-      const u = s.cicli.find(c => c.da === chosen) || s.cicli[0];
+      const u = s.cicli.find(c => c.id === chosen) || s.cicli[0];
       $('p-quale').textContent = u === s.cicli[0] ? 'Ultimo ciclo' : 'Ciclo del ' + full(u.da * 1000);
       // Stepped line: repeat the last value to draw the last step too.
       const m = s.media ? s.media.curva : [];
@@ -526,17 +531,27 @@ header('Cache-Control: no-store');
         else {
           b.type = 'button';
           b.textContent = c.scartato ? 'Riprendi' : 'Scarta';
-          b.addEventListener('click', e => { e.stopPropagation(); b.disabled = true; setProfile({ act: c.scartato ? 'riprendi' : 'scarta', id: c.da }); });
+          b.addEventListener('click', e => { e.stopPropagation(); b.disabled = true; setProfile({ act: c.scartato ? 'riprendi' : 'scarta', id: c.id }); });
           cell('td', '').append(b);
         }
-        tr.addEventListener('click', () => { chosen = c.da; showProfile(); });
+        tr.addEventListener('click', () => { chosen = c.id; showProfile(); });
         return tr;
       }));
     }
 
     async function loadProfile() {
       let s;
-      try { s = await getJson('presa.php?api=profilo'); } catch (e) { s = { error: 'errore di rete' }; }
+      try { s = await getJson(PAGE + '&api=profilo'); } catch (e) { s = { error: 'errore di rete' }; }
+      if (s.prese) {
+        $('nome').textContent = document.title = 'Presa ' + s.prese[s.presa];
+        $('prese').replaceChildren(...Object.entries(s.prese).map(([k, name]) => {
+          const a = document.createElement('a');
+          a.href = 'presa.php?p=' + encodeURIComponent(k);
+          a.textContent = name;
+          if (k === s.presa) { a.className = 'active'; a.setAttribute('aria-current', 'page'); }
+          return a;
+        }));
+      }
       if (s.error) { $('p-info').textContent = s.error; return; }
       prof = s;
       showProfile();
@@ -546,7 +561,7 @@ header('Cache-Control: no-store');
       $('p-info').textContent = 'Salvataggio…';
       try {
         const body = new URLSearchParams(fields);
-        const r = await getJson('presa.php?api=cmd', { method: 'POST', body });
+        const r = await getJson(PAGE + '&api=cmd', { method: 'POST', body });
         if (r.error || r.ok === false) throw new Error(r.error || r.msg);
         $('p-info').textContent = 'Salvato, aggiorno tra qualche secondo…';
       } catch (e) {

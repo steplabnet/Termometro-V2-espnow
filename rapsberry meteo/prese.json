@@ -1,0 +1,4 @@
+{
+  "lavatrice": {"nome": "Lavatrice", "topic": "presa/lavatrice", "mac": "90:70:69:69:c9:08", "host": "shellyplugmg3-90706969c908.local"},
+  "jolly": {"nome": "Jolly", "topic": "presa/jolly", "mac": "90:70:69:6a:b8:58", "host": "shellyplugmg3-9070696ab858.local"}
+}

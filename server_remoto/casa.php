@@ -130,8 +130,8 @@ header('Cache-Control: no-store');
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5" />
           </svg>
-          <b>Presa</b>
-          <span>Presa Shelly: consumo, energia al giorno, accensione e spegnimento.</span>
+          <b>Prese</b>
+          <span>Prese Shelly: consumo, energia al giorno, accensione e spegnimento.</span>
         </a>
       </div>
       <p class="note">I comandi passano dal Raspberry di casa: se non è in linea le pagine lo segnalano.</p>

@@ -1,25 +1,25 @@
 # -*- coding: utf-8 -*-
-"""Consumption profile of the appliance on the Shelly smart plug.
+"""Consumption profiles of the appliances on the Shelly smart plugs (prese.json).
 
-Used by consigli.py, which calls giro() at every round. The plug's log
-(/dev/shm/presa.db, written by mqtt_receiver.py) is searched for uses of the
+Used by consigli.py, which calls giro() at every round. Each plug's log
+(/dev/shm/presa_<key>.db, written by mqtt_receiver.py) is searched for uses of the
 appliance: a use starts when the power reaches ACCESO_W and ends when it stays
 below for QUIETE. Finished uses are kept, minute by minute, in the `cicli` table
 of consigli.db on the SD card: one write per use.
 
-The page (presa.php) says which appliance is on the plug, and which uses to
-leave out, in presa_profilo.json; what it shows comes from STATO. A use keeps
-the name it was recorded with, so the plug can be moved from one appliance to
-the next and every profile stays.
+The page (presa.php) says which appliance is on each plug, and which uses to
+leave out, in presa_profilo.json; what it shows comes from presa_profilo_<key>.json
+in RAM. A use keeps the name it was recorded with, so a plug can be moved from
+one appliance to the next and every profile stays.
 """
 
 import json
 import os
 import sqlite3
 
-PRESA_DB = os.environ.get("PRESA_DB", "/dev/shm/presa.db")
+PRESE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prese.json")
+RAM = os.environ.get("PRESA_RAM", "/dev/shm")       # logs in, states out
 CONFIG = os.environ.get("PRESA_CONFIG", "/var/www/html/presa_profilo.json")
-STATO = os.environ.get("PRESA_STATO", "/dev/shm/presa_profilo.json")
 
 ACCESO_W = 5.0          # W; standby stays below
 QUIETE = 15 * 60        # seconds below ACCESO_W that end a use (soaks are shorter)
@@ -113,36 +113,41 @@ def media(curve):
 
 
 def leggi_config():
+    """({plug: appliance}, {ids of the uses left out, "<plug>:<start>"})"""
     try:
         with open(CONFIG, encoding="utf-8") as f:
             c = json.load(f)
-        nome = str(c.get("apparecchio") or "").strip()
-        return nome, {int(x) for x in c.get("scartati") or []}
+        nomi = {k: str(v).strip() for k, v in dict(c.get("apparecchi") or {}).items()}
+        return nomi, {str(x) for x in c.get("scartati") or []}
     except (OSError, ValueError, TypeError, AttributeError):
-        return "", set()
+        return {}, set()
 
 
 class Profili:
     def __init__(self, con):
         self.con = con
-        con.execute("CREATE TABLE IF NOT EXISTS cicli (da INTEGER PRIMARY KEY, a INTEGER, "
-                    "apparecchio TEXT NOT NULL, wh REAL, interrotto INTEGER, curva TEXT)")
+        con.execute("CREATE TABLE IF NOT EXISTS cicli (presa TEXT NOT NULL, da INTEGER NOT NULL, a INTEGER, "
+                    "apparecchio TEXT NOT NULL, wh REAL, interrotto INTEGER, curva TEXT, "
+                    "PRIMARY KEY (presa, da))")
         con.commit()
+        with open(PRESE, encoding="utf-8") as f:
+            self.prese = list(json.load(f))
         self.medie = {}         # appliance -> measured profile, for consigli.py
-        self.da = None
-        self.visto = None       # what the averages were worked out from
+        self.da = {}            # plug -> ts from which to search its log
         self.scartati = set()
         self.calcola_medie(leggi_config()[1])
 
-    def cicli(self, nome=None, quanti=-1):
-        q = "SELECT da, a, apparecchio, wh, interrotto, curva FROM cicli"
-        p = ()
-        if nome is not None:
-            q, p = q + " WHERE apparecchio = ?", (nome,)
-        return self.con.execute(q + " ORDER BY da DESC LIMIT ?", p + (quanti,)).fetchall()
+    def cicli(self, nome, presa, quanti=-1):
+        """Last uses of an appliance, whichever plug recorded them; with no name,
+        those of the plug still waiting for one."""
+        return self.con.execute(
+            "SELECT presa || ':' || da, da, a, wh, interrotto, curva FROM cicli "
+            "WHERE apparecchio = ? AND (apparecchio <> '' OR presa = ?) ORDER BY da DESC LIMIT ?",
+            (nome, presa, quanti)).fetchall()
 
-    def buoni(self, nome):
-        return [json.loads(r[5]) for r in self.cicli(nome) if not r[4] and r[0] not in self.scartati][:MEDIA_SU]
+    def buoni(self, nome, presa=""):
+        return [json.loads(r[5]) for r in self.cicli(nome, presa)
+                if not r[4] and r[0] not in self.scartati][:MEDIA_SU]
 
     def calcola_medie(self, scartati):
         self.scartati = scartati
@@ -156,13 +161,27 @@ class Profili:
         """Look for new uses and refresh what the page shows. True if a profile
         may have changed."""
         adesso = int(adesso)
-        nome, scartati = leggi_config()
-        righe = []
-        if os.path.exists(PRESA_DB):
-            src = sqlite3.connect(f"file:{PRESA_DB}?mode=ro", uri=True, timeout=5)
+        nomi, scartati = leggi_config()
+        corsi, nuovi = {}, 0
+        for presa in self.prese:
+            corsi[presa], n = self.cerca_nuovi(presa, nomi.get(presa, ""), adesso)
+            nuovi += n
+        self.con.commit()
+        cambiato = nuovi > 0 or scartati != self.scartati
+        if cambiato:
+            self.calcola_medie(scartati)
+        for presa in self.prese:
+            self.scrivi_stato(presa, adesso, nomi.get(presa, ""), corsi[presa], scelte)
+        return cambiato
+
+    def cerca_nuovi(self, presa, nome, adesso):
+        """Keep the finished uses in one plug's log: (running use, how many new)."""
+        righe, db = [], f"{RAM}/presa_{presa}.db"
+        if os.path.exists(db):
+            src = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
             try:
                 righe = src.execute("SELECT ts, output, online, power, energy FROM presa WHERE ts >= ? "
-                                    "ORDER BY ts, rowid", (self.da or adesso - INDIETRO,)).fetchall()
+                                    "ORDER BY ts, rowid", (self.da.get(presa) or adesso - INDIETRO,)).fetchall()
             finally:
                 src.close()
         finiti, corso, da = cerca(righe, adesso)
@@ -172,31 +191,28 @@ class Profili:
             wh = sum(v) / 60
             if wh < MIN_WH or not MIN_DURATA <= c["a"] - c["da"] <= MAX_DURATA:
                 continue
-            nuovi += self.con.execute("INSERT OR IGNORE INTO cicli VALUES (?, ?, ?, ?, ?, ?)", (
-                c["da"], c["a"], nome, round(wh, 1), int(c["interrotto"]),
+            nuovi += self.con.execute("INSERT OR IGNORE INTO cicli VALUES (?, ?, ?, ?, ?, ?, ?)", (
+                presa, c["da"], c["a"], nome, round(wh, 1), int(c["interrotto"]),
                 json.dumps(v, separators=(",", ":")))).rowcount
         # Uses recorded before anyone said what the plug feeds.
-        if nome and self.con.execute("SELECT 1 FROM cicli WHERE apparecchio = '' LIMIT 1").fetchone():
-            nuovi += self.con.execute("UPDATE cicli SET apparecchio = ? WHERE apparecchio = ''", (nome,)).rowcount
-        self.con.commit()
-        self.da = da or self.da
+        if nome and self.con.execute("SELECT 1 FROM cicli WHERE presa = ? AND apparecchio = '' LIMIT 1",
+                                     (presa,)).fetchone():
+            nuovi += self.con.execute("UPDATE cicli SET apparecchio = ? WHERE presa = ? AND apparecchio = ''",
+                                      (nome, presa)).rowcount
+        if da:
+            self.da[presa] = da
+        return corso, nuovi
 
-        cambiato = nuovi > 0 or scartati != self.scartati
-        if cambiato:
-            self.calcola_medie(scartati)
-        self.scrivi_stato(adesso, nome, corso, scelte)
-        return cambiato
-
-    def scrivi_stato(self, adesso, nome, corso, scelte):
+    def scrivi_stato(self, presa, adesso, nome, corso, scelte):
         cicli = []
-        for da, a, _n, wh, interrotto, testo in self.cicli(nome, MEDIA_SU):
+        for uso, da, a, wh, interrotto, testo in self.cicli(nome, presa, MEDIA_SU):
             v = json.loads(testo)
             passo = -(-len(v) // 180)       # at most 180 points for the chart
-            cicli.append({"da": da, "a": a, "wh": wh, "picco": round(max(v)),
-                          "interrotto": bool(interrotto), "scartato": da in self.scartati, "passo": passo,
+            cicli.append({"id": uso, "da": da, "a": a, "wh": wh, "picco": round(max(v)),
+                          "interrotto": bool(interrotto), "scartato": uso in self.scartati, "passo": passo,
                           "curva": [round(sum(v[i:i + passo]) / len(v[i:i + passo]), 1)
                                     for i in range(0, len(v), passo)]})
-        buoni = self.buoni(nome)
+        buoni = self.buoni(nome, presa)
         m = media(buoni) if buoni else None
         stato = {
             "ts": adesso, "apparecchio": nome, "scelte": scelte,
@@ -207,6 +223,7 @@ class Profili:
                             "minuti": sorted(len(v) for v in buoni)[len(buoni) // 2], "curva": m},
             "cicli": cicli,
         }
-        with open(STATO + ".tmp", "w", encoding="utf-8") as f:
+        path = f"{RAM}/presa_profilo_{presa}.json"
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
             json.dump(stato, f, ensure_ascii=False, separators=(",", ":"))
-        os.replace(STATO + ".tmp", STATO)
+        os.replace(path + ".tmp", path)

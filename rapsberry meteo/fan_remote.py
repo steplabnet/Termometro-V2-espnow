@@ -11,12 +11,13 @@ them, over the same public broker crono_remote.py uses:
   casa/ventole/cmd        remote page -> Pi: {"id", "ts", "fan", "act", "min"}
   casa/ventole/ack/<id>   Pi -> remote page: {"ok", "msg"}
 
-The smart plug (local presa.php, remote presa.php) uses the same scheme:
+The smart plugs (local presa.php, remote presa.php) use the same scheme; "presa"
+is the key of one of them in prese.json (the first when missing):
 
-  casa/presa/req        {"id", "ts", "what": "live" | "data" | "profilo", "hours"}
+  casa/presa/req        {"id", "ts", "presa", "what": "live" | "data" | "profilo", "hours"}
   casa/presa/resp/<id>  what presa.php?live=1, ?data=1&hours=N or ?profilo=1 answers
-  casa/presa/cmd        {"id", "ts", "act": "on" | "off", "min"}, or
-                        {"act": "apparecchio" | "scarta" | "riprendi", "nome" | "uso"}
+  casa/presa/cmd        {"id", "ts", "presa", "act": "on" | "off", "min"}, or
+                        {"presa", "act": "apparecchio" | "scarta" | "riprendi", "nome" | "uso"}
   casa/presa/ack/<id>   {"ok", "msg", "live"}
 
 It has its own thread, so a plug that does not answer never delays the fans.
@@ -325,6 +326,10 @@ def apply_command(cmd):
     return ok, text
 
 
+def plug_params(msg, **params):
+    return dict(params, p=str(msg["presa"])) if msg.get("presa") else params
+
+
 def plug_command(cmd):
     """Replay one remote plug command as the local page's button POST."""
     act = str(cmd.get("act"))
@@ -332,7 +337,7 @@ def plug_command(cmd):
     form = ({"act": act, "nome": str(cmd.get("nome", "")), "id": str(cmd.get("uso", 0))} if profile
             else {"act": act, "min": str(cmd.get("min", 0))})
     try:
-        res = requests.post(PLUG_PAGE, params={"setprofilo" if profile else "set": 1}, data=form, timeout=12).json()
+        res = requests.post(PLUG_PAGE, params=plug_params(cmd, **{"setprofilo" if profile else "set": 1}), data=form, timeout=12).json()
     except Exception as e:
         return {"ok": False, "msg": f"Errore sul Pi: {e}"}
     if res.get("error"):
@@ -344,7 +349,7 @@ def plug_command(cmd):
         if res.get("output") and res.get("off_at"):
             text += time.strftime(", si spegne alle %H:%M", time.localtime(res["off_at"]))
         out = {"ok": True, "msg": text, "live": res}
-    log(f"[presa] {cmd['id']} {form} -> {'ok' if out['ok'] else 'FAIL'}: {out['msg']}")
+    log(f"[presa] {cmd['id']} {cmd.get('presa')} {form} -> {'ok' if out['ok'] else 'FAIL'}: {out['msg']}")
     return out
 
 
@@ -357,7 +362,7 @@ def plug_answer(req):
     else:
         params = {"live": 1}
     try:
-        return requests.get(PLUG_PAGE, params=params, timeout=8).json()
+        return requests.get(PLUG_PAGE, params=plug_params(req, **params), timeout=8).json()
     except Exception as e:
         return {"error": f"Errore sul Pi: {e}"}
 

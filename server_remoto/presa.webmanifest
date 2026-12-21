@@ -1,8 +1,8 @@
 {
   "id": "/presa.php",
-  "name": "Presa di casa",
-  "short_name": "Presa",
-  "description": "Presa Shelly: consumo, energia e comandi.",
+  "name": "Prese di casa",
+  "short_name": "Prese",
+  "description": "Prese Shelly: consumo, energia e comandi.",
   "lang": "it",
   "start_url": "presa.php",
   "scope": "presa.php",

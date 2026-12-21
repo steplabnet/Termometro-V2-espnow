@@ -375,7 +375,7 @@ class Consigli:
         misurati.update(self.profili.medie)
 
     def presa(self, adesso):
-        """New uses recorded by the smart plug."""
+        """New uses recorded by the smart plugs."""
         try:
             if self.profili.giro(adesso, [a["nome"] for a in APPARECCHI]):
                 misurati.clear()

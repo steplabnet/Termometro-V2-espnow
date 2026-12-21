@@ -1,16 +1,19 @@
 <?php
-// Smart plug (Shelly Plug M Gen3, MQTT prefix presa/lavatrice):
-// power, energy and on/off control.
+// Smart plugs (Shelly Plug M Gen3): power, energy and on/off control.
+// prese.json lists them (key, name, MQTT prefix, MAC); ?p=<key> picks one.
 //
 // The history comes from mqtt_receiver.py (PlugLog), which logs the plug's MQTT
-// messages to /dev/shm/presa.db and prunes it to 31 days. tmpfs on purpose:
+// messages to /dev/shm/presa_<key>.db and prunes it to 31 days. tmpfs on purpose:
 // nothing here touches the SD card, so a reboot of the Pi starts the history
 // again from empty. Live values and commands go straight to the plug.
 date_default_timezone_set('Europe/Rome');   // PHP on the Pi defaults to UTC
 
-const PLUG_DB = '/dev/shm/presa.db';
-const PLUG_MAC = '90:70:69:69:c9:08';
-const PLUG_HOST = 'shellyplugmg3-90706969c908.local';
+$plugs = json_decode((string)@file_get_contents(__DIR__ . '/prese.json'), true) ?: [];
+$key = (string)($_GET['p'] ?? array_key_first($plugs));
+if (!isset($plugs[$key])) send_json(['error' => 'Presa sconosciuta'], 404);
+define('PLUG_DB', "/dev/shm/presa_$key.db");
+define('PLUG_MAC', $plugs[$key]['mac']);
+define('PLUG_HOST', $plugs[$key]['host']);
 const MAX_DAYS = 31;
 const RANGES = [1, 6, 24, 168, 744];
 const BUCKETS = 360;
@@ -20,7 +23,7 @@ const ON_MINUTES = [30, 60, 120];
 // Profile of the appliance: presa_profilo.py (run by consigli.py) finds the uses
 // and writes the state; this page writes which appliance it is and which uses
 // to leave out of the average.
-const PROFILE_STATE = '/dev/shm/presa_profilo.json';
+define('PROFILE_STATE', "/dev/shm/presa_profilo_$key.json");
 const PROFILE_CFG = '/var/www/html/presa_profilo.json';
 
 function send_json(array $data, int $code = 200): never
@@ -87,21 +90,23 @@ function require_own_post(): void
 
 if (isset($_GET['profilo'])) {
     $s = json_decode((string)@file_get_contents(PROFILE_STATE), true);
-    if (!is_array($s)) send_json(['error' => 'Profilo non disponibile: consigli.py non è in funzione']);
-    send_json(['now' => time()] + $s);
+    // The remote page learns from here which plugs there are.
+    $list = ['now' => time(), 'presa' => $key, 'prese' => array_map(fn($p) => $p['nome'], $plugs)];
+    if (!is_array($s)) send_json(['error' => 'Profilo non disponibile: consigli.py non è in funzione'] + $list);
+    send_json($list + $s);
 }
 
 if (isset($_GET['setprofilo'])) {
     require_own_post();
     $cfg = json_decode((string)@file_get_contents(PROFILE_CFG), true);
-    $cfg = (is_array($cfg) ? $cfg : []) + ['apparecchio' => '', 'scartati' => []];
+    $cfg = (is_array($cfg) ? $cfg : []) + ['apparecchi' => [], 'scartati' => []];
     $act = (string)($_POST['act'] ?? '');
     if ($act === 'apparecchio') {
         $name = trim((string)preg_replace('/\s+/u', ' ', (string)($_POST['nome'] ?? '')));
         if (!preg_match('/^[\p{L}\p{N} .\'-]{0,30}$/u', $name)) send_json(['error' => 'Nome non valido: al massimo 30 lettere o numeri'], 400);
-        $cfg['apparecchio'] = $name;
-    } elseif (($act === 'scarta' || $act === 'riprendi') && (int)($_POST['id'] ?? 0) > 0) {
-        $id = (int)$_POST['id'];
+        $cfg['apparecchi'][$key] = $name;
+    } elseif (($act === 'scarta' || $act === 'riprendi') && preg_match('/^[a-z0-9_-]+:\d+$/', (string)($_POST['id'] ?? ''))) {
+        $id = $_POST['id'];     // <plug>:<start>
         $cfg['scartati'] = array_values(array_diff($cfg['scartati'], [$id]));
         if ($act === 'scarta') $cfg['scartati'][] = $id;
     } else {
@@ -216,7 +221,7 @@ if (isset($_GET['data'])) {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Presa Shelly</title>
+  <title>Presa <?= htmlspecialchars($plugs[$key]['nome']) ?></title>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -244,8 +249,8 @@ if (isset($_GET['data'])) {
     .info { font-size: .8rem; color: #64748b; }
     .info.err { color: #dc2626; }
     .ranges { display: flex; gap: .3rem; flex-wrap: wrap; }
-    .ranges button { border: 1px solid #cbd5e1; background: #fff; color: #334155; border-radius: .4rem; padding: .25rem .6rem; font-size: .8rem; cursor: pointer; }
-    .ranges button.active { background: #0284c7; border-color: #0284c7; color: #fff; }
+    .ranges button, .ranges a { text-decoration: none; border: 1px solid #cbd5e1; background: #fff; color: #334155; border-radius: .4rem; padding: .25rem .6rem; font-size: .8rem; cursor: pointer; }
+    .ranges .active { background: #0284c7; border-color: #0284c7; color: #fff; }
     .chart-wrap { position: relative; height: 240px; }
     .legend { display: flex; gap: 1.2rem; flex-wrap: wrap; font-size: .75rem; color: #64748b; margin-top: .6rem; }
     .legend i { display: inline-block; width: .8rem; height: .8rem; border-radius: .15rem; vertical-align: -.1rem; margin-right: .3rem; }
@@ -283,9 +288,14 @@ if (isset($_GET['data'])) {
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5" />
       </svg>
-      Presa Shelly
+      Presa <?= htmlspecialchars($plugs[$key]['nome']) ?>
     </h1>
     <div class="header-meta">
+      <nav class="ranges">
+        <?php foreach ($plugs as $k => $p): ?>
+          <a href="presa.php?p=<?= urlencode($k) ?>"<?= $k === $key ? ' class="active" aria-current="page"' : '' ?>><?= htmlspecialchars($p['nome']) ?></a>
+        <?php endforeach; ?>
+      </nav>
       <a class="header-link" href="index.php">Dashboard</a>
       <span id="last-update">Caricamento…</span>
     </div>
@@ -368,6 +378,7 @@ if (isset($_GET['data'])) {
   <script>
     const $ = id => document.getElementById(id);
     const RANGES = <?= json_encode(RANGES) ?>;
+    const PAGE = 'presa.php?p=<?= urlencode($key) ?>';
     let hours = +(localStorage.getItem('presaHours') || 24);
     if (!RANGES.includes(hours)) hours = 24;
     let live = null, busy = false;
@@ -399,7 +410,7 @@ if (isset($_GET['data'])) {
     async function loadLive() {
       if (busy) return;
       let r;
-      try { r = await (await fetch('presa.php?live=1', { cache: 'no-store' })).json(); } catch (e) { r = null; }
+      try { r = await (await fetch(PAGE + '&live=1', { cache: 'no-store' })).json(); } catch (e) { r = null; }
       if (busy) return;   // a command started meanwhile: its answer is newer
       live = r;
       showLive();
@@ -461,7 +472,7 @@ if (isset($_GET['data'])) {
     async function loadData() {
       const asked = hours;
       let w;
-      try { w = await (await fetch('presa.php?data=1&hours=' + asked, { cache: 'no-store' })).json(); }
+      try { w = await (await fetch(PAGE + '&data=1&hours=' + asked, { cache: 'no-store' })).json(); }
       catch (e) { $('warn-data').textContent = 'Storico non disponibile: errore di rete.'; return; }
       if (asked !== hours) return;
       $('warn-data').textContent = !w.error ? '' : w.error === 'nodb'
@@ -489,7 +500,7 @@ if (isset($_GET['data'])) {
       msg.className = 'info'; msg.textContent = 'Invio alla presa…';
       try {
         const body = new URLSearchParams({ act: btn.dataset.act, min: btn.dataset.min || 0 });
-        const r = await (await fetch('presa.php?set=1', { method: 'POST', body, cache: 'no-store' })).json();
+        const r = await (await fetch(PAGE + '&set=1', { method: 'POST', body, cache: 'no-store' })).json();
         if (r.error) throw new Error(r.error);
         live = r;
         showLive();
@@ -546,7 +557,7 @@ if (isset($_GET['data'])) {
 
       $('p-box').hidden = !s.cicli.length;
       if (!s.cicli.length) return;
-      const u = s.cicli.find(c => c.da === chosen) || s.cicli[0];
+      const u = s.cicli.find(c => c.id === chosen) || s.cicli[0];
       $('p-quale').textContent = u === s.cicli[0] ? 'Ultimo ciclo' : 'Ciclo del ' + full(u.da * 1000);
       // Stepped line: repeat the last value to draw the last step too.
       const m = s.media ? s.media.curva : [];
@@ -565,17 +576,17 @@ if (isset($_GET['data'])) {
         else {
           b.type = 'button';
           b.textContent = c.scartato ? 'Riprendi' : 'Scarta';
-          b.addEventListener('click', e => { e.stopPropagation(); b.disabled = true; setProfile({ act: c.scartato ? 'riprendi' : 'scarta', id: c.da }); });
+          b.addEventListener('click', e => { e.stopPropagation(); b.disabled = true; setProfile({ act: c.scartato ? 'riprendi' : 'scarta', id: c.id }); });
           cell('td', '').append(b);
         }
-        tr.addEventListener('click', () => { chosen = c.da; showProfile(); });
+        tr.addEventListener('click', () => { chosen = c.id; showProfile(); });
         return tr;
       }));
     }
 
     async function loadProfile() {
       let s;
-      try { s = await (await fetch('presa.php?profilo=1', { cache: 'no-store' })).json(); } catch (e) { s = { error: 'errore di rete' }; }
+      try { s = await (await fetch(PAGE + '&profilo=1', { cache: 'no-store' })).json(); } catch (e) { s = { error: 'errore di rete' }; }
       if (s.error) { $('p-info').textContent = s.error; return; }
       prof = s;
       showProfile();
@@ -585,7 +596,7 @@ if (isset($_GET['data'])) {
       $('p-info').textContent = 'Salvataggio…';
       try {
         const body = new URLSearchParams(fields);
-        const r = await (await fetch('presa.php?setprofilo=1', { method: 'POST', body, cache: 'no-store' })).json();
+        const r = await (await fetch(PAGE + '&setprofilo=1', { method: 'POST', body, cache: 'no-store' })).json();
         if (r.error || r.ok === false) throw new Error(r.error || r.msg);
         $('p-info').textContent = 'Salvato, aggiorno tra qualche secondo…';
       } catch (e) {
