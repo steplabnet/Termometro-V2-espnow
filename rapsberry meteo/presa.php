@@ -1,5 +1,5 @@
 <?php
-// Smart plug (Shelly Plug M Gen3, MQTT prefix shellyplugmg3-90706969c908):
+// Smart plug (Shelly Plug M Gen3, MQTT prefix presa/lavatrice):
 // power, energy and on/off control.
 //
 // The history comes from mqtt_receiver.py (PlugLog), which logs the plug's MQTT

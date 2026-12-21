@@ -191,7 +191,7 @@ battery_last_write = 0.0
 # its own tmpfs file (never flash), pruned to its keep_days.
 #   bagno           bathroom fan, a Shelly script drives the relay (bagno.php)
 #   ventolaufficio  office fan, relay follows the switch (ventola_ufficio.php)
-#   shellyplugmg3-90706969c908  smart plug with power metering (presa.php)
+#   presa/lavatrice  smart plug with power metering (presa.php)
 FAN_HEARTBEAT = 600        # seconds: re-log an unchanged state this often
 FAN_PRUNE_INTERVAL = 3600  # seconds between retention passes
 
@@ -908,7 +908,7 @@ class PlugLog(FanLog):
 FAN_LOGS = [
     FanLog("bagno", "/dev/shm/bagno.db", "bagno", 7, "Bagno"),
     FanLog("ventolaufficio", "/dev/shm/ventolaufficio.db", "ventola", 31, "Ventola ufficio"),
-    PlugLog("shellyplugmg3-90706969c908", "/dev/shm/presa.db", "presa", 31, "Presa"),
+    PlugLog("presa/lavatrice", "/dev/shm/presa.db", "presa", 31, "Presa"),
 ]
 
 
