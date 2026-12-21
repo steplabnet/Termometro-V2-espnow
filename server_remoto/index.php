@@ -172,7 +172,7 @@ button.riq:active { background: var(--sup-alta); }
 .fr-grande.giu .ico { transform: rotate(180deg); }
 .fr-grande.pari .ico { transform: rotate(90deg); }
 .portata .fr, #p-dati .fr, .avviso .fr { display: inline-block; vertical-align: -3px; }
-.termo { position: absolute; right: 20px; bottom: 66px; height: 50%; width: auto; }
+.termo { position: absolute; right: 20px; bottom: 104px; height: 50%; width: auto; }
 .sc-mm { fill: var(--on-primary-c); font-size: 14px; }
 .sc-mm .v { font-size: 17px; font-weight: 500; }
 .sc-fiume { fill: none; stroke: var(--primary); stroke-width: 10; stroke-linecap: round; opacity: .35; }
@@ -334,6 +334,7 @@ details.card > summary { font-size: 16px; line-height: 24px; }
 .grafico text { font-size: 11px; fill: var(--testo-2); }
 .g-linea { stroke: var(--linea); stroke-width: 1; }
 .g-mirino { stroke: var(--bordo); stroke-width: 1; }
+.grafico text.g-segno { fill: var(--testo); font-weight: 600; paint-order: stroke; stroke: var(--card); stroke-width: 3px; }
 .vuoto { height: 220px; display: grid; place-items: center; text-align: center; color: var(--testo-2); padding: 0 24px; }
 .fumetto { position: absolute; z-index: 2; top: 0; pointer-events: none; background: var(--sup-altissima); border-radius: 12px; padding: 8px 12px; font-size: 12px; line-height: 18px; min-width: 132px; }
 .fumetto b { font-weight: 500; }
@@ -1059,6 +1060,16 @@ function scala(lo, hi, passoMin) {
 }
 var tutti = [];
 /* o: tipo 'barre'|'linee'|'banda' (righe v: [massima, media, minima]), 'fasce' (v: percentuali, una riga per serie), basso: grafico meno alto, serie [{nome, colore}], righe [{t, v: []}], unita, valore(v), titolo(i), tacche(W), extra(i), min, max, vuoto, descr */
+/* Massimo e minimo della prima serie: [massimo, minimo], uno solo se coincidono. */
+function estremi(righe) {
+  var a = null, b = null;
+  righe.forEach(function (r, i) {
+    var v = r.v[0]; if (manca(v)) return;
+    if (!a || v > a.v) a = { i: i, v: v };
+    if (!b || v < b.v) b = { i: i, v: v };
+  });
+  return !a ? [] : a.v === b.v ? [a] : [a, b];
+}
 function Grafico(id) {
   var box = $(id), g = { o: null }, sel = -1, geo = null, largo = 0;
   function costruisci() {
@@ -1115,6 +1126,11 @@ function Grafico(id) {
           dd += (su ? 'L' : 'M') + xs[i].toFixed(1) + ' ' + y(r.v[k]).toFixed(1); su = true;
         });
         s += '<path fill="none" stroke="' + se.colore + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" d="' + dd + '"/>';
+      });
+      if (o.segna) estremi(o.righe).forEach(function (e, j) {
+        var x = xs[e.i], cy = y(e.v), ty = j && cy + 18 < T + ph ? cy + 18 : cy - 9;   /* il massimo sopra, il minimo sotto se c'è posto */
+        s += '<circle cx="' + x.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="4" fill="' + o.serie[0].colore + '" stroke="var(--card)" stroke-width="2"/>' +
+          '<text class="g-segno" x="' + Math.max(L + 48, Math.min(W - R - 48, x)).toFixed(1) + '" y="' + ty.toFixed(1) + '" text-anchor="middle">' + (j ? 'min ' : 'max ') + n(e.v) + ' · ' + ora(o.righe[e.i].t) + '</text>';
       });
     }
     o.tacche(W).forEach(function (t) {
@@ -1249,7 +1265,9 @@ function mostraStorico(r, tipo, k) {
     $('st-t-sub').textContent = ogni;
     gTemp.dati(linea([1, 2], { unita: '°C', valore: gradi, descr: tipo === '24h' ? 'Temperature delle ultime 24 ore.' : 'Temperature della giornata.', serie: [{ nome: 'Ombra', colore: C.ombra }, { nome: 'Sole', colore: C.sole }] }));
     gUmid.dati(linea([4], { unita: '%', min: 0, max: 100, valore: function (v) { return manca(v) ? '--' : n(v) + '%'; }, descr: tipo === '24h' ? 'Umidità delle ultime 24 ore.' : 'Umidità della giornata.', serie: [{ nome: 'Umidità', colore: C.altro }] }));
-    gPiave.dati(linea([5], { unita: 'm³/s', min: 0, valore: function (v) { return con(v, 1, 'm³/s'); }, descr: tipo === '24h' ? 'Portata del Piave nelle ultime 24 ore.' : 'Portata del Piave nella giornata.', serie: [{ nome: 'Piave', colore: C.altro }] }));
+    var pe = estremi((r ? r.curva : []).map(function (q) { return { t: q[0], v: [q[5]] }; }));
+    gPiave.dati(linea([5], { segna: true, unita: 'm³/s', min: 0, valore: function (v) { return con(v, 1, 'm³/s'); },
+      descr: (tipo === '24h' ? 'Portata del Piave nelle ultime 24 ore.' : 'Portata del Piave nella giornata.') + pe.map(function (e, j) { return (j ? ' Minimo ' : ' Massimo ') + con(e.v, 0, 'm³/s') + ' ' + momento(r.curva[e.i][0]) + '.'; }).join(''), serie: [{ nome: 'Piave', colore: C.altro }] }));
     tabella('t-temp', [], []);
     return;
   }
