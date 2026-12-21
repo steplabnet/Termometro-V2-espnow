@@ -61,6 +61,7 @@ TARGETS=(
   "meteo-fan-remote.service|/var/www/html|"
   "bagno_humidity.py|/var/www/html|meteo-bagno-hum.service"
   "meteo-bagno-hum.service|/var/www/html|"
+  "presa_profilo.py|/var/www/html|meteo-consigli.service"
   "consigli.py|/var/www/html|meteo-consigli.service"
   "meteo-consigli.service|/var/www/html|"
   "shelly_emulator.py|/var/www/html|meteo-shelly-emu.service"

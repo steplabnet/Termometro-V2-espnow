@@ -35,6 +35,8 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+from presa_profilo import Profili
+
 # ── Remote broker (same account meteo.py uses) ──────────────────────────────
 MQTT_HOST = "mqtt1.steplab.net"
 MQTT_PORT = 1883
@@ -66,9 +68,9 @@ BATT_RESA = 0.85                      # of what goes in
 # profilo: mean W of each 15 minutes of one use. ore: local hours in which a
 # start makes sense. soglia: solar surplus (W) that, with the battery, carries
 # it right now. The profiles are typical figures, not measurements (fonte
-# "stima"). With the Shelly smart plugs, apparecchi() is the only place to
-# change: return the profile averaged from the plug's readings, in this same
-# format, and fonte "presa". Everything else follows.
+# "stima"). Where the Shelly smart plug has recorded at least one use of an
+# appliance, apparecchi() puts its measured average in their place (fonte
+# "presa"): see presa_profilo.py. The names here are the ones the page offers.
 APPARECCHI = [
     {"nome": "Piastra induzione", "icona": "piastra", "ore": (10, 20), "soglia": 100,
      "profilo": [1500, 1000, 700]},
@@ -96,8 +98,12 @@ def log(msg):
     print(msg, flush=True)
 
 
+misurati = {}               # appliance -> profile measured by the plug
+
+
 def apparecchi():
-    return [dict(a, fonte="stima") for a in APPARECCHI]
+    return [dict(a, profilo=misurati[a["nome"]], fonte="presa") if misurati.get(a["nome"])
+            else dict(a, fonte="stima") for a in APPARECCHI]
 
 
 def locale(ts):
@@ -365,6 +371,20 @@ class Consigli:
         self.server_giorno = None
         self.soc = None
         self.sett, self.sett_ts = None, 0.0
+        self.profili = Profili(self.con)
+        misurati.update(self.profili.medie)
+
+    def presa(self, adesso):
+        """New uses recorded by the smart plug."""
+        try:
+            if self.profili.giro(adesso, [a["nome"] for a in APPARECCHI]):
+                misurati.clear()
+                misurati.update(self.profili.medie)
+                self.sett = None
+                log(f"[presa] profiles: {misurati}")
+        except (sqlite3.Error, OSError, ValueError) as e:
+            self.con.rollback()
+            log(f"[presa] {type(e).__name__}: {e}")
 
     def aggiorna(self, adesso):
         """The slow part: measured hours, weather and what is learnt from them."""
@@ -442,6 +462,7 @@ def main():
     mandato, quando = None, -math.inf
     while True:
         adesso = time.time()
+        c.presa(adesso)
         try:
             m = c.calcola(adesso)
             corpo = (m["adesso"], m["settimana"])

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Bridge between the Pi's two fan pages and their remote view on cesana.
+"""Bridge between the Pi's fan and smart plug pages and their remote views on cesana.
 
 The Pi stays in charge: the Shellys are reached only from the local network,
 through the local pages. This script lets the remote ventole.php see and drive
@@ -10,6 +10,16 @@ them, over the same public broker crono_remote.py uses:
   casa/ventole/resp/<id>  Pi -> remote page: JSON snapshot (both fans, 48 h log)
   casa/ventole/cmd        remote page -> Pi: {"id", "ts", "fan", "act", "min"}
   casa/ventole/ack/<id>   Pi -> remote page: {"ok", "msg"}
+
+The smart plug (local presa.php, remote presa.php) uses the same scheme:
+
+  casa/presa/req        {"id", "ts", "what": "live" | "data" | "profilo", "hours"}
+  casa/presa/resp/<id>  what presa.php?live=1, ?data=1&hours=N or ?profilo=1 answers
+  casa/presa/cmd        {"id", "ts", "act": "on" | "off", "min"}, or
+                        {"act": "apparecchio" | "scarta" | "riprendi", "nome" | "uso"}
+  casa/presa/ack/<id>   {"ok", "msg", "live"}
+
+It has its own thread, so a plug that does not answer never delays the fans.
 
 Nothing is retained and nothing is stored off the Pi: the remote page asks
 for the state on every load and the broker only passes the answer along (a
@@ -31,6 +41,7 @@ import os
 import queue
 import re
 import sqlite3
+import threading
 import time
 from collections import deque
 
@@ -46,6 +57,10 @@ TOPIC_REQ = "casa/ventole/req"
 TOPIC_RESP = "casa/ventole/resp/"
 TOPIC_CMD = "casa/ventole/cmd"
 TOPIC_ACK = "casa/ventole/ack/"
+PLUG_REQ = "casa/presa/req"
+PLUG_RESP = "casa/presa/resp/"
+PLUG_CMD = "casa/presa/cmd"
+PLUG_ACK = "casa/presa/ack/"
 
 # ── Local sources ───────────────────────────────────────────────────────────
 # key: (sqlite file, table, local page with ?setfan=1, minutes it accepts for "on")
@@ -54,6 +69,7 @@ FANS = {
     "ufficio": ("/dev/shm/ventolaufficio.db", "ventola", "http://127.0.0.1/ventola_ufficio.php",
                 (10, 20, 30)),
 }
+PLUG_PAGE = "http://127.0.0.1/presa.php"         # checks hours, act and min itself
 HUM_CFG = "/var/www/html/bagno_hum.json"
 HUM_STATE = "/dev/shm/bagno_hum_state.json"
 SCRIPT_CACHE = "/dev/shm/bagno_scripts.json"
@@ -68,6 +84,7 @@ CMD_MAX_SKEW = 60          # ...or stamped this far in the future
 
 commands: "queue.Queue[dict]" = queue.Queue()
 requests_q: "queue.Queue[str]" = queue.Queue()
+plug_q: "queue.PriorityQueue[tuple]" = queue.PriorityQueue()   # (0 command | 1 request, time, message)
 seen_ids = deque(maxlen=200)
 
 
@@ -227,7 +244,7 @@ def on_connect(client, userdata, flags, reason_code, properties):
         log(f"[mqtt] connect refused: {reason_code}")
         return
     log(f"[mqtt] connected to {MQTT_HOST}")
-    client.subscribe([(TOPIC_CMD, 1), (TOPIC_REQ, 0)])
+    client.subscribe([(TOPIC_CMD, 1), (TOPIC_REQ, 0), (PLUG_CMD, 1), (PLUG_REQ, 0)])
 
 
 def on_disconnect(client, userdata, flags, reason_code, properties):
@@ -249,22 +266,29 @@ def on_message(client, userdata, msg):
     if msg.topic == TOPIC_REQ:
         requests_q.put(cid)
         return
+    if msg.topic == PLUG_REQ:
+        plug_q.put((1, time.monotonic(), cid, cmd))
+        return
     if cid in seen_ids:
         return
     seen_ids.append(cid)
+    plug = msg.topic == PLUG_CMD
     try:
         age = time.time() - float(cmd.get("ts", 0))
     except (TypeError, ValueError):
         age = float("inf")
     if age > CMD_MAX_AGE or age < -CMD_MAX_SKEW:
         log(f"[cmd] {cid}: dropped, {int(age)}s old")
-        ack(client, cid, False, "Comando scaduto, non applicato")
+        ack(client, cid, False, "Comando scaduto, non applicato", PLUG_ACK if plug else TOPIC_ACK)
         return
-    commands.put(cmd)
+    if plug:
+        plug_q.put((0, time.monotonic(), cid, cmd))
+    else:
+        commands.put(cmd)
 
 
-def ack(client, cid, ok, text):
-    client.publish(TOPIC_ACK + cid, json.dumps({"ok": ok, "msg": text}), qos=1)
+def ack(client, cid, ok, text, topic=TOPIC_ACK):
+    client.publish(topic + cid, json.dumps({"ok": ok, "msg": text}), qos=1)
 
 
 def apply_command(cmd):
@@ -301,6 +325,56 @@ def apply_command(cmd):
     return ok, text
 
 
+def plug_command(cmd):
+    """Replay one remote plug command as the local page's button POST."""
+    act = str(cmd.get("act"))
+    profile = act in ("apparecchio", "scarta", "riprendi")
+    form = ({"act": act, "nome": str(cmd.get("nome", "")), "id": str(cmd.get("uso", 0))} if profile
+            else {"act": act, "min": str(cmd.get("min", 0))})
+    try:
+        res = requests.post(PLUG_PAGE, params={"setprofilo" if profile else "set": 1}, data=form, timeout=12).json()
+    except Exception as e:
+        return {"ok": False, "msg": f"Errore sul Pi: {e}"}
+    if res.get("error"):
+        out = {"ok": False, "msg": str(res["error"])}
+    elif profile:
+        out = {"ok": True, "msg": "Salvato"}
+    else:
+        text = "Presa accesa" if res.get("output") else "Presa spenta"
+        if res.get("output") and res.get("off_at"):
+            text += time.strftime(", si spegne alle %H:%M", time.localtime(res["off_at"]))
+        out = {"ok": True, "msg": text, "live": res}
+    log(f"[presa] {cmd['id']} {form} -> {'ok' if out['ok'] else 'FAIL'}: {out['msg']}")
+    return out
+
+
+def plug_answer(req):
+    """What the local page answers to the same question."""
+    if req.get("what") == "data":
+        params = {"data": 1, "hours": str(req.get("hours", 24))}
+    elif req.get("what") == "profilo":
+        params = {"profilo": 1}
+    else:
+        params = {"live": 1}
+    try:
+        return requests.get(PLUG_PAGE, params=params, timeout=8).json()
+    except Exception as e:
+        return {"error": f"Errore sul Pi: {e}"}
+
+
+def plug_loop(client):
+    while True:
+        prio, queued, cid, msg = plug_q.get()
+        try:
+            if prio == 0:
+                client.publish(PLUG_ACK + cid, json.dumps(plug_command(msg)), qos=1)
+            elif time.monotonic() - queued < 8:      # else the page has given up
+                client.publish(PLUG_RESP + cid, json.dumps(plug_answer(msg), separators=(",", ":")),
+                               qos=0, retain=False)
+        except Exception as e:
+            log(f"[presa] {e}")
+
+
 class Snapshots:
     """Answers state requests, reusing a read for SNAPSHOT_CACHE seconds so a
     burst of page loads costs one read of the local files."""
@@ -333,6 +407,7 @@ def main():
     client.reconnect_delay_set(min_delay=2, max_delay=60)
     client.connect_async(MQTT_HOST, MQTT_PORT, keepalive=60)
     client.loop_start()
+    threading.Thread(target=plug_loop, args=(client,), daemon=True).start()
 
     snaps = Snapshots(client)
     while True:

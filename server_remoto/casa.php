@@ -1,9 +1,9 @@
 <?php
-// Casa: the entry page for the house controls (thermostat and fans), linked
+// Casa: the entry page for the house controls (thermostat, fans and smart plug), linked
 // from the "Casa" card at the end of fulldata.php.
 //
-// Same password and signed cookie as crono.php and ventole.php
-// (crono_secret.php), so one login opens all three. This page only links:
+// Same password and signed cookie as crono.php, ventole.php and
+// presa.php (crono_secret.php), so one login opens them all. This page only links:
 // it reads and stores nothing.
 
 declare(strict_types=1);
@@ -49,12 +49,12 @@ header('Cache-Control: no-store');
   <style>
     :root {
       --bg: #f1f5f9; --card: #fff; --text: #1e293b; --muted: #64748b; --line: #e2e8f0;
-      --accent: #9333ea; --hot: #dc2626; --crono: #9333ea; --fan: #0284c7;
+      --accent: #9333ea; --hot: #dc2626; --crono: #9333ea; --fan: #0284c7; --plug: #16a34a;
     }
     @media (prefers-color-scheme: dark) {
       :root {
         --bg: #0f172a; --card: #1e293b; --text: #f1f5f9; --muted: #94a3b8; --line: #334155;
-        --accent: #a855f7; --hot: #f87171; --crono: #a855f7; --fan: #38bdf8;
+        --accent: #a855f7; --hot: #f87171; --crono: #a855f7; --fan: #38bdf8; --plug: #4ade80;
       }
     }
     * { box-sizing: border-box; }
@@ -79,6 +79,7 @@ header('Cache-Control: no-store');
     .tile span { color: var(--muted); font-size: .9rem; line-height: 1.35; }
     .crono { --c: var(--crono); }
     .fan { --c: var(--fan); }
+    .plug { --c: var(--plug); }
 
     form { max-width: 360px; margin: 12vh auto 0; background: var(--card); border-radius: 18px; padding: 24px; box-shadow: 0 1px 3px rgba(0, 0, 0, .08); }
     form h1 { font-size: 1.15rem; margin: 0 0 16px; }
@@ -120,6 +121,13 @@ header('Cache-Control: no-store');
           </svg>
           <b>Ventole</b>
           <span>Bagno e ufficio: stato, tempo di accensione, accensione 10/20/30 min.</span>
+        </a>
+        <a class="tile plug" href="presa.php">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5" />
+          </svg>
+          <b>Presa</b>
+          <span>Presa Shelly: consumo, energia al giorno, accensione e spegnimento.</span>
         </a>
       </div>
       <p class="note">I comandi passano dal Raspberry di casa: se non è in linea le pagine lo segnalano.</p>

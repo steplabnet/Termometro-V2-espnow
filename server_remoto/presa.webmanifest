@@ -1,0 +1,32 @@
+{
+  "id": "/presa.php",
+  "name": "Presa di casa",
+  "short_name": "Presa",
+  "description": "Presa Shelly: consumo, energia e comandi.",
+  "lang": "it",
+  "start_url": "presa.php",
+  "scope": "presa.php",
+  "display": "standalone",
+  "background_color": "#f1f5f9",
+  "theme_color": "#16a34a",
+  "icons": [
+    {
+      "src": "presa-icona-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "presa-icona-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "presa-icona-piena-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

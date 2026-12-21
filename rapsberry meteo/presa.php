@@ -17,6 +17,11 @@ const BUCKETS = 360;
 // Rows come at least every 300 s: a longer silence means the receiver was down.
 const GAP = 750;
 const ON_MINUTES = [30, 60, 120];
+// Profile of the appliance: presa_profilo.py (run by consigli.py) finds the uses
+// and writes the state; this page writes which appliance it is and which uses
+// to leave out of the average.
+const PROFILE_STATE = '/dev/shm/presa_profilo.json';
+const PROFILE_CFG = '/var/www/html/presa_profilo.json';
 
 function send_json(array $data, int $code = 200): never
 {
@@ -70,6 +75,45 @@ function plug_status(string $host): ?array
     ];
 }
 
+/** Refuse anything but a POST from this page (same Origin). */
+function require_own_post(): void
+{
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') send_json(['error' => 'Solo POST'], 405);
+    $origin = (string)($_SERVER['HTTP_ORIGIN'] ?? '');
+    if ($origin !== '' && parse_url($origin, PHP_URL_HOST) !== parse_url('http://' . ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST)) {
+        send_json(['error' => 'Origine non ammessa'], 403);
+    }
+}
+
+if (isset($_GET['profilo'])) {
+    $s = json_decode((string)@file_get_contents(PROFILE_STATE), true);
+    if (!is_array($s)) send_json(['error' => 'Profilo non disponibile: consigli.py non è in funzione']);
+    send_json(['now' => time()] + $s);
+}
+
+if (isset($_GET['setprofilo'])) {
+    require_own_post();
+    $cfg = json_decode((string)@file_get_contents(PROFILE_CFG), true);
+    $cfg = (is_array($cfg) ? $cfg : []) + ['apparecchio' => '', 'scartati' => []];
+    $act = (string)($_POST['act'] ?? '');
+    if ($act === 'apparecchio') {
+        $name = trim((string)preg_replace('/\s+/u', ' ', (string)($_POST['nome'] ?? '')));
+        if (!preg_match('/^[\p{L}\p{N} .\'-]{0,30}$/u', $name)) send_json(['error' => 'Nome non valido: al massimo 30 lettere o numeri'], 400);
+        $cfg['apparecchio'] = $name;
+    } elseif (($act === 'scarta' || $act === 'riprendi') && (int)($_POST['id'] ?? 0) > 0) {
+        $id = (int)$_POST['id'];
+        $cfg['scartati'] = array_values(array_diff($cfg['scartati'], [$id]));
+        if ($act === 'scarta') $cfg['scartati'][] = $id;
+    } else {
+        send_json(['error' => 'Comando non valido'], 400);
+    }
+    $tmp = PROFILE_CFG . '.' . getmypid();
+    if (@file_put_contents($tmp, json_encode($cfg, JSON_UNESCAPED_UNICODE)) === false || !@rename($tmp, PROFILE_CFG)) {
+        send_json(['error' => 'Impossibile salvare la scelta'], 500);
+    }
+    send_json(['ok' => true]);
+}
+
 if (isset($_GET['live'])) {
     send_json(plug_status(plug_host()) ?? ['error' => 'Presa non raggiungibile']);
 }
@@ -78,11 +122,7 @@ if (isset($_GET['live'])) {
 // can't switch the plug. A timed "on" uses toggle_after: the plug itself turns
 // off when the time is up, even if the Pi is down.
 if (isset($_GET['set'])) {
-    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') send_json(['error' => 'Solo POST'], 405);
-    $origin = (string)($_SERVER['HTTP_ORIGIN'] ?? '');
-    if ($origin !== '' && parse_url($origin, PHP_URL_HOST) !== parse_url('http://' . ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST)) {
-        send_json(['error' => 'Origine non ammessa'], 403);
-    }
+    require_own_post();
     $act = (string)($_POST['act'] ?? '');
     $min = (int)($_POST['min'] ?? 0);
     if ($act === 'on' && $min === 0) {
@@ -210,6 +250,17 @@ if (isset($_GET['data'])) {
     .legend { display: flex; gap: 1.2rem; flex-wrap: wrap; font-size: .75rem; color: #64748b; margin-top: .6rem; }
     .legend i { display: inline-block; width: .8rem; height: .8rem; border-radius: .15rem; vertical-align: -.1rem; margin-right: .3rem; }
 
+    #p-nome { font: inherit; padding: .3rem .4rem; border-radius: .4rem; border: 1px solid #cbd5e1; background: #fff; color: #334155; }
+    .table-wrap { overflow-x: auto; margin-top: .8rem; }
+    table { width: 100%; border-collapse: collapse; font-size: .85rem; font-variant-numeric: tabular-nums; }
+    th, td { padding: .45rem .5rem; text-align: right; white-space: nowrap; border-bottom: 1px solid #f1f5f9; }
+    thead th { font-size: .7rem; text-transform: uppercase; color: #64748b; }
+    th:first-child { text-align: left; font-weight: 600; }
+    tbody tr { cursor: pointer; }
+    tbody tr.sel th { color: #ea580c; }
+    tbody tr.fuori th, tbody tr.fuori td { opacity: .55; }
+    td button { border: 1px solid #cbd5e1; background: none; color: inherit; border-radius: .4rem; padding: .2rem .5rem; font: inherit; font-size: .78rem; cursor: pointer; }
+
     .btns { display: flex; gap: .5rem; flex-wrap: wrap; }
     .btns button { border: 1px solid #0284c7; border-radius: .5rem; padding: .55rem 1rem; font: inherit; font-size: .9rem; font-weight: 600; cursor: pointer; background: #fff; color: #0284c7; }
     .btns .main { background: #0284c7; color: #fff; }
@@ -289,7 +340,30 @@ if (isset($_GET['data'])) {
     <div class="chart-wrap"><canvas id="chart-d"></canvas></div>
   </div>
 
-  <p class="note">Storico in RAM, ultimi 31 giorni: si azzera al riavvio del Raspberry. Il contatore totale resta invece nella presa.</p>
+  <div class="panel">
+    <div class="panel-head">
+      <h2>Profilo dell&#39;elettrodomestico</h2>
+      <label class="info">Collegato alla presa: <select id="p-nome"></select></label>
+    </div>
+    <p class="info" id="p-info" role="status"></p>
+    <div id="p-box" hidden>
+      <div class="chart-wrap" style="margin-top:.8rem"><canvas id="chart-u"></canvas></div>
+      <div class="legend">
+        <span><i style="background:#0284c7"></i>Media, ogni 15 minuti (W)</span>
+        <span><i style="background:#ea580c"></i><span id="p-quale">Ultimo ciclo</span> (W)</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Ciclo</th><th>Durata</th><th>Energia</th><th>Picco</th><th></th></tr></thead>
+          <tbody id="p-cicli"></tbody>
+        </table>
+      </div>
+    </div>
+    <p class="note">Un ciclo parte sopra i 5 W e finisce dopo 15 minuti sotto. La media usa gli ultimi 10 cicli: scarta quelli anomali.
+      Tocca un ciclo per vederlo nel grafico.</p>
+  </div>
+
+  <p class="note">Storico in RAM, ultimi 31 giorni: si azzera al riavvio del Raspberry. I cicli registrati restano salvati. Il contatore totale resta invece nella presa.</p>
 
   <script>
     const $ = id => document.getElementById(id);
@@ -429,6 +503,105 @@ if (isset($_GET['data'])) {
       }
     }));
 
+    // ── Profile of the appliance ──
+    const dur = m => { m = Math.round(m); return m < 60 ? m + ' min' : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
+    const chartU = new Chart($('chart-u'), {
+      type: 'line',
+      data: {
+        datasets: [
+          { label: 'Media', data: [], borderColor: '#0284c7', backgroundColor: 'rgba(2,132,199,.15)', fill: 'origin', stepped: true },
+          { label: 'Ciclo', data: [], borderColor: '#ea580c' },
+        ].map(d => ({ ...d, borderWidth: 2, pointRadius: 0 }))
+      },
+      options: {
+        animation: false, maintainAspectRatio: false, parsing: false,
+        interaction: { mode: 'nearest', axis: 'x', intersect: false },
+        plugins: {
+          legend: { display: false },
+          tooltip: { callbacks: { title: it => it.length ? 'Dopo ' + dur(it[0].parsed.x) : '', label: it => `${it.dataset.label}: ${watt(it.parsed.y)}` } }
+        },
+        scales: {
+          x: { type: 'linear', min: 0, ticks: { callback: v => dur(v), maxRotation: 0, autoSkipPadding: 20 }, grid: { color: '#f1f5f9' } },
+          y: { beginAtZero: true, ticks: { callback: v => v + ' W' }, grid: { color: '#f1f5f9' } },
+        }
+      }
+    });
+    let prof = null, chosen = null;
+
+    function showProfile() {
+      const s = prof, sel = $('p-nome');
+      if (document.activeElement !== sel) {
+        const names = s.scelte.includes(s.apparecchio) || !s.apparecchio ? s.scelte : [...s.scelte, s.apparecchio];
+        sel.replaceChildren(new Option('da indicare', ''), ...names.map(n => new Option(n, n)), new Option('Altro…', '*'));
+        sel.value = s.apparecchio;
+      }
+      const t = [];
+      if (s.now - s.ts > 180) t.push('Registrazione ferma dalle ' + hm(s.ts) + '.');
+      if (s.corso) t.push(`Ciclo in corso dalle ${hm(s.corso.da)}: ${energy(s.corso.wh)} finora` + (s.corso.fermoDa ? `, senza consumo dalle ${hm(s.corso.fermoDa)}.` : '.'));
+      if (s.media) t.push(`Profilo su ${s.media.cicli} cicl${s.media.cicli === 1 ? 'o' : 'i'}: ${dur(s.media.minuti)}, ${energy(s.media.wh)}.` +
+        (s.neiConsigli ? ' È usato nei consigli al posto dei valori tipici.' : ''));
+      else if (!s.corso) t.push('Nessun ciclo da usare ancora: il primo si registra da solo quando usi l\'elettrodomestico.');
+      if (!s.apparecchio) t.push('Indica che cosa è collegato.');
+      $('p-info').textContent = t.join(' ');
+
+      $('p-box').hidden = !s.cicli.length;
+      if (!s.cicli.length) return;
+      const u = s.cicli.find(c => c.da === chosen) || s.cicli[0];
+      $('p-quale').textContent = u === s.cicli[0] ? 'Ultimo ciclo' : 'Ciclo del ' + full(u.da * 1000);
+      // Stepped line: repeat the last value to draw the last step too.
+      const m = s.media ? s.media.curva : [];
+      chartU.data.datasets[0].data = [...m, ...m.slice(-1)].map((y, i) => ({ x: i * s.media.passo, y }));
+      chartU.data.datasets[1].data = u.curva.map((y, i) => ({ x: i * u.passo, y }));
+      chartU.update('none');
+      $('p-cicli').replaceChildren(...s.cicli.map(c => {
+        const tr = document.createElement('tr'), b = document.createElement('button');
+        const cell = (tag, text) => { const e = document.createElement(tag); e.textContent = text; tr.append(e); return e; };
+        tr.className = (c === u ? 'sel ' : '') + (c.scartato || c.interrotto ? 'fuori' : '');
+        cell('th', full(c.da * 1000));
+        cell('td', dur((c.a - c.da) / 60));
+        cell('td', energy(c.wh));
+        cell('td', watt(c.picco));
+        if (c.interrotto) cell('td', 'interrotto');
+        else {
+          b.type = 'button';
+          b.textContent = c.scartato ? 'Riprendi' : 'Scarta';
+          b.addEventListener('click', e => { e.stopPropagation(); b.disabled = true; setProfile({ act: c.scartato ? 'riprendi' : 'scarta', id: c.da }); });
+          cell('td', '').append(b);
+        }
+        tr.addEventListener('click', () => { chosen = c.da; showProfile(); });
+        return tr;
+      }));
+    }
+
+    async function loadProfile() {
+      let s;
+      try { s = await (await fetch('presa.php?profilo=1', { cache: 'no-store' })).json(); } catch (e) { s = { error: 'errore di rete' }; }
+      if (s.error) { $('p-info').textContent = s.error; return; }
+      prof = s;
+      showProfile();
+    }
+
+    async function setProfile(fields) {
+      $('p-info').textContent = 'Salvataggio…';
+      try {
+        const body = new URLSearchParams(fields);
+        const r = await (await fetch('presa.php?setprofilo=1', { method: 'POST', body, cache: 'no-store' })).json();
+        if (r.error || r.ok === false) throw new Error(r.error || r.msg);
+        $('p-info').textContent = 'Salvato, aggiorno tra qualche secondo…';
+      } catch (e) {
+        $('p-info').textContent = 'Errore: ' + e.message;
+      }
+      setTimeout(loadProfile, 13000);   // the Pi reads the choice every 10 s
+    }
+
+    $('p-nome').addEventListener('change', e => {
+      let v = e.target.value;
+      e.target.blur();
+      if (v === '*') v = (prompt('Nome dell\'elettrodomestico') || '').trim();
+      if (!v && e.target.value === '*') { if (prof) showProfile(); return; }
+      setProfile({ act: 'apparecchio', nome: v });
+    });
+
     const mark = () => document.querySelectorAll('#ranges button').forEach(b => b.classList.toggle('active', +b.dataset.h === hours));
     document.querySelectorAll('#ranges button').forEach(b => b.addEventListener('click', () => {
       hours = +b.dataset.h;
@@ -440,8 +613,8 @@ if (isset($_GET['data'])) {
 
     // Live values every 5 s, history every 30 s, nothing while in background.
     (async function liveLoop() { if (!document.hidden) await loadLive(); setTimeout(liveLoop, 5000); })();
-    (async function dataLoop() { if (!document.hidden) await loadData(); setTimeout(dataLoop, 30000); })();
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadLive(); loadData(); } });
+    (async function dataLoop() { if (!document.hidden) await Promise.all([loadData(), loadProfile()]); setTimeout(dataLoop, 30000); })();
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadLive(); loadData(); loadProfile(); } });
   </script>
 </body>
 
