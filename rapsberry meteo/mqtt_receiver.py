@@ -191,6 +191,7 @@ battery_last_write = 0.0
 # its own tmpfs file (never flash), pruned to its keep_days.
 #   bagno           bathroom fan, a Shelly script drives the relay (bagno.php)
 #   ventolaufficio  office fan, relay follows the switch (ventola_ufficio.php)
+#   shellyplugmg3-90706969c908  smart plug with power metering (presa.php)
 FAN_HEARTBEAT = 600        # seconds: re-log an unchanged state this often
 FAN_PRUNE_INTERVAL = 3600  # seconds between retention passes
 
@@ -791,9 +792,123 @@ class FanLog:
                   f"online={row['online']}")
 
 
+class PlugLog(FanLog):
+    """Measurement log of a Shelly smart plug (presa.php): relay, power and the
+    plug's own energy counter. Same topics and housekeeping as FanLog, but the
+    power moves all the time, so a row is written when the relay or the
+    connection changes, when the power moves appreciably, or on the heartbeat."""
+
+    HEARTBEAT = 300      # seconds; presa.php's GAP must stay well above this
+    MIN_INTERVAL = 10    # seconds between two rows caused by power alone
+
+    def __init__(self, prefix, db_path, table, keep_days, label):
+        super().__init__(prefix, db_path, table, keep_days, label)
+        self.state = {"output": None, "online": None}
+        self.meas = {"power": None, "voltage": None, "current": None,
+                     "energy": None, "temp": None}
+        self.logged_power = None
+
+    def init_db(self):
+        # energy is the plug's lifetime counter in Wh, power in W.
+        con = sqlite3.connect(self.db_path)
+        con.execute(f"""
+            CREATE TABLE IF NOT EXISTS {self.table} (
+                ts      INTEGER NOT NULL,
+                output  INTEGER,
+                online  INTEGER,
+                power   REAL,
+                voltage REAL,
+                current REAL,
+                energy  REAL,
+                temp    REAL
+            )
+        """)
+        con.execute(f"CREATE INDEX IF NOT EXISTS {self.table}_ts ON {self.table}(ts)")
+        con.commit()
+        con.close()
+
+    def handle(self, topic, raw):
+        leaf = topic[len(self.prefix) + 1:]
+        if leaf == "online":
+            b = fan_bool(raw)
+            if b is not None:
+                self.log({"online": b})
+            return
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            return
+        if not isinstance(payload, dict):
+            return
+        if leaf == "status/switch:0":
+            sw = payload
+        elif leaf == "events/rpc" and payload.get("method") == "NotifyStatus":
+            sw = (payload.get("params") or {}).get("switch:0")
+        elif leaf == "pi/rpc" and isinstance(payload.get("result"), dict):
+            sw = payload["result"].get("switch:0")
+        else:
+            return
+        if not isinstance(sw, dict):
+            return
+        # A notification carries only the fields that changed.
+        meas = {
+            "power": sw.get("apower"),
+            "voltage": sw.get("voltage"),
+            "current": sw.get("current"),
+            "energy": (sw.get("aenergy") or {}).get("total"),
+            "temp": (sw.get("temperature") or {}).get("tC"),
+        }
+        upd = {"online": True}
+        if isinstance(sw.get("output"), bool):
+            upd["output"] = sw["output"]
+        self.log(upd, {k: float(v) for k, v in meas.items()
+                       if isinstance(v, (int, float))})
+
+    def log(self, upd, meas=None):
+        with self.lock:
+            changed = any(self.state.get(k) != v for k, v in upd.items())
+            self.state.update(upd)
+            self.meas.update(meas or {})
+            if all(v is None for v in self.state.values()):
+                return
+            mono = monotonic()
+            age = mono - self.last_write
+            power, old = self.meas["power"], self.logged_power
+            moved = power is not None and (
+                old is None or abs(power - old) >= max(2.0, 0.05 * old))
+            if not (changed or (moved and age >= self.MIN_INTERVAL)
+                    or age >= self.HEARTBEAT):
+                return
+            self.last_write = mono
+            self.logged_power = power
+            row = {k: (None if v is None else int(v)) for k, v in self.state.items()}
+            # Offline: the last measurements are no longer true.
+            offline = self.state["online"] is False
+            row.update({k: (None if offline else v) for k, v in self.meas.items()})
+            row["ts"] = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+            try:
+                con = sqlite3.connect(self.db_path)
+                con.execute(f"INSERT INTO {self.table} "
+                            "(ts, output, online, power, voltage, current, energy, temp) VALUES "
+                            "(:ts, :output, :online, :power, :voltage, :current, :energy, :temp)", row)
+                if mono - self.last_prune > FAN_PRUNE_INTERVAL or self.last_prune == 0.0:
+                    self.last_prune = mono
+                    con.execute(f"DELETE FROM {self.table} WHERE ts < ?",
+                                (row["ts"] - self.keep_days * 86400,))
+                con.commit()
+                con.close()
+            except Exception as e:
+                print(f"DB write error ({self.prefix}):", e)
+                return
+        if changed:
+            print(f"[{now()}] {self.label}: output={row['output']} online={row['online']} "
+                  f"power={row['power']}")
+
+
 FAN_LOGS = [
     FanLog("bagno", "/dev/shm/bagno.db", "bagno", 7, "Bagno"),
     FanLog("ventolaufficio", "/dev/shm/ventolaufficio.db", "ventola", 31, "Ventola ufficio"),
+    PlugLog("shellyplugmg3-90706969c908", "/dev/shm/presa.db", "presa", 31, "Presa"),
 ]
 
 

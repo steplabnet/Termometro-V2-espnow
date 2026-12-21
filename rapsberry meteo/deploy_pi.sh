@@ -56,6 +56,7 @@ TARGETS=(
   "sensori.php|/var/www/html|"
   "bagno.php|/var/www/html|"
   "ventola_ufficio.php|/var/www/html|"
+  "presa.php|/var/www/html|"
   "fan_remote.py|/var/www/html|meteo-fan-remote.service"
   "meteo-fan-remote.service|/var/www/html|"
   "bagno_humidity.py|/var/www/html|meteo-bagno-hum.service"

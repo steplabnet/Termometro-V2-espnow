@@ -976,6 +976,13 @@ if ($api !== '') {
         </svg>
         Ufficio
       </a>
+      <a class="header-link" href="presa.php" title="Presa Shelly: consumo e comando">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+          stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5" />
+        </svg>
+        Presa
+      </a>
       <a class="header-link" href="radioscan.php" title="Tutti i dispositivi ricevuti a 433 MHz">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
           stroke-linejoin="round" aria-hidden="true">
