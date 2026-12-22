@@ -33,6 +33,12 @@ fase_lavatrice) is worked out here too, from the plug's log, for the plug that
 presa_profilo.json says feeds the "Lavastoviglie" or the "Lavatrice":
 energia.html shows it.
 
+Telegram (the zbot.py bot, its private chat) is told when a cycle is booked,
+when it starts and when it ends. The end is the plug's own: the use found by
+presa_profilo.cerca() (QUIETE below ACCESO_W) or the phase "Finito", not the
+DURATA after which the plug is free again; it is noted in the state
+("finito"), so a restart does not tell it twice.
+
   python3 prenota.py           the service
 """
 
@@ -92,6 +98,53 @@ SCRIVI_OGNI = 5         # s between two RAM writes when nothing changes
 
 def log(msg):
     print(msg, flush=True)
+
+
+def ora_txt(ts, adesso):
+    """'11:00', 'domani alle 11:00' or '24/12 alle 11:00'."""
+    d, oggi = datetime.fromtimestamp(ts, TZ), datetime.fromtimestamp(adesso, TZ).date()
+    if d.date() == oggi:
+        return f"alle {d:%H:%M}"
+    if d.date() == oggi + timedelta(days=1):
+        return f"domani alle {d:%H:%M}"
+    return f"il {d:%d/%m} alle {d:%H:%M}"
+
+
+def durata_txt(s):
+    m = max(1, round(s / 60))
+    return f"{m // 60} h {m % 60:02d} min" if m >= 60 else f"{m} min"
+
+
+class Telegram:
+    """Messages to the zbot.py bot, sent by a thread so the plugs never wait on
+    the network; a failed one is tried again for a few minutes, then dropped."""
+
+    def __init__(self):
+        import queue
+        from zbot import BOT_TOKEN, CHAT_ID     # /var/www/html, as alarm_watcher.py
+        self.url, self.chat = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage", CHAT_ID
+        self.coda = queue.Queue()
+        threading.Thread(target=self.lavora, daemon=True).start()
+
+    def __call__(self, testo):
+        log(f"[telegram] {testo}")
+        self.coda.put(testo)
+
+    def lavora(self):
+        import requests
+        while True:
+            testo = self.coda.get()
+            for attesa in (0, 10, 30, 60, 120, 300):
+                time.sleep(attesa)
+                try:
+                    r = requests.post(self.url, data={"chat_id": self.chat, "text": testo}, timeout=10)
+                    if r.ok:
+                        break
+                    log(f"[telegram] {r.status_code}: {r.text[:200]}")
+                    if r.status_code < 500 and r.status_code != 429:
+                        break           # a wrong request does not get better
+                except requests.exceptions.RequestException as e:
+                    log(f"[telegram] {e}")
 
 
 def prossimo_limite(ts):
@@ -272,10 +325,12 @@ class Presa:
 
 
 class Prenota:
-    def __init__(self, prese, send, stato=None):
-        """prese: {key: prese.json entry}; send(presa, on): publish a Switch.Set."""
+    def __init__(self, prese, send, stato=None, avvisa=None):
+        """prese: {key: prese.json entry}; send(presa, on): publish a Switch.Set;
+        avvisa(text): a message for the user (Telegram), None for none."""
         self.prese = {k: Presa(k, p) for k, p in prese.items()}
         self.send = send
+        self.avvisa = avvisa
         s = stato if stato is not None else leggi_json(STATO)
         self.stato = {k: dict(s.get("prese", {}).get(k) or {"stato": "libera"}) for k in self.prese}
         self.ultimo_avvio = int(s.get("ultimoAvvio") or 0)
@@ -369,6 +424,71 @@ class Prenota:
             p.taglio = None
         self.cambiato = True
         log(f"[{k}] {prima} -> {stato} {campi}")
+        self.racconta(k, prima, stato, adesso)
+
+    def nome(self, k):
+        """What the plug feeds now (presa.php), else its name in prese.json."""
+        return presa_profilo.leggi_config()[0].get(k) or self.prese[k].nome
+
+    def racconta(self, k, prima, stato, adesso):
+        """The Telegram message for a change of state, if it is one to tell."""
+        if self.avvisa is None:
+            return
+        s, n = self.stato[k], self.nome(k)
+        sole = f"il sole dà {AVANZO_W / 1000:g} kW più dei consumi per {AVANZO_PER // 60} min con la batteria almeno al {BATT_MIN:g}%"
+        if prima == "libera" and stato == "prenotata":
+            t = self.partenze(adesso).get(k) or s.get("entro") or adesso
+            testo = f"🕒 {n} prenotata. Parte quando {sole}, al più tardi {ora_txt(t, adesso)}."
+        elif stato == "attiva" and prima == "libera" and s.get("come") == "sole":
+            testo = f"▶️ {n} partita subito, senza prenotazione: c'è abbastanza sole{self.energia()}."
+        elif stato == "attiva" and prima == "prenotata":
+            perche = {"sole": f"c'è abbastanza sole{self.energia()}", "ora": f"è arrivata l'ora limite delle {ORA_LIMITE}:00",
+                      "forzata": "avviata dalla pagina", "manuale": "presa accesa a mano"}.get(s.get("come"), s.get("come"))
+            testo = f"▶️ {n} partita {ora_txt(adesso, adesso)}: {perche}."
+        else:
+            return
+        try:
+            self.avvisa(testo)
+        except Exception as e:
+            log(f"[telegram] {type(e).__name__}: {e}")
+
+    def energia(self):
+        if self.avanzo is None or self.soc is None:
+            return ""
+        return f" ({self.avanzo / 1000:.1f} kW in più, batteria {self.soc:.0f}%)".replace(".", ",")
+
+    def guarda_fine(self, adesso, ram=presa_profilo.RAM):
+        """Tell once that a started cycle is over: its use in the plug log ends
+        after the start (QUIETE quiet), or its phase already says "Finito"."""
+        for k, p in self.prese.items():
+            s = self.stato[k]
+            if s["stato"] != "attiva" or s.get("finito") or not s.get("partita"):
+                continue
+            db = f"{ram}/presa_{k}.db"
+            if not os.path.exists(db):
+                continue
+            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+            try:
+                righe = con.execute("SELECT ts, output, online, power, energy FROM presa WHERE ts >= ? "
+                                    "ORDER BY ts, rowid", (int(s["partita"]) - 600,)).fetchall()
+            finally:
+                con.close()
+            finiti, corso, _ = presa_profilo.cerca(righe, int(adesso), p.tagli)
+            uso = next((c for c in finiti if c["a"] >= s["partita"]), None)
+            if uso is None and not (self.fasi.get(k) == "Finito" and corso is not None):
+                continue
+            c = uso or corso
+            wh = sum(presa_profilo.curva(c)) / 60
+            with self.lock:
+                if self.stato[k] is not s:
+                    continue        # it changed meanwhile
+                s["finito"] = int(c["a"])
+                self.cambiato = True
+            log(f"[{k}] cycle over at {datetime.fromtimestamp(c['a'], TZ):%H:%M} ({wh:.0f} Wh)")
+            if self.avvisa is not None:
+                kwh = f"{wh / 1000:.2f}".replace(".", ",")
+                self.avvisa(f"✅ {self.nome(k)} finita {ora_txt(c['a'], adesso)}: "
+                            f"{durata_txt(c['a'] - c['da'])}, {kwh} kWh.")
 
     def comanda(self, p, on, adesso):
         if adesso - p.inviato >= RIPROVA:
@@ -570,7 +690,12 @@ def main():
         log(f"[{p.key}] Switch.Set on={on}")
         rpc(p, "Switch.Set", {"id": 0, "on": on})
 
-    pr = Prenota(prese, send)
+    try:
+        avvisa = Telegram()
+    except Exception as e:          # no zbot.py: the bookings work all the same
+        log(f"[telegram] off: {type(e).__name__}: {e}")
+        avvisa = None
+    pr = Prenota(prese, send, avvisa=avvisa)
     per_topic = {p.topic: p for p in pr.prese.values()}
 
     def on_connect(cl, u, f, rc, props):
@@ -607,6 +732,10 @@ def main():
                     pr.guarda_fasi(adesso)
                 except (sqlite3.Error, OSError, ValueError) as e:
                     log(f"[fase] {type(e).__name__}: {e}")
+                try:
+                    pr.guarda_fine(adesso)
+                except (sqlite3.Error, OSError, ValueError, KeyError) as e:
+                    log(f"[fine] {type(e).__name__}: {e}")
             if pr.cambiato:
                 scrivi_json(STATO, pr.salvato(), disco=True)
             if pr.cambiato or adesso - scritto >= SCRIVI_OGNI:
