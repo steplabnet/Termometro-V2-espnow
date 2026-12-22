@@ -28,9 +28,10 @@ the bookings. The pages read RAM (what is shown, rewritten every few seconds)
 and write COMANDI (presa.php?setprenota). presa_profilo.py reads the cut times
 from RAM, so the few seconds before a booking are not taken for a use.
 
-The phase of a running dishwasher cycle (fase_lavastoviglie) is worked out
-here too, from the plug's log, for the plug that presa_profilo.json says feeds
-the "Lavastoviglie": energia.html shows it.
+The phase of a running dishwasher or washing machine cycle (fase_lavastoviglie,
+fase_lavatrice) is worked out here too, from the plug's log, for the plug that
+presa_profilo.json says feeds the "Lavastoviglie" or the "Lavatrice":
+energia.html shows it.
 
   python3 prenota.py           the service
 """
@@ -81,6 +82,11 @@ FASE_OGNI = 10          # s between two looks at the phase
 CALDO_W = 1000.0        # W; above this the dishwasher is heating its water
 CALDO_MIN = 60          # s of heating that count as a heating
 CALDO_BUCO = 120        # s below CALDO_W that do not split one heating
+GIRI_W = 250.0          # W; washing machine between this and CALDO_W: spinning
+GIRI_ORA = 20           # s of it that make the spin of now
+GIRI_MIN = 60           # s of it that count as a spin done
+GIRI_BUCO = 30          # s outside it that do not split one spin
+FINE_DOPO = 180         # s below SALITA_W after a spin: the washing machine is done
 SCRIVI_OGNI = 5         # s between two RAM writes when nothing changes
 
 
@@ -133,13 +139,14 @@ def lettura(path, adesso):
     return r if adesso - t <= LETTURA_MAX_ETA else {}
 
 
-def riscaldamenti(pezzi, minimo=CALDO_MIN):
-    """[(start, end)] of the heatings in a use's pieces (ts, end, W)."""
+def riscaldamenti(pezzi, minimo=CALDO_MIN, da=CALDO_W, a_w=float("inf"), buco=CALDO_BUCO):
+    """[(start, end)] of the heatings in a use's pieces (ts, end, W); with da,
+    a_w and buco, of any stretch drawing between da and a_w."""
     out = []
     for a, b, w in pezzi:
-        if w < CALDO_W:
+        if not da <= w < a_w:
             continue
-        if out and a - out[-1][1] <= CALDO_BUCO:
+        if out and a - out[-1][1] <= buco:
             out[-1][1] = b
         else:
             out.append([a, b])
@@ -167,6 +174,44 @@ def attesi(path=None):
     return v[len(v) // 2] if v else None
 
 
+def ferma(finiti, adesso, partita):
+    """No use running: the phase of a started cycle that is over or did not resume."""
+    if partita is None:
+        return None
+    if any(c["a"] >= partita for c in finiti):
+        return "Finito"
+    return "Ferma" if adesso - partita > 300 else "Sta partendo"
+
+
+def fase_lavatrice(righe, adesso, tagli, partita=None, n=None):
+    """Phase of the washing machine's cycle now, or None. Heating above
+    CALDO_W, spinning between GIRI_W and CALDO_W; before the first spin it is
+    washing, after it rinsing (short spins between rinses), and once it has
+    stayed quiet for FINE_DOPO after a spin it is over."""
+    finiti, corso, _ = presa_profilo.cerca(righe, adesso, tagli)
+    if corso is None:
+        return ferma(finiti, adesso, partita)
+    pezzi = corso["pezzi"]
+    caldo = riscaldamenti(pezzi, 0)
+    if caldo and adesso - caldo[-1][1] <= CALDO_BUCO and (
+            pezzi[-1][2] >= CALDO_W or caldo[-1][1] - caldo[-1][0] >= CALDO_MIN):
+        return "Riscalda l'acqua"
+    giri = riscaldamenti(pezzi, 0, GIRI_W, CALDO_W, GIRI_BUCO)
+    if giri and adesso - giri[-1][1] <= GIRI_BUCO and giri[-1][1] - giri[-1][0] >= GIRI_ORA:
+        return "Centrifuga"
+    fatti = [g for g in giri if g[1] - g[0] >= GIRI_MIN]
+    if not fatti:
+        return "Lavaggio"
+    # Quiet since the last spin: the end (the plug log says when it last drew).
+    ultimo = max((b for a, b, w in pezzi if w >= SALITA_W), default=corso["da"])
+    if ultimo >= fatti[-1][1] - GIRI_BUCO and adesso - ultimo >= FINE_DOPO:
+        return "Finito"
+    return "Risciacqui"
+
+
+FASI = {"Lavastoviglie": None, "Lavatrice": fase_lavatrice}     # filled below
+
+
 def fase_lavastoviglie(righe, adesso, tagli, partita=None, n=None):
     """Phase of the cycle now, from the plug log rows, or None.
 
@@ -176,11 +221,7 @@ def fase_lavastoviglie(righe, adesso, tagli, partita=None, n=None):
     first is named, the wash."""
     finiti, corso, _ = presa_profilo.cerca(righe, adesso, tagli)
     if corso is None:
-        if partita is None:
-            return None
-        if any(c["a"] >= partita for c in finiti):
-            return "Finito"
-        return "Ferma" if adesso - partita > 300 else "Sta partendo"
+        return ferma(finiti, adesso, partita)
     r = riscaldamenti(corso["pezzi"])
     tutti = riscaldamenti(corso["pezzi"], 0)
     # Heating now (counted at once), or in a short dip of a heating.
@@ -194,6 +235,9 @@ def fase_lavastoviglie(righe, adesso, tagli, partita=None, n=None):
     if k == 0:
         return "Prelavaggio"
     return "Asciugatura" if n and k >= n else "Lavaggio e risciacqui"
+
+
+FASI["Lavastoviglie"] = fase_lavastoviglie
 
 
 def adesso_casa(adesso):
@@ -449,7 +493,7 @@ class Prenota:
         fasi = {}
         for k, p in self.prese.items():
             s = self.stato[k]
-            if nomi.get(k) != "Lavastoviglie" or s["stato"] == "prenotata":
+            if nomi.get(k) not in FASI or s["stato"] == "prenotata":
                 continue
             partita = s.get("partita") if s["stato"] == "attiva" else None
             db = f"{ram}/presa_{k}.db"
@@ -461,7 +505,7 @@ class Prenota:
                                     "ORDER BY ts, rowid", (int(adesso) - 6 * 3600,)).fetchall()
             finally:
                 con.close()
-            f = fase_lavastoviglie(righe, int(adesso), p.tagli, partita, self.attesi)
+            f = FASI[nomi[k]](righe, int(adesso), p.tagli, partita, self.attesi)
             if f:
                 fasi[k] = f
         with self.lock:
