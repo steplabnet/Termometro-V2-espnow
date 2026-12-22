@@ -234,7 +234,8 @@ class Control:
     In the winter afternoon (AFTERNOON_FROM to sunset), with the SoC below
     afternoon_soc, the same cap is the power the PV is producing, so the
     battery gives the house no more than the sun puts back. With less PV than
-    min_discharge_w the cap is 0: it gives nothing. Released
+    min_discharge_w the cap is 0: it gives nothing, and once it is still,
+    while the PV is also below the house use, it is sent a fixed 0. Released
     HOLD_RELEASE above the threshold; skipped without fresh PV data.
 
     With no fresh battery data, or while battery_bridge.py is charging it over
@@ -434,6 +435,15 @@ class Control:
         charge = self.charge or 0
         if self.rest is None:
             self.rest = grid - charge
+        if (why == "pomeriggio" and cap == 0 and abs(charge) <= IDLE_W
+                and self.pv is not None and self.pv < self.rest):
+            # Little sun, and less than the house uses: a still battery is
+            # sent a plain 0, so it stays still. The estimate below would
+            # wander by a few W between two battery measurements. One still
+            # moving is first sent the value that stops it: to the battery a
+            # 0 means "carry on as you are".
+            self.capped, self.cap_why, self.cap_w = True, why, 0
+            return 0.0
         limit = min(grid - self.rest + cap, charge + cap)
         if limit < value:
             self.capped, self.cap_why, self.cap_w = True, why, round(cap)
