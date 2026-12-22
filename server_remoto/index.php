@@ -743,6 +743,19 @@ var numOra = function (t) { return parseInt(ora(t), 10); };
 var quotaNeve = function (zero) { return Math.max(0, Math.round((zero - 300) / 100) * 100); };
 var massimo = function (a) { a = a.filter(function (v) { return !manca(v); }); return a.length ? Math.max.apply(null, a) : null; };
 var gradi = function (v) { return manca(v) ? '--' : n(v, 1) + '\u00a0°C'; };
+/* Il codice del giorno di Open-Meteo può dire pioggerella anche con 0 mm in tutte le ore:
+   se nelle ore del giorno non cade niente si usa il tempo peggiore senza acqua.
+   ist: ore del giorno; acq: ore con l'acqua del giorno (timestamp a fine ora). */
+function giornata(k) {
+  var d = prev.daily, h = prev.hourly, g = iso(d.time[k]), c = d.weather_code[k], ist = [], acq = [];
+  h.time.forEach(function (t, i) { if (iso(t) === g) ist.push(i); if (iso(t - 3600) === g) acq.push(i); });
+  var mm = acq.length ? acq.reduce(function (s, i) { return s + (h.precipitation[i] || 0); }, 0) : d.precipitation_sum[k];
+  if (c >= 51 && acq.length && !acq.some(function (i) { return h.precipitation[i] >= .1; })) {
+    c = massimo(ist.map(function (i) { return h.weather_code[i]; }).filter(function (v) { return v < 51; }));
+    if (manca(c)) c = 3;
+  }
+  return { w: tempo(c) || ['--', 'nuvola'], mm: mm, ist: ist, acq: acq };
+}
 
 function previsioni() {
   var no = prevErr ? 'Non riesco a caricare le previsioni. Controlla la connessione: riprovo da solo.' : 'Carico le previsioni…';
@@ -750,7 +763,7 @@ function previsioni() {
   else {
     var d = prev.daily;
     html($('pv-giorni'), d.time.map(function (t, i) {
-      var w = tempo(d.weather_code[i]) || ['--', 'nuvola'], k = iso(t), mm = d.precipitation_sum[i];
+      var gi = giornata(i), w = gi.w, k = iso(t), mm = gi.mm;
       var nome = k === iso(adessoTs()) ? 'Oggi' : k === iso(adessoTs() + 86400) ? 'Domani' : giornoF.format(t * 1000);
       return k < iso(adessoTs()) ? '' : '<div class="giorno"><span class="tondo ' + (w[1] === 'sole' ? 'sole' : 'neutro') + '">' + icona(w[1]) + '</span><span class="nome"><b>' + nome + '</b><span class="sub">' + w[0] + (mm >= .5 ? ', ' + n(mm, mm < 10 ? 1 : 0) + ' mm' : '') + '</span></span>' +
         '<span class="acqua"><span class="sr">Probabilità di pioggia </span>' + icona('goccia') + (manca(d.precipitation_probability_max[i]) ? '--' : n(d.precipitation_probability_max[i]) + '%') + '</span>' +
@@ -828,7 +841,7 @@ function cinque() {
   $('c-giorni').hidden = !g.length;
   if (!g.length) return;
   html($('cinque'), g.map(function (i) {
-    var w = tempo(d.weather_code[i]) || ['--', 'nuvola'], t = d.time[i], p = d.precipitation_probability_max[i];
+    var w = giornata(i).w, t = d.time[i], p = d.precipitation_probability_max[i];
     var col = w[1] === 'sole' || w[1] === 'velato' ? ' sole' : w[1] === 'pioggia' || w[1] === 'temporale' || w[1] === 'neve' ? ' acqua' : '';
     return '<button type="button" data-g="' + iso(t) + '" aria-controls="gg" aria-label="' + giornoF.format(t * 1000) + ': ' + w[0] + ', massima ' + n(d.temperature_2m_max[i]) + '°, minima ' + n(d.temperature_2m_min[i]) + '°' + (manca(p) ? '' : ', probabilità di pioggia ' + n(p) + '%') + '">' +
       '<span class="g">' + corto.format(t * 1000).replace('.', '') + '</span>' + icona(w[1]).replace('class="ico"', 'class="ico' + col + '"') +
@@ -841,15 +854,14 @@ function cinque() {
   if (scelto !== null) dettaglio(k);
 }
 function dettaglio(k) {
-  var d = prev.daily, h = prev.hourly, w = tempo(d.weather_code[k]), ist = [], acq = [];
-  h.time.forEach(function (t, i) { if (iso(t) === scelto) ist.push(i); if (iso(t - 3600) === scelto) acq.push(i); });
+  var d = prev.daily, h = prev.hourly, gi = giornata(k), w = gi.w, ist = gi.ist, acq = gi.acq;
   var nubi = ist.map(function (i) { return h.cloud_cover[i]; }).filter(function (v) { return !manca(v); });
   var ve = massimo(ist.map(function (i) { return h.wind_speed_10m[i]; })), p = d.precipitation_probability_max[k];
   var tit = giornoF.format(d.time[k] * 1000) + (w ? ': ' + w[0].toLowerCase() : '');
   if ($('gg-titolo').textContent !== tit) $('gg-titolo').textContent = tit;
   riquadri($('gg-riq'), [
     ['Massima e minima', n(d.temperature_2m_max[k]) + '° / ' + n(d.temperature_2m_min[k]) + '°', nubi.length ? 'nuvole in media ' + n(nubi.reduce(function (a, b) { return a + b; }, 0) / nubi.length) + '%' : ''],
-    ['Pioggia o neve', con(d.precipitation_sum[k], 1, 'mm'), manca(p) ? '' : 'probabilità ' + n(p) + '%'],
+    ['Pioggia o neve', con(gi.mm, 1, 'mm'), manca(p) ? '' : 'probabilità ' + n(p) + '%'],
     ['Vento massimo', con(ve, 0, 'km/h'), manca(ve) ? '' : forzaVento(ve)],
     ['Alba e tramonto', ora(d.sunrise[k]) + ' – ' + ora(d.sunset[k])]
   ]);
