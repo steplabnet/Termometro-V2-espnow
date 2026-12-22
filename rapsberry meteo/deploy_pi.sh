@@ -70,6 +70,7 @@ TARGETS=(
   "shelly_emulator.py|/var/www/html|meteo-shelly-emu.service"
   "meteo-shelly-emu.service|/var/www/html|"
   "shelly_emu.php|/var/www/html|"
+  "gestione.php|/var/www/html|"
   # rtl433-collector.py / rtl433-collector.service go to /usr/local/bin and
   # /etc/systemd/system, which need sudo: see RADIO_RTL433.md for the install.
 )
