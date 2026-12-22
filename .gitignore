@@ -9,3 +9,6 @@ rapsberry meteo/backup_pi_*/
 # Python bytecode
 __pycache__/
 *.pyc
+# Editor and Claude Code settings
+.claude/
+.vscode/
