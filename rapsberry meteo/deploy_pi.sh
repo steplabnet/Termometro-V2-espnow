@@ -71,6 +71,11 @@ TARGETS=(
   "meteo-shelly-emu.service|/var/www/html|"
   "shelly_emu.php|/var/www/html|"
   "gestione.php|/var/www/html|"
+  "gestione.webmanifest|/var/www/html|"
+  "gestione-icona-180.png|/var/www/html|"
+  "gestione-icona-192.png|/var/www/html|"
+  "gestione-icona-512.png|/var/www/html|"
+  "gestione-icona-piena-512.png|/var/www/html|"
   # rtl433-collector.py / rtl433-collector.service go to /usr/local/bin and
   # /etc/systemd/system, which need sudo: see RADIO_RTL433.md for the install.
 )

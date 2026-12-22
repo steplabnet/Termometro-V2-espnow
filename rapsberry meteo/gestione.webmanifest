@@ -1,0 +1,32 @@
+{
+  "id": "/gestione.php",
+  "name": "Energia e cronotermostato",
+  "short_name": "Gestione",
+  "description": "Batteria, Shelly simulato, prese e cronotermostato, dal Raspberry di casa.",
+  "lang": "it",
+  "start_url": "gestione.php",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8f9ff",
+  "theme_color": "#0061a4",
+  "icons": [
+    {
+      "src": "gestione-icona-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "gestione-icona-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "gestione-icona-piena-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

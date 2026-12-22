@@ -50,6 +50,13 @@ $h = fn($s) => htmlspecialchars((string)$s, ENT_QUOTES);
   <meta name="theme-color" content="#f8f9ff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#111418" media="(prefers-color-scheme: dark)">
   <title>Energia e cronotermostato</title>
+  <!-- Installable as an app: "Aggiungi alla schermata Home" on the phone. -->
+  <link rel="manifest" href="gestione.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="gestione-icona-192.png">
+  <link rel="apple-touch-icon" href="gestione-icona-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Gestione">
   <style>
     /* Material 3 colour roles, as in shelly_emu.php. Written by hand: the page must work without internet. */
     :root {
@@ -243,7 +250,7 @@ $h = fn($s) => htmlspecialchars((string)$s, ENT_QUOTES);
       if (s.charging && s.note === 'carica') { v = 'Carica dalla rete'; t = `Fino al ${c.soc_stop}%` + (s.limited ? ', ridotta per il prelievo massimo' : ''); }
       else if (s.note === 'blocco scarica') { v = 'Scarica bloccata'; t = `La carica dalla rete parte al ${c.soc_start}%`; }
       else if (s.small) { v = 'Consumo basso'; t = `Sotto ${c.min_discharge_w} W la batteria non scarica`; }
-      else if (s.capped) { v = 'Scarica limitata'; t = `Di notte al massimo ${c.night_max_w} W`; }
+      else if (s.capped) { v = 'Scarica limitata'; t = s.cap_why === 'pomeriggio' ? `Pomeriggio sotto il ${c.afternoon_soc}%: al massimo quanto il sole (${W(s.cap_w)})` : `Di notte al massimo ${c.night_max_w} W`; }
       else if (s.note !== 'letture reali') { v = 'Letture reali'; t = s.note; }
       else { v = 'Letture reali'; t = winter ? `Scarica bloccata dal ${c.soc_hold}%` + (s.night && c.night_max_w ? `, di notte al massimo ${c.night_max_w} W` : '') : 'Nessuna modifica'; }
       set($('e-v'), v);
