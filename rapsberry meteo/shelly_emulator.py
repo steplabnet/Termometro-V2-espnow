@@ -43,6 +43,7 @@ import select
 import socket
 import sys
 from collections import deque
+import time as _time
 from time import monotonic, time
 
 # -------- Real meter --------
@@ -63,6 +64,7 @@ DEVICES = {
 CFG_PATH = "/var/www/html/shelly_emu.json"       # written by shelly_emu.php
 STATE_PATH = "/dev/shm/shelly_emu_state.json"    # read by shelly_emu.php
 BATTERY_PATH = "/dev/shm/battery_latest.json"    # mqtt_receiver.py, every ~7 s
+ENERGY_PATH = "/dev/shm/energy_latest.json"      # mqtt_receiver.py, PV power every 4-7 s
 RS485_PATH = "/dev/shm/battery_control.json"     # battery_bridge.py
 RS485_ON = 21930                  # battery driven over Modbus, meter ignored
 BATTERY_MAX_AGE = 60              # s; older battery data = real readings only
@@ -77,6 +79,8 @@ SMALL_HYST = 30                   # W, a discharge stops this far below min_disc
 SMALL_SOC_MAX = 99                # %, from here min_discharge_w is not applied
 LAT, LON = 46.0186, 11.9931       # house, as in consigli.py: sunset and sunrise
 SUN_DOWN = -0.833                 # degrees: the sun's upper edge on the horizon
+AFTERNOON_FROM = 12               # local hour the afternoon starts; it ends at sunset
+PV_MAX_AGE = 60                   # s; older PV data = no afternoon cap
 
 # name -> (default, min, max); shelly_emu.php checks the same ranges
 PARAMS = {
@@ -88,6 +92,7 @@ PARAMS = {
     "offset_w": (0, -500, 500),       # W added to the real readings
     "min_discharge_w": (150, 0, 1000),  # W, no discharge for a smaller demand; 0 = off
     "night_max_w": (200, 0, 2500),    # W, winter: discharge cap from sunset to sunrise; 0 = off
+    "afternoon_soc": (70, 0, 100),    # %, winter afternoon below this: discharge <= PV; 0 = off
 }
 
 STATS_INTERVAL = 600              # seconds between summary lines in the journal
@@ -226,6 +231,11 @@ class Control:
     the last measured discharge, so a load switching on between two
     measurements cannot push it past the cap.
 
+    In the winter afternoon (AFTERNOON_FROM to sunset), with the SoC below
+    afternoon_soc, the same cap is the power the PV is producing, so the
+    battery gives the house no more than the sun puts back. Released
+    HOLD_RELEASE above the threshold; skipped without fresh PV data.
+
     With no fresh battery data, or while battery_bridge.py is charging it over
     Modbus, the readings go out unaltered.
     """
@@ -243,7 +253,12 @@ class Control:
         self.small = True             # house demand below min_discharge_w
         self.small_on = False         # ...and the reading hidden for it
         self.night = False            # sun below the horizon
-        self.capped = False           # discharge held at night_max_w
+        self.capped = False           # discharge held at a cap...
+        self.cap_why = None           # ..."notte" or "pomeriggio"
+        self.cap_w = None
+        self.afternoon_low = False    # SoC under afternoon_soc (with hysteresis)
+        self.pv = None                # W, from ENERGY_PATH
+        self.pv_ts = 0
         self.grid_log = deque(maxlen=40)
         self.note = ""
         self.real = self.sent = None
@@ -272,6 +287,14 @@ class Control:
         except OSError:
             ts = 0
         battery = load_json(BATTERY_PATH) if ts != self.battery_ts else {}
+        try:
+            pv_ts = os.stat(ENERGY_PATH).st_mtime
+        except OSError:
+            pv_ts = 0
+        if pv_ts != self.pv_ts:
+            pv = load_json(ENERGY_PATH).get("pv_power")
+            if isinstance(pv, (int, float)) and not isinstance(pv, bool):
+                self.pv, self.pv_ts = max(0.0, float(pv)), pv_ts
         rs485 = load_json(RS485_PATH)
         modbus = (rs485.get("rs485") == RS485_ON
                   and now - rs485.get("ts", 0) < BATTERY_MAX_AGE)
@@ -351,6 +374,7 @@ class Control:
         self.limited = False
         self.small_on = False
         self.capped = False
+        self.cap_why = self.cap_w = None
         self.night = sun_elevation(now) < SUN_DOWN
         if self.note == "blocco scarica":
             value = self.hold_reading(grid)
@@ -364,9 +388,10 @@ class Control:
                     and self.soc is not None and self.soc < SMALL_SOC_MAX):
                 value = self.hold_reading(grid)
                 self.small_on = True
-            elif (self.cfg["mode"] == "inverno" and self.note == "letture reali"
-                    and self.night and self.cfg["night_max_w"]):
-                value = self.night_reading(grid, value)
+            elif self.cfg["mode"] == "inverno" and self.note == "letture reali":
+                cap, why = self.winter_cap(now)
+                if cap is not None:
+                    value = self.cap_reading(grid, value, cap, why)
         else:
             if self.rest is None:
                 self.rest = grid - (self.charge or 0)
@@ -382,15 +407,33 @@ class Control:
         self.real, self.sent, self.sent_ts = grid, value, int(now)
         return value
 
-    def night_reading(self, grid, value):
-        """`value`, cut so the battery discharges at most night_max_w."""
-        cap = self.cfg["night_max_w"]
+    def winter_cap(self, now):
+        """(W, why) the winter discharge is capped at now, or (None, None)."""
+        if self.night:
+            if self.cfg["night_max_w"]:
+                return self.cfg["night_max_w"], "notte"
+            return None, None
+        limit = self.cfg["afternoon_soc"]
+        if self.afternoon_low:
+            limit += HOLD_RELEASE - 0.01      # released AT the upper level
+        low = self.soc is not None and self.soc < limit
+        if low != self.afternoon_low:
+            log(f"afternoon cap {'on' if low else 'off'}, SoC {self.soc} %")
+            self.afternoon_low = low
+        if (low and self.cfg["afternoon_soc"]
+                and _time.localtime(now).tm_hour >= AFTERNOON_FROM
+                and now - self.pv_ts <= PV_MAX_AGE and self.pv is not None):
+            return self.pv, "pomeriggio"
+        return None, None
+
+    def cap_reading(self, grid, value, cap, why):
+        """`value`, cut so the battery discharges at most `cap` W."""
         charge = self.charge or 0
         if self.rest is None:
             self.rest = grid - charge
         limit = min(grid - self.rest + cap, charge + cap)
         if limit < value:
-            self.capped = True
+            self.capped, self.cap_why, self.cap_w = True, why, round(cap)
             return limit
         return value
 
@@ -414,7 +457,7 @@ class Control:
         state = {"ts": int(now), "mode": self.cfg["mode"], "note": self.note,
                  "charging": self.charging, "holding": self.holding,
                  "small": self.small_on, "night": self.night,
-                 "capped": self.capped,
+                 "capped": self.capped, "cap_why": self.cap_why, "cap_w": self.cap_w,
                  "since": self.since,
                  "limited": self.limited, "soc": self.soc, "charge": self.charge,
                  "battery_ts": int(self.battery_ts), "real": self.real,
