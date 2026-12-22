@@ -72,6 +72,8 @@ HOLD_RELEASE = 1                  # %, above soc_hold before discharging again
 IDLE_W = 20                       # W, a battery below this counts as stopped
 TRIM_GAIN = 0.1
 TRIM_MAX = 200                    # W
+SMALL_HYST = 30                   # W, a discharge stops this far below min_discharge_w
+SMALL_SOC_MAX = 99                # %, from here min_discharge_w is not applied
 
 # name -> (default, min, max); shelly_emu.php checks the same ranges
 PARAMS = {
@@ -81,6 +83,7 @@ PARAMS = {
     "charge_w": (500, 100, 2500),     # W, winter charge power
     "max_grid_w": (3000, 500, 6000),  # W, the charge is cut back above this
     "offset_w": (0, -500, 500),       # W added to the real readings
+    "min_discharge_w": (150, 0, 1000),  # W, no discharge for a smaller demand; 0 = off
 }
 
 STATS_INTERVAL = 600              # seconds between summary lines in the journal
@@ -191,6 +194,13 @@ class Control:
     discharging when the hold begins is first sent the value that stops it: a
     plain 0 means "carry on as you are" and it would keep discharging.
 
+    On real readings, a house demand below min_discharge_w is hidden the same
+    way, so the battery does not discharge for it, unless it is at
+    SMALL_SOC_MAX or above. The demand is the house without the battery
+    (`rest`), known exactly only at battery measurements: it is judged there,
+    except that an idle battery is let go at once when the reading itself
+    reaches the threshold.
+
     With no fresh battery data, or while battery_bridge.py is charging it over
     Modbus, the readings go out unaltered.
     """
@@ -205,6 +215,8 @@ class Control:
         self.rest = None              # W, grid power without the battery
         self.trim = 0.0
         self.limited = False
+        self.small = True             # house demand below min_discharge_w
+        self.small_on = False         # ...and the reading hidden for it
         self.grid_log = deque(maxlen=40)
         self.note = ""
         self.real = self.sent = None
@@ -295,6 +307,12 @@ class Control:
             ts, grid = min(self.grid_log, key=lambda e: abs(e[0] - when))
             if abs(ts - when) < 5:
                 self.rest = grid - self.charge
+                demand = self.rest + self.cfg["offset_w"]
+                limit = self.cfg["min_discharge_w"]
+                if not self.small:
+                    limit -= SMALL_HYST
+                # Surplus (demand <= 0) is left to the battery: it charges.
+                self.small = 0 < demand < limit
         if self.charging and not self.limited:
             # Takes out a constant error: the battery does not hold exactly 0.
             self.trim += TRIM_GAIN * (self.cfg["charge_w"] - self.charge)
@@ -304,10 +322,19 @@ class Control:
         """The value to send for a real reading of `grid` W."""
         self.grid_log.append((now, grid))
         self.limited = False
+        self.small_on = False
         if self.note == "blocco scarica":
             value = self.hold_reading(grid)
         elif self.note != "carica":
             value = grid + self.cfg["offset_w"]
+            if (self.small and abs(self.charge or 0) <= IDLE_W
+                    and value >= self.cfg["min_discharge_w"]):
+                self.small = False            # a load came on: act now
+            if (self.note == "letture reali" and self.cfg["min_discharge_w"]
+                    and self.small and now - self.battery_ts <= BATTERY_MAX_AGE
+                    and self.soc is not None and self.soc < SMALL_SOC_MAX):
+                value = self.hold_reading(grid)
+                self.small_on = True
         else:
             if self.rest is None:
                 self.rest = grid - (self.charge or 0)
@@ -342,6 +369,7 @@ class Control:
         self.next_state = now + STATE_INTERVAL
         state = {"ts": int(now), "mode": self.cfg["mode"], "note": self.note,
                  "charging": self.charging, "holding": self.holding,
+                 "small": self.small_on,
                  "since": self.since,
                  "limited": self.limited, "soc": self.soc, "charge": self.charge,
                  "battery_ts": int(self.battery_ts), "real": self.real,

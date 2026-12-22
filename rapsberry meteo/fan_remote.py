@@ -23,6 +23,14 @@ is the key of one of them in prese.json (the first when missing):
 
 It has its own thread, so a plug that does not answer never delays the fans.
 
+The emulated Shelly the battery follows (local shelly_emu.php, remote
+meter.php) likewise, in a thread of its own:
+
+  casa/meter/req        {"id", "ts"}
+  casa/meter/resp/<id>  what shelly_emu.php?data=1 answers
+  casa/meter/cmd        {"id", "ts", "cfg": {"mode", "soc_start", ...}}
+  casa/meter/ack/<id>   {"ok", "msg", "cfg"}
+
 Nothing is retained and nothing is stored off the Pi: the remote page asks
 for the state on every load and the broker only passes the answer along (a
 retained message could end up in the broker's persistence file). No answer
@@ -63,6 +71,10 @@ PLUG_REQ = "casa/presa/req"
 PLUG_RESP = "casa/presa/resp/"
 PLUG_CMD = "casa/presa/cmd"
 PLUG_ACK = "casa/presa/ack/"
+METER_REQ = "casa/meter/req"
+METER_RESP = "casa/meter/resp/"
+METER_CMD = "casa/meter/cmd"
+METER_ACK = "casa/meter/ack/"
 
 # ── Local sources ───────────────────────────────────────────────────────────
 # key: (sqlite file, table, local page with ?setfan=1, minutes it accepts for "on")
@@ -72,6 +84,9 @@ FANS = {
                 (10, 20, 30)),
 }
 PLUG_PAGE = "http://127.0.0.1/presa.php"         # checks hours, act and min itself
+METER_PAGE = "http://127.0.0.1/shelly_emu.php"   # checks every setting itself
+METER_FIELDS = ("mode", "soc_start", "soc_hold", "soc_stop", "charge_w", "max_grid_w",
+                "offset_w", "min_discharge_w")
 HUM_CFG = "/var/www/html/bagno_hum.json"
 HUM_STATE = "/dev/shm/bagno_hum_state.json"
 SCRIPT_CACHE = "/dev/shm/bagno_scripts.json"
@@ -87,6 +102,7 @@ CMD_MAX_SKEW = 60          # ...or stamped this far in the future
 commands: "queue.Queue[dict]" = queue.Queue()
 requests_q: "queue.Queue[str]" = queue.Queue()
 plug_q: "queue.PriorityQueue[tuple]" = queue.PriorityQueue()   # (0 command | 1 request, time, message)
+meter_q: "queue.PriorityQueue[tuple]" = queue.PriorityQueue()  # same layout as plug_q
 seen_ids = deque(maxlen=200)
 
 
@@ -246,7 +262,8 @@ def on_connect(client, userdata, flags, reason_code, properties):
         log(f"[mqtt] connect refused: {reason_code}")
         return
     log(f"[mqtt] connected to {MQTT_HOST}")
-    client.subscribe([(TOPIC_CMD, 1), (TOPIC_REQ, 0), (PLUG_CMD, 1), (PLUG_REQ, 0)])
+    client.subscribe([(TOPIC_CMD, 1), (TOPIC_REQ, 0), (PLUG_CMD, 1), (PLUG_REQ, 0),
+                      (METER_CMD, 1), (METER_REQ, 0)])
 
 
 def on_disconnect(client, userdata, flags, reason_code, properties):
@@ -271,19 +288,26 @@ def on_message(client, userdata, msg):
     if msg.topic == PLUG_REQ:
         plug_q.put((1, time.monotonic(), cid, cmd))
         return
+    if msg.topic == METER_REQ:
+        meter_q.put((1, time.monotonic(), cid, cmd))
+        return
     if cid in seen_ids:
         return
     seen_ids.append(cid)
     plug = msg.topic == PLUG_CMD
+    meter = msg.topic == METER_CMD
     try:
         age = time.time() - float(cmd.get("ts", 0))
     except (TypeError, ValueError):
         age = float("inf")
     if age > CMD_MAX_AGE or age < -CMD_MAX_SKEW:
         log(f"[cmd] {cid}: dropped, {int(age)}s old")
-        ack(client, cid, False, "Comando scaduto, non applicato", PLUG_ACK if plug else TOPIC_ACK)
+        ack(client, cid, False, "Comando scaduto, non applicato",
+            PLUG_ACK if plug else METER_ACK if meter else TOPIC_ACK)
         return
-    if plug:
+    if meter:
+        meter_q.put((0, time.monotonic(), cid, cmd))
+    elif plug:
         plug_q.put((0, time.monotonic(), cid, cmd))
     else:
         commands.put(cmd)
@@ -391,6 +415,39 @@ def plug_loop(client):
             log(f"[presa] {e}")
 
 
+def meter_command(cmd):
+    """Replay a remote settings change as the local page's "Salva"."""
+    cfg = cmd.get("cfg")
+    if not isinstance(cfg, dict):
+        return {"ok": False, "msg": "Comando non valido"}
+    form = {k: str(cfg.get(k, "")) for k in METER_FIELDS}
+    try:
+        res = requests.post(METER_PAGE, params={"set": 1}, data=form, timeout=8).json()
+    except Exception as e:
+        return {"ok": False, "msg": f"Errore sul Pi: {e}"}
+    out = ({"ok": False, "msg": str(res["error"])} if res.get("error")
+           else {"ok": True, "msg": "Salvato, attivo entro 2 secondi", "cfg": res.get("cfg")})
+    log(f"[meter] {cmd['id']} {form} -> {'ok' if out['ok'] else 'FAIL'}: {out['msg']}")
+    return out
+
+
+def meter_loop(client):
+    while True:
+        prio, queued, cid, msg = meter_q.get()
+        try:
+            if prio == 0:
+                client.publish(METER_ACK + cid, json.dumps(meter_command(msg)), qos=1)
+            elif time.monotonic() - queued < 8:      # else the page has given up
+                try:
+                    body = requests.get(METER_PAGE, params={"data": 1}, timeout=5).json()
+                except Exception as e:
+                    body = {"error": f"Errore sul Pi: {e}"}
+                client.publish(METER_RESP + cid, json.dumps(body, separators=(",", ":")),
+                               qos=0, retain=False)
+        except Exception as e:
+            log(f"[meter] {e}")
+
+
 class Snapshots:
     """Answers state requests, reusing a read for SNAPSHOT_CACHE seconds so a
     burst of page loads costs one read of the local files."""
@@ -424,6 +481,7 @@ def main():
     client.connect_async(MQTT_HOST, MQTT_PORT, keepalive=60)
     client.loop_start()
     threading.Thread(target=plug_loop, args=(client,), daemon=True).start()
+    threading.Thread(target=meter_loop, args=(client,), daemon=True).start()
 
     snaps = Snapshots(client)
     while True:

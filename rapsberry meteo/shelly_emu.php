@@ -14,10 +14,11 @@ const EMU_PARAMS = [
     'charge_w' => [500, 100, 2500],
     'max_grid_w' => [3000, 500, 6000],
     'offset_w' => [0, -500, 500],
+    'min_discharge_w' => [150, 0, 1000],
 ];
 const EMU_NAMES = [
     'soc_hold' => 'Stop scarica', 'soc_start' => 'Inizio carica', 'soc_stop' => 'Fine carica', 'charge_w' => 'Potenza di carica',
-    'max_grid_w' => 'Prelievo massimo', 'offset_w' => 'Correzione letture',
+    'max_grid_w' => 'Prelievo massimo', 'offset_w' => 'Correzione letture', 'min_discharge_w' => 'Consumo minimo',
 ];
 
 function emu_json(string $path): ?array
@@ -255,7 +256,10 @@ function emu_input(string $k, string $unit, string $help): void
       <fieldset class="card">
         <legend>Letture reali</legend>
         <div class="fields">
-          <?php emu_input('offset_w', 'W', 'Positiva: scarica di più. Negativa: carica di più. 0: nessuna modifica'); ?>
+          <?php
+          emu_input('offset_w', 'W', 'Positiva: scarica di più. Negativa: carica di più. 0: nessuna modifica');
+          emu_input('min_discharge_w', 'W', 'Se la casa chiede meno, la batteria non scarica, salvo se è al 99% o più. 0: scarica sempre');
+          ?>
         </div>
       </fieldset>
 
@@ -340,13 +344,14 @@ function emu_input(string $k, string $unit, string $help): void
       else if (active) status('charge', `Carica dalla rete fino al ${c.soc_stop}%`, `Iniziata alle ${hhmm(s.since)}` + (s.limited ? ', ridotta per il prelievo massimo' : ''));
       else if (hold) status('hold', 'Scarica bloccata', `La carica dalla rete parte al ${c.soc_start}%`);
       else if (s.mode === 'inverno' && s.note !== 'letture reali') status(battOk ? 'ok' : 'bad', 'Inverno', s.note);
+      else if (s.small) status('hold', 'Consumo basso', `Sotto ${c.min_discharge_w} W la batteria non scarica (fino al 99%)`);
       else if (s.mode === 'inverno') status('ok', 'Inverno, letture reali', `Scarica bloccata dal ${c.soc_hold}%`);
       else status('ok', 'Estate, letture reali', c.offset_w ? `Corrette di ${c.offset_w} W` : 'Nessuna modifica');
 
       $('real').textContent = W(s.real);
       $('real-sub').textContent = s.real == null ? '' : s.real >= 0 ? 'prelievo' : 'immissione';
       $('sent').textContent = W(s.sent);
-      $('sent-sub').textContent = active || hold ? 'alterata' : c.offset_w ? 'corretta' : 'uguale alla reale';
+      $('sent-sub').textContent = active || hold || s.small ? 'alterata' : c.offset_w ? 'corretta' : 'uguale alla reale';
       $('charge').textContent = s.charge == null ? '–' : W(Math.abs(s.charge));
       $('charge-sub').textContent = !battOk ? 'dato vecchio' : s.charge > 5 ? 'in carica' : s.charge < -5 ? 'in scarica' : 'ferma';
       $('soc').textContent = s.soc == null ? '–' : s.soc.toLocaleString('it-IT') + '%';
