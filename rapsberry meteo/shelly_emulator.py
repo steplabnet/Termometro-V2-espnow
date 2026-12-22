@@ -37,6 +37,7 @@ Port 1010 needs root or CAP_NET_BIND_SERVICE (see meteo-shelly-emu.service).
 
 import argparse
 import json
+import math
 import os
 import select
 import socket
@@ -74,6 +75,8 @@ TRIM_GAIN = 0.1
 TRIM_MAX = 200                    # W
 SMALL_HYST = 30                   # W, a discharge stops this far below min_discharge_w
 SMALL_SOC_MAX = 99                # %, from here min_discharge_w is not applied
+LAT, LON = 46.0186, 11.9931       # house, as in consigli.py: sunset and sunrise
+SUN_DOWN = -0.833                 # degrees: the sun's upper edge on the horizon
 
 # name -> (default, min, max); shelly_emu.php checks the same ranges
 PARAMS = {
@@ -84,6 +87,7 @@ PARAMS = {
     "max_grid_w": (3000, 500, 6000),  # W, the charge is cut back above this
     "offset_w": (0, -500, 500),       # W added to the real readings
     "min_discharge_w": (150, 0, 1000),  # W, no discharge for a smaller demand; 0 = off
+    "night_max_w": (200, 0, 2500),    # W, winter: discharge cap from sunset to sunrise; 0 = off
 }
 
 STATS_INTERVAL = 600              # seconds between summary lines in the journal
@@ -154,6 +158,21 @@ class Meter:
             raise ValueError(f"unexpected answer {reply}") from e
 
 
+def sun_elevation(ts, lat=LAT, lon=LON):
+    """Elevation of the sun in degrees at unix time ts (within ~0.5 degrees)."""
+    d = ts / 86400 - 10957.5              # days since J2000.0
+    g = math.radians((357.529 + 0.98560028 * d) % 360)
+    q = (280.459 + 0.98564736 * d) % 360
+    ecl = math.radians(q + 1.915 * math.sin(g) + 0.020 * math.sin(2 * g))
+    tilt = math.radians(23.439 - 0.00000036 * d)
+    ra = math.atan2(math.cos(tilt) * math.sin(ecl), math.cos(ecl))
+    dec = math.asin(math.sin(tilt) * math.sin(ecl))
+    hour = math.radians((280.46061837 + 360.98564736629 * d + lon) % 360) - ra
+    lat = math.radians(lat)
+    return math.degrees(math.asin(math.sin(lat) * math.sin(dec)
+                                  + math.cos(lat) * math.cos(dec) * math.cos(hour)))
+
+
 def load_json(path):
     try:
         with open(path, encoding="utf-8") as f:
@@ -201,6 +220,12 @@ class Control:
     except that an idle battery is let go at once when the reading itself
     reaches the threshold.
 
+    In winter, from sunset to sunrise, the discharge is capped at night_max_w
+    the same way the charge is held at charge_w: the battery is sent its
+    distance from that discharge. The distance is also kept within cap minus
+    the last measured discharge, so a load switching on between two
+    measurements cannot push it past the cap.
+
     With no fresh battery data, or while battery_bridge.py is charging it over
     Modbus, the readings go out unaltered.
     """
@@ -217,6 +242,8 @@ class Control:
         self.limited = False
         self.small = True             # house demand below min_discharge_w
         self.small_on = False         # ...and the reading hidden for it
+        self.night = False            # sun below the horizon
+        self.capped = False           # discharge held at night_max_w
         self.grid_log = deque(maxlen=40)
         self.note = ""
         self.real = self.sent = None
@@ -323,6 +350,8 @@ class Control:
         self.grid_log.append((now, grid))
         self.limited = False
         self.small_on = False
+        self.capped = False
+        self.night = sun_elevation(now) < SUN_DOWN
         if self.note == "blocco scarica":
             value = self.hold_reading(grid)
         elif self.note != "carica":
@@ -335,6 +364,9 @@ class Control:
                     and self.soc is not None and self.soc < SMALL_SOC_MAX):
                 value = self.hold_reading(grid)
                 self.small_on = True
+            elif (self.cfg["mode"] == "inverno" and self.note == "letture reali"
+                    and self.night and self.cfg["night_max_w"]):
+                value = self.night_reading(grid, value)
         else:
             if self.rest is None:
                 self.rest = grid - (self.charge or 0)
@@ -348,6 +380,18 @@ class Control:
             if over > value:
                 value, self.limited = over, True
         self.real, self.sent, self.sent_ts = grid, value, int(now)
+        return value
+
+    def night_reading(self, grid, value):
+        """`value`, cut so the battery discharges at most night_max_w."""
+        cap = self.cfg["night_max_w"]
+        charge = self.charge or 0
+        if self.rest is None:
+            self.rest = grid - charge
+        limit = min(grid - self.rest + cap, charge + cap)
+        if limit < value:
+            self.capped = True
+            return limit
         return value
 
     def hold_reading(self, grid):
@@ -369,7 +413,8 @@ class Control:
         self.next_state = now + STATE_INTERVAL
         state = {"ts": int(now), "mode": self.cfg["mode"], "note": self.note,
                  "charging": self.charging, "holding": self.holding,
-                 "small": self.small_on,
+                 "small": self.small_on, "night": self.night,
+                 "capped": self.capped,
                  "since": self.since,
                  "limited": self.limited, "soc": self.soc, "charge": self.charge,
                  "battery_ts": int(self.battery_ts), "real": self.real,
