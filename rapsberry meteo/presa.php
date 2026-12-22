@@ -394,7 +394,7 @@ if (isset($_GET['data'])) {
     <p class="info" id="pr-msg" role="status"></p>
     <p class="note">Quando avvii l&#39;elettrodomestico la presa si spegne dopo 10 secondi: il ciclo resta prenotato. Parte quando il sole dà almeno 1 kW
       più di quanto consuma la casa, per 5 minuti, con la batteria almeno al 25%; se no alle 11:00, quelle del giorno dopo se prenoti la sera.
-      Da lì la presa resta accesa: dopo 4 ore un nuovo avvio si prenota di nuovo. Due cicli partono da soli ad almeno 30 minuti l&#39;uno dall&#39;altro.</p>
+      Da lì la presa resta accesa: dopo 4 ore un nuovo avvio si prenota di nuovo. &quot;Annulla prenotazione&quot; riaccende la presa, pronta per un nuovo avvio. Due cicli partono da soli ad almeno 30 minuti l&#39;uno dall&#39;altro, e mai mentre l&#39;altra presa assorbe più di 100 W (sta scaldando l&#39;acqua).</p>
   </div>
 
   <div class="panel">
@@ -604,6 +604,7 @@ if (isset($_GET['data'])) {
       else if (!s.attiva) t = 'Prenotazione spenta: l\'elettrodomestico parte appena lo avvii.';
       else if (s.stato === 'prenotata') {
         t = s.avvio ? 'Avvio in corso…' : `Prenotato ${giorno(s.da, s.now)} alle ${hm(s.da)}. Parte con il sole o al più tardi ${giorno(s.partenza || s.entro, s.now)} alle ${hm(s.partenza || s.entro)}.`;
+        if (s.aspetta && !s.avvio) t += ` Adesso aspetta: ${s.aspetta} sta scaldando l'acqua.`;
         sole = s.avanzo == null ? 'Dati del sole non disponibili.' : `Adesso il sole dà ${watt(Math.max(0, s.avanzo))} oltre i consumi della casa` +
           (s.soc == null ? '.' : `, batteria al ${num(s.soc, 0)}%.`) + (s.sopraDa ? ` Condizioni buone da ${dur((s.now - s.sopraDa) / 60)}.` : '');
         b.push('forza', 'annulla');
@@ -635,7 +636,7 @@ if (isset($_GET['data'])) {
       }
     }
     document.querySelectorAll('#pr-btns button').forEach(x => x.addEventListener('click', () => {
-      if (x.dataset.pr === 'annulla' && !confirm('Annullare la prenotazione? La presa resta spenta.')) return;
+      if (x.dataset.pr === 'annulla' && !confirm('Annullare la prenotazione? La presa si riaccende: il prossimo avvio prenota un nuovo ciclo. Se l\'elettrodomestico riprende da solo il programma, si prenota subito di nuovo.')) return;
       prenota(x.dataset.pr);
     }));
     $('pr-on').addEventListener('change', e => prenota(e.target.checked ? 'attiva' : 'disattiva'));

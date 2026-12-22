@@ -18,7 +18,9 @@ When those conditions of sun and battery already hold at the start, the plug is
 not switched off at all: the cycle simply runs. From then on ("attiva") nothing
 is switched off; DURATA after the start the cycle
 counts as over and a new rise books again. Two automatic starts are DISTACCO
-apart, so two heaters never start together.
+apart, so two heaters never start together, and none starts by itself while
+another plug draws more than CARICO_W (its appliance is heating water): it
+waits until that plug has stayed below for CARICO_FINE.
 
 If the Pi is down nothing is booked and the appliances simply run. The state
 is kept on the SD card (STATO, written only when it changes), so a reboot keeps
@@ -47,6 +49,7 @@ PRESE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prese.json")
 STATO = os.environ.get("PRENOTA_STATO", "/home/admin/Desktop/meteo/prenota.json")
 RAM = os.environ.get("PRENOTA_RAM", "/dev/shm/prenota.json")
 COMANDI = os.environ.get("PRENOTA_CMD", "/var/www/html/prenota_cmd.json")
+CICLI_DB = os.environ.get("CONSIGLI_DB", "/home/admin/Desktop/meteo/consigli.db")   # presa_profilo.py's uses
 ENERGY_LATEST = "/dev/shm/energy_latest.json"
 BATTERY_LATEST = "/dev/shm/battery_latest.json"
 
@@ -70,6 +73,8 @@ PV_ZERO = 10.0          # W; below this the panels are off
 RIPROVA = 5             # s between two Switch.Set while the plug has not obeyed
 TAGLIO_MAX = 30         # s to obey a cut; then it is taken as switched on by hand
 AVVIO_MAX = 20          # s to obey a start before trying again
+CARICO_W = 100.0        # W; another plug above this is heating: a booked cycle waits
+CARICO_FINE = 120       # s below CARICO_W that end its heating (dips inside it are shorter)
 CMD_MAX_ETA = 120       # s; an older request from the page is ignored
 GIRO = 1.0
 FASE_OGNI = 10          # s between two looks at the phase
@@ -128,7 +133,7 @@ def lettura(path, adesso):
     return r if adesso - t <= LETTURA_MAX_ETA else {}
 
 
-def riscaldamenti(pezzi):
+def riscaldamenti(pezzi, minimo=CALDO_MIN):
     """[(start, end)] of the heatings in a use's pieces (ts, end, W)."""
     out = []
     for a, b, w in pezzi:
@@ -138,16 +143,37 @@ def riscaldamenti(pezzi):
             out[-1][1] = b
         else:
             out.append([a, b])
-    return [(a, b) for a, b in out if b - a >= CALDO_MIN]
+    return [(a, b) for a, b in out if b - a >= minimo]
 
 
-def fase_lavastoviglie(righe, adesso, tagli, partita=None):
+def riscaldamenti_curva(v):
+    """How many heatings in a recorded use (mean W of each minute)."""
+    return len(riscaldamenti([(60 * i, 60 * (i + 1), w) for i, w in enumerate(v)]))
+
+
+def attesi(path=None):
+    """Heatings of the dishwasher's last uses (median of up to 3), or None."""
+    try:
+        con = sqlite3.connect(f"file:{path or CICLI_DB}?mode=ro", uri=True, timeout=5)
+        try:
+            v = [riscaldamenti_curva(json.loads(c)) for (c,) in con.execute(
+                "SELECT curva FROM cicli WHERE apparecchio = 'Lavastoviglie' AND NOT interrotto "
+                "ORDER BY da DESC LIMIT 3")]
+        finally:
+            con.close()
+    except (sqlite3.Error, ValueError, TypeError):
+        return None
+    v = sorted(n for n in v if n)
+    return v[len(v) // 2] if v else None
+
+
+def fase_lavastoviglie(righe, adesso, tagli, partita=None, n=None):
     """Phase of the cycle now, from the plug log rows, or None.
 
-    Two heatings mark it: before the first the prewash, the first heats the
-    wash, between them the wash and the cold rinses, the second heats the
-    last rinse, then the drying. Programmes without prewash or with more
-    heatings shift the names a little."""
+    The heatings mark it (above CALDO_W; a dip shorter than CALDO_BUCO does
+    not end one). n: how many a whole use has had (attesi()): the last of
+    them heats the final rinse and the drying follows. Without it only the
+    first is named, the wash."""
     finiti, corso, _ = presa_profilo.cerca(righe, adesso, tagli)
     if corso is None:
         if partita is None:
@@ -156,10 +182,18 @@ def fase_lavastoviglie(righe, adesso, tagli, partita=None):
             return "Finito"
         return "Ferma" if adesso - partita > 300 else "Sta partendo"
     r = riscaldamenti(corso["pezzi"])
-    caldo = bool(r) and adesso - r[-1][1] <= CALDO_BUCO and corso["pezzi"][-1][2] >= CALDO_W
-    if caldo:
-        return "Lavaggio caldo" if len(r) == 1 else "Risciacquo caldo"
-    return ["Prelavaggio", "Lavaggio e risciacqui", "Asciugatura"][min(len(r), 2)]
+    tutti = riscaldamenti(corso["pezzi"], 0)
+    # Heating now (counted at once), or in a short dip of a heating.
+    ora = tutti and adesso - tutti[-1][1] <= CALDO_BUCO and (
+        corso["pezzi"][-1][2] >= CALDO_W or tutti[-1][1] - tutti[-1][0] >= CALDO_MIN)
+    k = len(r) + (1 if ora and tutti[-1][1] - tutti[-1][0] < CALDO_MIN else 0)
+    if ora:
+        if n and k >= n and n > 1:
+            return "Risciacquo caldo"
+        return "Lavaggio caldo" if k == 1 else "Riscalda l'acqua"
+    if k == 0:
+        return "Prelavaggio"
+    return "Asciugatura" if n and k >= n else "Lavaggio e risciacqui"
 
 
 def adesso_casa(adesso):
@@ -188,7 +222,9 @@ class Presa:
         self.avvio = None       # (when, why) a start was asked, until the plug is on
         self.inviato = 0.0      # last Switch.Set sent
         self.forza = False
+        self.riarma = None      # cancelled: when the plug was asked on again, armed at once
         self.tagli = []         # cut times, for presa_profilo.py
+        self.carico = None      # last time it drew more than CARICO_W
 
 
 class Prenota:
@@ -269,7 +305,12 @@ class Prenota:
             if cmd == "forza" and st == "prenotata":
                 self.prese[k].forza = True
             elif cmd == "annulla" and st == "prenotata":
-                self.passa(k, "libera", adesso)     # the plug stays off
+                # The plug goes on again, ready: the next start books anew. An
+                # appliance that resumes by itself is booked again at once.
+                self.passa(k, "libera", adesso)
+                p = self.prese[k]
+                p.riarma, p.inviato = adesso, 0.0
+                self.comanda(p, True, adesso)
             elif cmd == "fine" and st == "attiva":
                 self.passa(k, "libera", adesso)
 
@@ -278,7 +319,7 @@ class Prenota:
         p = self.prese[k]
         prima = self.stato[k].get("stato")
         self.stato[k] = {"stato": stato, **campi}
-        p.salita = p.avvio = None
+        p.salita = p.avvio = p.riarma = None
         p.armata = p.forza = False
         if stato != "prenotata":
             p.taglio = None
@@ -299,6 +340,9 @@ class Prenota:
                 self.sopra_da = None
             elif self.sopra_da is None:
                 self.sopra_da = adesso
+            for p in self.prese.values():
+                if p.online and p.output and p.power is not None and p.power > CARICO_W:
+                    p.carico = adesso
             # The first booked starts first.
             for k in sorted(self.prese, key=lambda k: self.stato[k].get("da") or 0):
                 st = self.stato[k]["stato"]
@@ -311,6 +355,15 @@ class Prenota:
     def g_libera(self, k, p, adesso):
         if self.stato[k].get("stato") != "libera":
             self.passa(k, "libera", adesso)
+        if p.riarma is not None:
+            if p.output is True:
+                p.riarma, p.armata = None, True     # whatever it draws now is a start
+            elif adesso - p.riarma < AVVIO_MAX:
+                self.comanda(p, True, adesso)
+                return
+            else:
+                p.riarma = None
+                log(f"[{k}] did not switch on again after the cancel")
         if not p.online or p.output is not True or p.power is None:
             p.armata, p.salita = False, None
             return
@@ -323,7 +376,7 @@ class Prenota:
             p.salita = adesso
             log(f"[{k}] start seen ({p.power:.1f} W): off in {ATTESA} s")
         if adesso - p.salita >= ATTESA:
-            if self.sole_ok(adesso):
+            if self.sole_ok(adesso) and not self.scalda(k, adesso):
                 # Nothing to wait for: no off and on again.
                 self.ultimo_avvio = int(adesso)
                 self.passa(k, "attiva", adesso, da=int(adesso), partita=int(p.salita), come="sole")
@@ -333,6 +386,11 @@ class Prenota:
             p.tagli = [t for t in p.tagli if adesso - t < 3 * 86400][-19:] + [int(adesso)]
             p.inviato = 0.0
             self.comanda(p, False, adesso)
+
+    def scalda(self, k, adesso):
+        """The name of another plug whose appliance is heating, or None."""
+        return next((p.nome for j, p in self.prese.items()
+                     if j != k and p.carico is not None and adesso - p.carico < CARICO_FINE), None)
 
     def sole_ok(self, adesso):
         return (self.sopra_da is not None and adesso - self.sopra_da >= AVANZO_PER
@@ -366,6 +424,8 @@ class Prenota:
         perche = None
         if p.forza:
             perche = "forzata"
+        elif self.scalda(k, adesso):
+            pass                        # wait for the other one to stop heating
         elif adesso >= entro and adesso - self.ultimo_avvio >= DISTACCO:
             perche = "ora"
         elif self.sole_ok(adesso):
@@ -384,6 +444,8 @@ class Prenota:
 
     def guarda_fasi(self, adesso, ram=presa_profilo.RAM):
         nomi = presa_profilo.leggi_config()[0]
+        if adesso - getattr(self, "attesi_ts", 0) >= 600:
+            self.attesi_ts, self.attesi = adesso, attesi()
         fasi = {}
         for k, p in self.prese.items():
             s = self.stato[k]
@@ -399,7 +461,7 @@ class Prenota:
                                     "ORDER BY ts, rowid", (int(adesso) - 6 * 3600,)).fetchall()
             finally:
                 con.close()
-            f = fase_lavastoviglie(righe, int(adesso), p.tagli, partita)
+            f = fase_lavastoviglie(righe, int(adesso), p.tagli, partita, self.attesi)
             if f:
                 fasi[k] = f
         with self.lock:
@@ -438,6 +500,7 @@ class Prenota:
                 v["attesa"] = self.ultimo_avvio + DISTACCO if adesso - self.ultimo_avvio < DISTACCO else None
                 v["avvio"] = p.avvio[1] if p.avvio else ("forzata" if p.forza else None)
                 v["partenza"] = partenze.get(k)
+                v["aspetta"] = self.scalda(k, adesso)
             prese[k] = v
         return {"ts": int(adesso), "avanzo": None if self.avanzo is None else round(self.avanzo),
                 "soc": self.soc, "battMin": BATT_MIN,
