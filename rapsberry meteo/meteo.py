@@ -243,6 +243,19 @@ class RtlOutdoorWeather:
             age,
         )
 
+    def station_info(self, sid):
+        """{'model', 'first_seen', 'last_seen', 'count'} of a station, None if never heard."""
+        found = self._devices().get(("station", int(sid)))
+        if found is None:
+            return None
+        dev = found[0]
+        return {
+            "model": dev.get("ident", {}).get("model"),
+            "first_seen": dev.get("first_seen", 0),
+            "last_seen": dev.get("last_seen", 0),
+            "count": dev.get("count", 0),
+        }
+
     def get_sensor_data(self, sid):
         dev, age = self._get("sensor", sid)
         r = dev["readings"]
@@ -708,6 +721,59 @@ def apply_manual_roles(roles):
     return manual
 
 
+def follow_reset_station(ow, roles, manual):
+    """Keep a hand-picked station when it comes back with a new id.
+
+    A WHx080 picks a new random id at every reset or battery change (on
+    2026-12-22 id 42 went quiet at 12:06:36 and came back as 143 17 s later),
+    and the manual lock kept the dead id for 10 h. So: when the hand-picked id
+    has been silent for ONLINE_THRESHOLD and a station of the same model was
+    first heard only after that silence began and is transmitting now, the new
+    id takes the role and is written back to the manual file (the role stays
+    "Manuale" on sensori.php). A neighbour's station heard all along never
+    qualifies. Returns the (possibly updated) manual map.
+    """
+    old = manual.get("main")
+    if old is None or not hasattr(ow, "station_info"):
+        return manual
+    info = ow.station_info(old)
+    now = time()
+    if info is None or now - info["last_seen"] < ONLINE_THRESHOLD:
+        return manual  # still alive, or not known since the receiver started
+    best = None
+    for sid in ow.get_station_identifiers():
+        if sid == old:
+            continue
+        c = ow.station_info(sid)
+        if (c and c["model"] == info["model"] and c["first_seen"] > info["last_seen"]
+                and now - c["last_seen"] < ONLINE_THRESHOLD and c["count"] >= 2
+                and (best is None or c["last_seen"] > best[1]["last_seen"])):
+            best = (sid, c)
+    if best is None:
+        return manual
+    new = best[0]
+    try:
+        with open(MANUAL_ROLES_PATH) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = {}
+    data["main"] = {
+        "id": new,
+        "set_at": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "followed_from": old,
+    }
+    tmp = MANUAL_ROLES_PATH + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=4)
+        f.write("\n")
+    os.chmod(tmp, 0o666)  # sensori.php (www-data) rewrites it later
+    os.replace(tmp, MANUAL_ROLES_PATH)
+    print(f"Manual station {old} silent, {info['model']} came back as {new}: following it")
+    log_write(f"manual station {old} -> {new} (new id after reset)")
+    update_role_if_changed(roles, "main", new)
+    return {**manual, "main": new}
+
+
 def update_role_if_changed(roles, role, sid):
     """If a role's id changed, update the in-memory map and rewrite the file."""
     if roles.get(role) != sid:
@@ -1013,6 +1079,10 @@ def read_weather(ow, roles):
     except Exception as e:
         print("Manual roles error:", e)
         manual = {}
+    try:
+        manual = follow_reset_station(ow, roles, manual)
+    except Exception as e:
+        print("Station follow error:", e)
 
     # 1. Try to read from the current known station
     try:

@@ -5,7 +5,10 @@
 // same filter meteo.py uses) and lets each role be fixed by hand. The choice is
 // written to sensor_roles_manual.json; meteo.py reads it within a few seconds
 // and keeps that id until it is changed here (no boot scan, no automatic
-// switch). "Automatico" removes the role from the file and meteo.py goes back
+// switch) -- except for the station: when the chosen id goes silent and a
+// station of the same model first heard after that is transmitting, it is the
+// same WHx080 back with a new random id, and meteo.py rewrites the file with it
+// (entry gets "followed_from"). "Automatico" removes the role from the file and meteo.py goes back
 // to picking it by itself. sensor_roles.json (written by meteo.py) says which
 // id is actually in use.
 const STATE_FILE  = '/run/rtl433/devices.json';
@@ -210,7 +213,9 @@ label.toggle { font-size: 14px; display: inline-flex; gap: 6px; align-items: cen
     <p class="help">Scegli un ID per fissare il ruolo: meteo.py lo usa entro pochi secondi e lo tiene finché non lo cambi qui,
     anche dopo un riavvio o se il sensore smette di trasmettere. Con <b>Automatico</b> il ruolo torna a essere scelto da meteo.py
     (all'avvio e quando l'ID in uso non si sente più). Il Sole è la stazione (temperatura, vento, pioggia); Ombra e Interno sono sensori
-    di sola temperatura e umidità. Dopo un cambio pile un sensore trasmette con un ID nuovo: compare in alto nella tabella.</p>
+    di sola temperatura e umidità. Dopo un cambio pile un sensore trasmette con un ID nuovo: compare in alto nella tabella.
+    Per il Sole c'è un'eccezione: se l'ID scelto tace da 20 minuti e compare una stazione dello stesso modello mai sentita prima,
+    è la stessa stazione ripartita con un ID nuovo, e meteo.py la segue da solo (il ruolo resta Manuale, con il nuovo ID).</p>
   </section>
 </main>
 <script>
@@ -263,7 +268,9 @@ function renderRoles() {
     });
     // A hand-picked id that is no longer in the receiver's list still has to show as selected.
     if (manual && !find(role.kind, manual.id)) opts.push(`<option value="${manual.id}" selected>ID ${manual.id} · non ricevuto</option>`);
-    const msg = msgs[role.key] || (pending ? ['warn', 'In applicazione: meteo.py usa ancora ID ' + inUse + '…'] : ['', '']);
+    const followed = manual && manual.followed_from != null
+      ? ['ok', 'ID ' + manual.followed_from + ' ha smesso di trasmettere ed è tornata come ID ' + manual.id + ': cambiato da solo il ' + clock(Date.parse(manual.set_at) / 1000)] : ['', ''];
+    const msg = msgs[role.key] || (pending ? ['warn', 'In applicazione: meteo.py usa ancora ID ' + inUse + '…'] : followed);
     return `<div class="card role">
       <h2>${esc(role.name)} <span class="badge ${manual ? 'manual' : ''}">${manual ? 'Manuale' : 'Automatico'}</span></h2>
       <div class="sub">${esc(role.sub)}</div>
