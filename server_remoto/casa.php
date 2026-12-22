@@ -1,9 +1,10 @@
 <?php
-// Casa: the entry page for the house controls (thermostat, fans and smart plug), linked
+// Casa: the entry page for the house controls (thermostat, fans, smart plugs and the
+// emulated meter the battery follows), linked
 // from the "Casa" card at the end of fulldata.php.
 //
-// Same password and signed cookie as crono.php, ventole.php and
-// presa.php (crono_secret.php), so one login opens them all. This page only links:
+// Same password and signed cookie as crono.php, ventole.php,
+// presa.php and meter.php (crono_secret.php), so one login opens them all. This page only links:
 // it reads and stores nothing.
 
 declare(strict_types=1);
@@ -53,12 +54,12 @@ header('Cache-Control: no-store');
   <style>
     :root {
       --bg: #f1f5f9; --card: #fff; --text: #1e293b; --muted: #64748b; --line: #e2e8f0;
-      --accent: #9333ea; --hot: #dc2626; --crono: #9333ea; --fan: #0284c7; --plug: #16a34a;
+      --accent: #9333ea; --hot: #dc2626; --crono: #9333ea; --fan: #0284c7; --plug: #16a34a; --meter: #d97706;
     }
     @media (prefers-color-scheme: dark) {
       :root {
         --bg: #0f172a; --card: #1e293b; --text: #f1f5f9; --muted: #94a3b8; --line: #334155;
-        --accent: #a855f7; --hot: #f87171; --crono: #a855f7; --fan: #38bdf8; --plug: #4ade80;
+        --accent: #a855f7; --hot: #f87171; --crono: #a855f7; --fan: #38bdf8; --plug: #4ade80; --meter: #fbbf24;
       }
     }
     * { box-sizing: border-box; }
@@ -84,6 +85,7 @@ header('Cache-Control: no-store');
     .crono { --c: var(--crono); }
     .fan { --c: var(--fan); }
     .plug { --c: var(--plug); }
+    .meter { --c: var(--meter); }
 
     form { max-width: 360px; margin: 12vh auto 0; background: var(--card); border-radius: 18px; padding: 24px; box-shadow: 0 1px 3px rgba(0, 0, 0, .08); }
     form h1 { font-size: 1.15rem; margin: 0 0 16px; }
@@ -132,6 +134,13 @@ header('Cache-Control: no-store');
           </svg>
           <b>Prese</b>
           <span>Prese Shelly: consumo, energia al giorno, accensione e spegnimento.</span>
+        </a>
+        <a class="tile meter" href="meter.php">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4.9 19a9 9 0 1 1 14.2 0zM12 14l4-5" />
+          </svg>
+          <b>Meter</b>
+          <span>Shelly simulato della batteria: modo estate/inverno, soglie, consumo minimo.</span>
         </a>
       </div>
       <p class="note">I comandi passano dal Raspberry di casa: se non è in linea le pagine lo segnalano.</p>
