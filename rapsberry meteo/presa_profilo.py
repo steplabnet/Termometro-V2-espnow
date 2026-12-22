@@ -11,6 +11,9 @@ The page (presa.php) says which appliance is on each plug, and which uses to
 leave out, in presa_profilo.json; what it shows comes from presa_profilo_<key>.json
 in RAM. A use keeps the name it was recorded with, so a plug can be moved from
 one appliance to the next and every profile stays.
+
+prenota.py switches a plug off a few seconds after a start, to book the cycle:
+those seconds are not a use, so its cut times (in RAM) are read here.
 """
 
 import json
@@ -20,6 +23,7 @@ import sqlite3
 PRESE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prese.json")
 RAM = os.environ.get("PRESA_RAM", "/dev/shm")       # logs in, states out
 CONFIG = os.environ.get("PRESA_CONFIG", "/var/www/html/presa_profilo.json")
+PRENOTA = os.environ.get("PRENOTA_RAM", "/dev/shm/prenota.json")
 
 ACCESO_W = 5.0          # W; standby stays below
 QUIETE = 15 * 60        # seconds below ACCESO_W that end a use (soaks are shorter)
@@ -33,10 +37,11 @@ MEDIA_SU = 10           # last uses in the average
 PASSO = 15              # minutes in a step of the profile, as in consigli.py
 
 
-def cerca(righe, adesso):
+def cerca(righe, adesso, tagli=()):
     """(finished uses, running use or None, ts from which to look next time).
 
-    righe: (ts, output, online, power, energy) in time order."""
+    righe: (ts, output, online, power, energy) in time order; tagli: when
+    prenota.py switched the plug off to book a cycle."""
     finiti, da_qui = [], None
     c = None                # the use being followed
     fermo = False           # the plug was seen idle just before
@@ -56,6 +61,8 @@ def cerca(righe, adesso):
         else:
             power = 0.0 if output == 0 else power
             nota = (fine, output, power, energy)
+            if c is not None and output == 0 and any(-5 <= ts - t <= 60 for t in tagli):
+                c = None        # booked, not used: the cycle runs later, from its start
         if power >= ACCESO_W:
             if c is None and fermo:
                 c = {"da": ts, "e0": e_ferma, "pezzi": [], "a": ts, "interrotto": False}
@@ -184,7 +191,12 @@ class Profili:
                                     "ORDER BY ts, rowid", (self.da.get(presa) or adesso - INDIETRO,)).fetchall()
             finally:
                 src.close()
-        finiti, corso, da = cerca(righe, adesso)
+        try:
+            with open(PRENOTA, encoding="utf-8") as f:
+                tagli = json.load(f)["prese"][presa]["tagli"]
+        except (OSError, ValueError, KeyError, TypeError):
+            tagli = []
+        finiti, corso, da = cerca(righe, adesso, tagli)
         nuovi = 0
         for c in finiti:
             v = curva(c)

@@ -14,10 +14,11 @@ them, over the same public broker crono_remote.py uses:
 The smart plugs (local presa.php, remote presa.php) use the same scheme; "presa"
 is the key of one of them in prese.json (the first when missing):
 
-  casa/presa/req        {"id", "ts", "presa", "what": "live" | "data" | "profilo", "hours"}
-  casa/presa/resp/<id>  what presa.php?live=1, ?data=1&hours=N or ?profilo=1 answers
+  casa/presa/req        {"id", "ts", "presa", "what": "live" | "data" | "profilo" | "prenote", "hours"}
+  casa/presa/resp/<id>  what presa.php?live=1, ?data=1&hours=N, ?profilo=1 or ?prenote=1 answers
   casa/presa/cmd        {"id", "ts", "presa", "act": "on" | "off", "min"}, or
-                        {"presa", "act": "apparecchio" | "scarta" | "riprendi", "nome" | "uso"}
+                        {"presa", "act": "apparecchio" | "scarta" | "riprendi", "nome" | "uso"}, or
+                        {"presa", "act": "forza" | "annulla" | "fine" | "attiva" | "disattiva"} (prenota.py)
   casa/presa/ack/<id>   {"ok", "msg", "live"}
 
 It has its own thread, so a plug that does not answer never delays the fans.
@@ -333,6 +334,14 @@ def plug_params(msg, **params):
 def plug_command(cmd):
     """Replay one remote plug command as the local page's button POST."""
     act = str(cmd.get("act"))
+    if act in ("forza", "annulla", "fine", "attiva", "disattiva"):
+        try:
+            res = requests.post(PLUG_PAGE, params=plug_params(cmd, setprenota=1), data={"act": act}, timeout=12).json()
+        except Exception as e:
+            return {"ok": False, "msg": f"Errore sul Pi: {e}"}
+        out = {"ok": False, "msg": str(res["error"])} if res.get("error") else {"ok": True, "msg": "Fatto", "prenota": res.get("prenota")}
+        log(f"[presa] {cmd['id']} {cmd.get('presa')} {act} -> {'ok' if out['ok'] else 'FAIL'}: {out['msg']}")
+        return out
     profile = act in ("apparecchio", "scarta", "riprendi")
     form = ({"act": act, "nome": str(cmd.get("nome", "")), "id": str(cmd.get("uso", 0))} if profile
             else {"act": act, "min": str(cmd.get("min", 0))})
@@ -359,6 +368,8 @@ def plug_answer(req):
         params = {"data": 1, "hours": str(req.get("hours", 24))}
     elif req.get("what") == "profilo":
         params = {"profilo": 1}
+    elif req.get("what") == "prenote":
+        params = {"prenote": 1}
     else:
         params = {"live": 1}
     try:

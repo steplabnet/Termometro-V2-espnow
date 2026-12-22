@@ -1,0 +1,431 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Booked cycles on the smart plugs (prese.json): service meteo-prenota.
+
+A plug in "libera" watches its appliance. When the power rises above SALITA_W
+(the cycle was started) it switches the plug off ATTESA seconds later: the cycle
+is now booked ("prenotata"). The plug is switched on again, and the appliance
+picks up its programme, when
+
+  - the sun gives AVANZO_W more than the house uses, for AVANZO_PER seconds,
+    and the battery holds at least BATT_MIN;
+  - or at ORA_LIMITE (11:00) local time, the next one after the booking, so a
+    cycle booked in the evening runs the next morning;
+  - or when the page asks for it ("Avvia adesso"), or the plug is switched on
+    by hand.
+
+When those conditions of sun and battery already hold at the start, the plug is
+not switched off at all: the cycle simply runs. From then on ("attiva") nothing
+is switched off; DURATA after the start the cycle
+counts as over and a new rise books again. Two automatic starts are DISTACCO
+apart, so two heaters never start together.
+
+If the Pi is down nothing is booked and the appliances simply run. The state
+is kept on the SD card (STATO, written only when it changes), so a reboot keeps
+the bookings. The pages read RAM (what is shown, rewritten every few seconds)
+and write COMANDI (presa.php?setprenota). presa_profilo.py reads the cut times
+from RAM, so the few seconds before a booking are not taken for a use.
+
+  python3 prenota.py           the service
+"""
+
+import json
+import os
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+PRESE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prese.json")
+STATO = os.environ.get("PRENOTA_STATO", "/home/admin/Desktop/meteo/prenota.json")
+RAM = os.environ.get("PRENOTA_RAM", "/dev/shm/prenota.json")
+COMANDI = os.environ.get("PRENOTA_CMD", "/var/www/html/prenota_cmd.json")
+ENERGY_LATEST = "/dev/shm/energy_latest.json"
+BATTERY_LATEST = "/dev/shm/battery_latest.json"
+
+MQTT_HOST = "stazionemeteo.local"       # local broker, as mqtt_receiver.py
+MQTT_PORT = 1883
+MQTT_USER = "stzionemeteo"
+MQTT_PASSWORD = "78f25d_78"
+
+TZ = ZoneInfo("Europe/Rome")
+SALITA_W = 5.0          # W; a cycle starts above (as ACCESO_W in presa_profilo.py)
+ATTESA = 10             # s from the rise to the cut
+AVANZO_W = 1000.0       # W of sun over what the house uses...
+AVANZO_PER = 300        # ...for this many seconds in a row
+BATT_MIN = 25.0         # % of battery needed too
+ORA_LIMITE = 11         # local hour at which a booked cycle starts anyway
+DURATA = 4 * 3600       # s after the start: the cycle is over
+DISTACCO = 30 * 60      # s between two automatic starts
+RITARDO_MAX = 8 * 3600  # a start missed by more (Pi down) moves to the next day
+LETTURA_MAX_ETA = 60    # s; older energy readings are not "now"
+PV_ZERO = 10.0          # W; below this the panels are off
+RIPROVA = 5             # s between two Switch.Set while the plug has not obeyed
+TAGLIO_MAX = 30         # s to obey a cut; then it is taken as switched on by hand
+AVVIO_MAX = 20          # s to obey a start before trying again
+CMD_MAX_ETA = 120       # s; an older request from the page is ignored
+GIRO = 1.0
+SCRIVI_OGNI = 5         # s between two RAM writes when nothing changes
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def prossimo_limite(ts):
+    """The first ORA_LIMITE:00 local after ts."""
+    d = datetime.fromtimestamp(ts, TZ)
+    t = d.replace(hour=ORA_LIMITE, minute=0, second=0, microsecond=0)
+    if t <= d:
+        t = (t + timedelta(days=1)).replace(hour=ORA_LIMITE)
+    return int(t.timestamp())
+
+
+def leggi_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            v = json.load(f)
+        return v if isinstance(v, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def scrivi_json(path, v, disco=False):
+    """Atomic write; disco: also down to the SD card, so a power cut right after
+    does not lose a booking."""
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(v, f, ensure_ascii=False, separators=(",", ":"))
+        if disco:
+            f.flush()
+            os.fsync(f.fileno())
+    os.replace(tmp, path)
+    if disco:
+        d = os.open(os.path.dirname(path) or ".", os.O_RDONLY)
+        try:
+            os.fsync(d)
+        finally:
+            os.close(d)
+
+
+def lettura(path, adesso):
+    r = leggi_json(path)
+    try:
+        t = datetime.strptime(r["timestamp"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    except (KeyError, TypeError, ValueError):
+        return {}
+    return r if adesso - t <= LETTURA_MAX_ETA else {}
+
+
+def adesso_casa(adesso):
+    """(W of sun over what the house uses, battery %), each None when not known.
+    The battery charging is not "use": that is where the surplus goes now."""
+    e, b = lettura(ENERGY_LATEST, adesso), lettura(BATTERY_LATEST, adesso)
+    pv, rete, soc = e.get("pv_power"), e.get("grid_power"), b.get("soc")
+    soc = float(soc) if isinstance(soc, (int, float)) else None
+    if not isinstance(pv, (int, float)) or not isinstance(rete, (int, float)):
+        return None, soc
+    pv = 0.0 if pv < PV_ZERO else float(pv)
+    ac = b.get("ac_power")
+    ac = float(ac) if isinstance(ac, (int, float)) else 0.0     # > 0: the battery is giving
+    return pv - max(0.0, pv + rete + ac), soc
+
+
+class Presa:
+    """What the plug says (MQTT) plus what this service is doing with it."""
+
+    def __init__(self, key, p):
+        self.key, self.nome, self.topic = key, str(p.get("nome", key)), str(p["topic"])
+        self.output = self.power = self.online = None
+        self.armata = False     # seen below SALITA_W while on: a rise is a start
+        self.salita = None      # when the rise was seen
+        self.taglio = None      # when the cut was asked, until the plug is off
+        self.avvio = None       # (when, why) a start was asked, until the plug is on
+        self.inviato = 0.0      # last Switch.Set sent
+        self.forza = False
+        self.tagli = []         # cut times, for presa_profilo.py
+
+
+class Prenota:
+    def __init__(self, prese, send, stato=None):
+        """prese: {key: prese.json entry}; send(presa, on): publish a Switch.Set."""
+        self.prese = {k: Presa(k, p) for k, p in prese.items()}
+        self.send = send
+        s = stato if stato is not None else leggi_json(STATO)
+        self.stato = {k: dict(s.get("prese", {}).get(k) or {"stato": "libera"}) for k in self.prese}
+        self.ultimo_avvio = int(s.get("ultimoAvvio") or 0)
+        self.cmd_fatti = dict(s.get("cmdFatti") or {})
+        self.disattivate = set(s.get("disattivate") or [])
+        self.avanzo, self.soc, self.sopra_da = None, None, None
+        self.cmd_mtime = None
+        self.cambiato = False
+        self.lock = threading.Lock()
+
+    # ── what the plug says ──
+    def messaggio(self, presa, leaf, raw):
+        if leaf == "online":
+            s = raw.strip().lower()
+            if s in ("true", "false"):
+                presa.online = s == "true"
+                if not presa.online:
+                    presa.armata, presa.salita = False, None
+            return
+        try:
+            v = json.loads(raw)
+        except ValueError:
+            return
+        if not isinstance(v, dict):
+            return
+        if leaf == "status/switch:0":
+            sw = v
+        elif leaf == "events/rpc" and v.get("method") == "NotifyStatus":
+            sw = (v.get("params") or {}).get("switch:0")
+        elif leaf == "prenota/rpc" and isinstance(v.get("result"), dict):
+            sw = v["result"].get("switch:0")
+        else:
+            return
+        if not isinstance(sw, dict):
+            return
+        presa.online = True
+        if isinstance(sw.get("output"), bool):
+            presa.output = sw["output"]
+        if isinstance(sw.get("apower"), (int, float)):
+            presa.power = float(sw["apower"])
+
+    # ── the page ──
+    def comandi(self, adesso):
+        try:
+            m = os.stat(COMANDI).st_mtime
+        except OSError:
+            return
+        if m == self.cmd_mtime:
+            return
+        self.cmd_mtime = m
+        c = leggi_json(COMANDI)
+        for k in self.prese:
+            v = c.get(k) if isinstance(c.get(k), dict) else {}
+            off = v.get("attiva") is False
+            if off != (k in self.disattivate):
+                (self.disattivate.add if off else self.disattivate.discard)(k)
+                log(f"[{k}] prenotazione automatica {'disattivata' if off else 'attivata'}")
+                if off:
+                    self.passa(k, "libera", adesso)
+                self.cambiato = True
+            ts = v.get("cmdTs")
+            if not isinstance(ts, (int, float)) or ts <= self.cmd_fatti.get(k, 0):
+                continue
+            self.cmd_fatti[k] = ts
+            self.cambiato = True
+            if adesso - ts > CMD_MAX_ETA:
+                continue
+            cmd, st = v.get("cmd"), self.stato[k]["stato"]
+            log(f"[{k}] dalla pagina: {cmd} ({st})")
+            if cmd == "forza" and st == "prenotata":
+                self.prese[k].forza = True
+            elif cmd == "annulla" and st == "prenotata":
+                self.passa(k, "libera", adesso)     # the plug stays off
+            elif cmd == "fine" and st == "attiva":
+                self.passa(k, "libera", adesso)
+
+    # ── the machine ──
+    def passa(self, k, stato, adesso, **campi):
+        p = self.prese[k]
+        prima = self.stato[k].get("stato")
+        self.stato[k] = {"stato": stato, **campi}
+        p.salita = p.avvio = None
+        p.armata = p.forza = False
+        if stato != "prenotata":
+            p.taglio = None
+        self.cambiato = True
+        log(f"[{k}] {prima} -> {stato} {campi}")
+
+    def comanda(self, p, on, adesso):
+        if adesso - p.inviato >= RIPROVA:
+            p.inviato = adesso
+            self.send(p, on)
+
+    def giro(self, adesso):
+        with self.lock:
+            self.comandi(adesso)
+            a, self.soc = adesso_casa(adesso)
+            self.avanzo = a
+            if a is None or a < AVANZO_W or self.soc is None or self.soc < BATT_MIN:
+                self.sopra_da = None
+            elif self.sopra_da is None:
+                self.sopra_da = adesso
+            # The first booked starts first.
+            for k in sorted(self.prese, key=lambda k: self.stato[k].get("da") or 0):
+                st = self.stato[k]["stato"]
+                if k in self.disattivate:
+                    if st != "libera":
+                        self.passa(k, "libera", adesso)
+                    continue
+                getattr(self, "g_" + st, self.g_libera)(k, self.prese[k], adesso)
+
+    def g_libera(self, k, p, adesso):
+        if self.stato[k].get("stato") != "libera":
+            self.passa(k, "libera", adesso)
+        if not p.online or p.output is not True or p.power is None:
+            p.armata, p.salita = False, None
+            return
+        if p.salita is None:
+            if p.power < SALITA_W:
+                p.armata = True
+                return
+            if not p.armata:
+                return
+            p.salita = adesso
+            log(f"[{k}] start seen ({p.power:.1f} W): off in {ATTESA} s")
+        if adesso - p.salita >= ATTESA:
+            if self.sole_ok(adesso):
+                # Nothing to wait for: no off and on again.
+                self.ultimo_avvio = int(adesso)
+                self.passa(k, "attiva", adesso, da=int(adesso), partita=int(p.salita), come="sole")
+                return
+            self.passa(k, "prenotata", adesso, da=int(adesso), entro=prossimo_limite(adesso))
+            p.taglio = adesso
+            p.tagli = [t for t in p.tagli if adesso - t < 3 * 86400][-19:] + [int(adesso)]
+            p.inviato = 0.0
+            self.comanda(p, False, adesso)
+
+    def sole_ok(self, adesso):
+        return (self.sopra_da is not None and adesso - self.sopra_da >= AVANZO_PER
+                and adesso - self.ultimo_avvio >= DISTACCO)
+
+    def g_prenotata(self, k, p, adesso):
+        s = self.stato[k]
+        if p.output is True:
+            if p.taglio is not None and adesso - p.taglio < TAGLIO_MAX:
+                self.comanda(p, False, adesso)
+                return
+            perche = p.avvio[1] if p.avvio else "manuale"
+            self.passa(k, "attiva", adesso, da=s.get("da"), partita=int(adesso), come=perche)
+            if perche != "forzata" and perche != "manuale":
+                self.ultimo_avvio = int(adesso)
+            return
+        if p.output is False:
+            p.taglio = None
+        if p.avvio is not None:
+            if adesso - p.avvio[0] < AVVIO_MAX:
+                self.comanda(p, True, adesso)
+                return
+            p.avvio = None              # not obeyed: decide again
+        entro = int(s.get("entro") or prossimo_limite(s.get("da") or adesso))
+        if adesso - entro > RITARDO_MAX:
+            # The Pi was down at the time: start at the next one, in daylight.
+            s["entro"] = prossimo_limite(adesso)
+            self.cambiato = True
+            log(f"[{k}] start of {datetime.fromtimestamp(entro, TZ):%d/%m %H:%M} missed: moved on")
+            return
+        perche = None
+        if p.forza:
+            perche = "forzata"
+        elif adesso >= entro and adesso - self.ultimo_avvio >= DISTACCO:
+            perche = "ora"
+        elif self.sole_ok(adesso):
+            perche = "sole"
+        if perche and p.online:
+            if perche != "forzata":
+                self.ultimo_avvio = int(adesso)     # the next one waits even if this fails
+            p.avvio = (adesso, perche)
+            p.inviato = 0.0
+            log(f"[{k}] start: {perche} (surplus {self.avanzo} W, battery {self.soc} %)")
+            self.comanda(p, True, adesso)
+
+    def g_attiva(self, k, p, adesso):
+        if adesso - (self.stato[k].get("partita") or adesso) >= DURATA:
+            self.passa(k, "libera", adesso)
+
+    # ── out ──
+    def salvato(self):
+        return {"prese": self.stato, "ultimoAvvio": self.ultimo_avvio,
+                "cmdFatti": self.cmd_fatti, "disattivate": sorted(self.disattivate)}
+
+    def mostra(self, adesso):
+        prese = {}
+        for k, p in self.prese.items():
+            s = self.stato[k]
+            v = {"nome": p.nome, "attiva": k not in self.disattivate, "stato": s["stato"],
+                 "online": p.online, "output": p.output, "power": p.power, "armata": p.armata,
+                 "da": s.get("da"), "entro": s.get("entro"), "partita": s.get("partita"),
+                 "fine": s["partita"] + DURATA if s.get("partita") else None, "come": s.get("come"),
+                 "cmdTs": self.cmd_fatti.get(k), "tagli": p.tagli}
+            if s["stato"] == "prenotata":
+                v["attesa"] = self.ultimo_avvio + DISTACCO if adesso - self.ultimo_avvio < DISTACCO else None
+                v["avvio"] = p.avvio[1] if p.avvio else ("forzata" if p.forza else None)
+            prese[k] = v
+        return {"ts": int(adesso), "avanzo": None if self.avanzo is None else round(self.avanzo),
+                "soc": self.soc, "battMin": BATT_MIN,
+                "sopraDa": self.sopra_da and int(self.sopra_da), "soglia": AVANZO_W, "per": AVANZO_PER,
+                "ora": ORA_LIMITE, "durata": DURATA, "salita": SALITA_W, "attesa": ATTESA, "prese": prese}
+
+
+def main():
+    import paho.mqtt.client as mqtt
+
+    with open(PRESE, encoding="utf-8") as f:
+        prese = json.load(f)
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="prenota-pi")
+    client.username_pw_set(MQTT_USER, MQTT_PASSWORD)
+    n = [0]
+
+    def rpc(p, method, params=None):
+        n[0] += 1
+        client.publish(p.topic + "/rpc", json.dumps(
+            {"id": n[0], "src": p.topic + "/prenota", "method": method, "params": params or {}}))
+
+    def send(p, on):
+        log(f"[{p.key}] Switch.Set on={on}")
+        rpc(p, "Switch.Set", {"id": 0, "on": on})
+
+    pr = Prenota(prese, send)
+    per_topic = {p.topic: p for p in pr.prese.values()}
+
+    def on_connect(cl, u, f, rc, props):
+        log(f"[mqtt] connected: {rc}")
+        for p in pr.prese.values():
+            for leaf in ("online", "status/switch:0", "events/rpc", "prenota/rpc"):
+                cl.subscribe(f"{p.topic}/{leaf}")
+            rpc(p, "Shelly.GetStatus")
+
+    def on_message(cl, u, msg):
+        for t, p in per_topic.items():
+            if msg.topic.startswith(t + "/"):
+                with pr.lock:
+                    pr.messaggio(p, msg.topic[len(t) + 1:], msg.payload.decode("utf-8", "replace"))
+                return
+
+    client.on_connect = on_connect
+    client.on_message = on_message
+    client.on_disconnect = lambda cl, u, f, rc, p: log(f"[mqtt] disconnected: {rc}")
+    client.reconnect_delay_set(min_delay=2, max_delay=30)
+    client.connect_async(MQTT_HOST, MQTT_PORT, keepalive=60)
+    client.loop_start()
+
+    scrivi_json(STATO, pr.salvato(), disco=True)     # also shows at once that the SD can be written
+    scritto, chiesto = 0.0, time.time()
+    log(f"Booking on {', '.join(pr.prese)}; state {pr.stato}")
+    while True:
+        adesso = time.time()
+        try:
+            pr.giro(adesso)
+            if pr.cambiato:
+                scrivi_json(STATO, pr.salvato(), disco=True)
+            if pr.cambiato or adesso - scritto >= SCRIVI_OGNI:
+                scrivi_json(RAM, pr.mostra(adesso))
+                scritto = adesso
+            pr.cambiato = False
+            if adesso - chiesto >= 120 and client.is_connected():
+                chiesto = adesso        # power is notified on change only: a fresh look now and then
+                for p in pr.prese.values():
+                    rpc(p, "Shelly.GetStatus")
+        except Exception as e:          # keep going: the next round may succeed
+            log(f"[prenota] {type(e).__name__}: {e}")
+        time.sleep(GIRO)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        log("Stopped.")

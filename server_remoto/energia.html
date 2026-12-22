@@ -164,9 +164,16 @@ h2 { font-size: 16px; line-height: 24px; font-weight: 500; }
 .fl-nodo .v { fill: var(--testo); font-size: 15px; font-weight: 500; }
 .fl-nodo.via circle, .fl-nodo.via use { opacity: .45; }
 
-/* Pulsante verso la pagina degli elettrodomestici, sotto la scena */
-.vai-el { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; margin-top: 16px; padding: 0 20px; border-radius: 24px; background: var(--primary); color: var(--on-primary); font-weight: 500; text-decoration: none; }
-.vai-el:hover { background: color-mix(in srgb, var(--primary) 90%, var(--on-primary)); }
+/* Elettrodomestici sulle prese, sotto la scena: si vedono solo dopo l'accesso a presa.php */
+.el { display: grid; gap: 8px; margin-top: 16px; }
+.el a { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 16px 8px 12px; border-radius: 16px; background: color-mix(in srgb, var(--card) 55%, transparent); color: inherit; text-decoration: none; }
+.el a:hover { background: color-mix(in srgb, var(--card) 75%, transparent); }
+.el .nome { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.el b { font-weight: 500; }
+.el .sub { color: inherit; opacity: .8; font-size: 13px; line-height: 18px; }
+.el .chip { flex: none; padding: 2px 10px; border-radius: 8px; font-size: 12px; line-height: 20px; font-weight: 500; background: var(--sup-alta); color: var(--testo-2); }
+.el .chip.prenotata { background: var(--sole-bg); color: var(--sole); }
+.el .chip.attiva { background: var(--batt-bg); color: var(--batt); }
 
 /* Ripartizione */
 .riparto { display: flex; gap: 2px; height: 20px; border-radius: 6px; overflow: hidden; }
@@ -400,7 +407,7 @@ th:first-child { text-align: left; }
           </g>
         </svg>
       </div>
-      <a class="vai-el" href="elettrodomestici.html"><svg class="ico" aria-hidden="true"><use href="#i-lavatrice"/></svg>Quando usare gli elettrodomestici</a>
+      <div class="el" id="el" aria-label="Elettrodomestici" hidden></div>
     </div>
 
     <div class="card">
@@ -1026,6 +1033,37 @@ function vai() {
   if (s === 'batteria') caricaCarica();
   tutti.forEach(function (g) { g.misura(); });
 }
+/* Cicli prenotati sulle prese (prenota.py sul Raspberry), passando da presa.php:
+   serve il suo accesso, senza il quale il riquadro resta nascosto. */
+var elFermo = false, elOk = 0;
+function caricaPrese() {
+  if (elFermo || document.hidden) return;
+  fetch('presa.php?api=prenote', { cache: 'no-store', credentials: 'same-origin' }).then(function (r) {
+    if (r.status === 401) { elFermo = true; throw new Error('login'); }
+    return r.json();
+  }).then(function (d) {
+    if (!d || !d.prese) throw new Error('vuoto');
+    elOk = Date.now();
+    var box = $('el'); box.textContent = '';
+    Object.keys(d.prese).forEach(function (k) {
+      var p = d.prese[k], a = document.createElement('a'), testo, chip;
+      var giorno = function (ts) { return iso(ts) === iso(d.now) ? '' : 'domani '; };   /* the next 11:00: today or tomorrow */
+      if (!p.attiva) { chip = 'Senza prenotazione'; testo = 'Parte appena lo avvii'; }
+      else if (p.stato === 'prenotata') { chip = 'Prenotato'; testo = 'Parte col sole o ' + giorno(p.entro) + 'alle ' + ora(p.entro); }
+      else if (p.stato === 'attiva') { chip = 'In funzione'; testo = 'Dalle ' + ora(p.partita) + (manca(p.power) ? '' : ' · ' + fW(p.power)); }
+      else { chip = 'Pronto'; testo = p.online === false ? 'Presa non in linea' : p.output === false ? 'Presa spenta' : 'Avvialo: il ciclo si prenota da solo'; }
+      a.href = 'presa.php?p=' + encodeURIComponent(k);
+      a.innerHTML = '<svg class="ico" aria-hidden="true"><use href="#i-lavatrice"/></svg><span class="nome"><b></b><span class="sub"></span></span><span class="chip"></span>';
+      a.querySelector('b').textContent = p.nome;
+      a.querySelector('.sub').textContent = testo;
+      a.querySelector('.chip').textContent = chip;
+      a.querySelector('.chip').classList.add(p.attiva ? p.stato : 'spenta');
+      box.appendChild(a);
+    });
+    box.hidden = !box.children.length;
+  }).catch(function () { if (elFermo || Date.now() - elOk > 120000) $('el').hidden = true; });
+}
+setInterval(caricaPrese, 30000);
 var timer = null, lento = 0, inCorso = false;
 function ciclo() {
   clearTimeout(timer);
@@ -1050,9 +1088,9 @@ document.querySelector('.nav a[href="#adesso"]').addEventListener('click', funct
   if (Date.now() - cambiata > 500) location.href = 'index.php';
 });
 window.addEventListener('hashchange', vai);
-document.addEventListener('visibilitychange', function () { if (!document.hidden) ciclo(); });
+document.addEventListener('visibilitychange', function () { if (!document.hidden) { ciclo(); caricaPrese(); } });
 window.addEventListener('online', ciclo);
-impostazioni(); comandi(); vai(); disegna(); ciclo();
+impostazioni(); comandi(); vai(); disegna(); ciclo(); caricaPrese();
 })();
 </script>
 <script src="visite.js?v=2" defer></script>

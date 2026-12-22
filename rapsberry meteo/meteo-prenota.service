@@ -1,0 +1,23 @@
+# systemd unit for prenota.py (booked appliance cycles on the smart plugs).
+#
+#   sudo cp /var/www/html/meteo-prenota.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now meteo-prenota
+#   journalctl -u meteo-prenota -f
+
+[Unit]
+Description=Booked appliance cycles on the Shelly smart plugs
+After=network-online.target mosquitto.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=admin
+WorkingDirectory=/var/www/html
+ExecStart=/usr/bin/python3 /var/www/html/prenota.py
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

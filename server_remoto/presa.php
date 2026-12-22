@@ -115,7 +115,7 @@ $api = (string)($_GET['api'] ?? '');
 $key = (string)($_GET['p'] ?? '');
 if (!preg_match('/^[a-z0-9_-]{1,30}$/', $key)) $key = '';   // '' = the first one
 
-if (in_array($api, ['live', 'data', 'profilo'], true)) {
+if (in_array($api, ['live', 'data', 'profilo', 'prenote'], true)) {
   $hours = (int)($_GET['hours'] ?? 24);
   if (!in_array($hours, RANGES, true)) $hours = 24;
   try {
@@ -138,6 +138,8 @@ if ($api === 'cmd') {
     $msg = ['act' => $act, 'min' => $min];
   } elseif ($act === 'apparecchio') {      // the Pi checks the name
     $msg = ['act' => $act, 'nome' => mb_substr((string)($_POST['nome'] ?? ''), 0, 60)];
+  } elseif (in_array($act, ['forza', 'annulla', 'fine', 'attiva', 'disattiva'], true)) {   // booked cycle
+    $msg = ['act' => $act];
   } elseif ($act === 'scarta' || $act === 'riprendi') {
     $msg = ['act' => $act, 'uso' => substr((string)($_POST['id'] ?? ''), 0, 60)];
   } else {
@@ -221,6 +223,7 @@ header('Cache-Control: no-store');
     .btns .main { background: var(--btn); color: #fff; }
     .btns .stop { color: var(--bad); border-color: var(--bad); }
     .btns button:disabled { opacity: .5; cursor: default; }
+    .pr-stato { font-size: .95rem; line-height: 1.4; margin-bottom: .3rem; }
     .note { font-size: .75rem; color: var(--muted); margin-top: .9rem; }
     .warn { background: #fef2f2; color: #991b1b; border-radius: .5rem; padding: .6rem .8rem; font-size: .85rem; margin-bottom: 1rem; }
     .warn:empty { display: none; }
@@ -272,6 +275,21 @@ header('Cache-Control: no-store');
     </div>
     <p class="note">Con un tempo impostato è la presa stessa a spegnersi alla scadenza, anche se il Raspberry è fermo.
       I comandi passano dal Raspberry di casa: se non è in linea non hanno effetto.</p>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head"><h2>Ciclo prenotato</h2><label class="info"><input type="checkbox" id="pr-on" disabled> Prenota da sola</label></div>
+    <p class="pr-stato" id="pr-stato">—</p>
+    <p class="info" id="pr-sole"></p>
+    <div class="btns" id="pr-btns" style="margin-top:.75rem">
+      <button type="button" class="main" data-pr="forza" hidden>Avvia adesso</button>
+      <button type="button" class="stop" data-pr="annulla" hidden>Annulla prenotazione</button>
+      <button type="button" data-pr="fine" hidden>Ciclo finito</button>
+    </div>
+    <p class="info" id="pr-msg" role="status"></p>
+    <p class="note">Quando avvii l&#39;elettrodomestico la presa si spegne dopo 10 secondi: il ciclo resta prenotato. Parte quando il sole dà almeno 1 kW
+      più di quanto consuma la casa, per 5 minuti, con la batteria almeno al 25%; se no alle 11:00, quelle del giorno dopo se prenoti la sera.
+      Da lì la presa resta accesa: dopo 4 ore un nuovo avvio si prenota di nuovo. Due cicli partono da soli ad almeno 30 minuti l&#39;uno dall&#39;altro.</p>
   </div>
 
   <div class="panel">
@@ -370,6 +388,7 @@ header('Cache-Control: no-store');
       if (busy) return;   // a command started meanwhile: its answer is newer
       live = r;
       showLive();
+      showPrenota(r?.prenota || { errore: 'Raspberry non raggiungibile' });
     }
 
     // Shade the buckets where the plug was off or there is no data.
@@ -471,6 +490,60 @@ header('Cache-Control: no-store');
 
     // ── Profile of the appliance ──
     const dur = m => { m = Math.round(m); return m < 60 ? m + ' min' : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
+    // ── Booked cycle (prenota.py on the Pi) ──
+    const COME = { sole: 'partito col sole', ora: 'partito all\'ora fissata', forzata: 'avviato dalla pagina', manuale: 'presa accesa a mano' };
+    const giorno = (ts, now) => {
+      const d = Math.round((new Date(new Date(ts * 1000).toDateString()) - new Date(new Date(now * 1000).toDateString())) / 864e5);
+      return d === 0 ? 'oggi' : d === 1 ? 'domani' : d === -1 ? 'ieri' : new Date(ts * 1000).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric' });
+    };
+    let pren = null;
+    function showPrenota(s) {
+      if (!s) return;
+      pren = s;
+      const on = $('pr-on'), b = [];
+      let t, sole = '';
+      if (s.errore) t = s.errore;
+      else if (!s.attiva) t = 'Prenotazione spenta: l\'elettrodomestico parte appena lo avvii.';
+      else if (s.stato === 'prenotata') {
+        t = s.avvio ? 'Avvio in corso…' : `Prenotato ${giorno(s.da, s.now)} alle ${hm(s.da)}. Parte con il sole o al più tardi ${giorno(s.entro, s.now)} alle ${hm(s.entro)}.`;
+        if (s.attesa && !s.avvio) t += ` Non prima delle ${hm(s.attesa)}, per non partire insieme all'altro ciclo.`;
+        sole = s.avanzo == null ? 'Dati del sole non disponibili.' : `Adesso il sole dà ${watt(Math.max(0, s.avanzo))} oltre i consumi della casa` +
+          (s.soc == null ? '.' : `, batteria al ${num(s.soc, 0)}%.`) + (s.sopraDa ? ` Condizioni buone da ${dur((s.now - s.sopraDa) / 60)}.` : '');
+        b.push('forza', 'annulla');
+      } else if (s.stato === 'attiva') {
+        t = `In funzione dalle ${hm(s.partita)}, ${COME[s.come] || s.come}. La presa resta accesa fino alle ${hm(s.fine)}.`;
+        b.push('fine');
+      } else t = s.online === false ? 'La presa non è in linea.' : s.output === false ? 'La presa è spenta: accendila, così un avvio viene prenotato.'
+        : 'Pronta: avvia l\'elettrodomestico e il ciclo si prenota da solo.';
+      $('pr-stato').textContent = t;
+      $('pr-sole').textContent = sole;
+      on.disabled = !!s.errore;
+      if (!s.errore && document.activeElement !== on) on.checked = s.attiva;
+      document.querySelectorAll('#pr-btns button').forEach(x => { x.hidden = !b.includes(x.dataset.pr); });
+    }
+    async function prenota(act) {
+      const msg = $('pr-msg'), all = document.querySelectorAll('#pr-btns button, #pr-on');
+      all.forEach(x => x.disabled = true);
+      msg.className = 'info'; msg.textContent = 'Invio…';
+      try {
+        const r = await prPost(new URLSearchParams({ act }));
+        if (!r.ok) throw new Error(r.msg || r.error || 'non riuscito');
+        msg.textContent = '';
+        showPrenota(r.prenota);
+      } catch (e) {
+        msg.className = 'info err'; msg.textContent = 'Errore: ' + e.message;
+      } finally {
+        all.forEach(x => x.disabled = false);
+        if (pren) showPrenota(pren);
+      }
+    }
+    document.querySelectorAll('#pr-btns button').forEach(x => x.addEventListener('click', () => {
+      if (x.dataset.pr === 'annulla' && !confirm('Annullare la prenotazione? La presa resta spenta.')) return;
+      prenota(x.dataset.pr);
+    }));
+    $('pr-on').addEventListener('change', e => prenota(e.target.checked ? 'attiva' : 'disattiva'));
+    const prPost = body => getJson(PAGE + '&api=cmd', { method: 'POST', body });
+
     const chartU = new Chart($('chart-u'), {
       type: 'line',
       data: {
