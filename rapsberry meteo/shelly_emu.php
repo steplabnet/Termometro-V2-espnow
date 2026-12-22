@@ -252,7 +252,7 @@ function emu_input(string $k, string $unit, string $help): void
           emu_input('charge_w', 'W', 'Il surplus fotovoltaico può farla salire');
           emu_input('max_grid_w', 'W', 'Se la casa consuma molto, la carica si riduce');
           emu_input('night_max_w', 'W', 'Dal tramonto all\'alba la batteria non cede di più. 0: nessun limite');
-          emu_input('afternoon_soc', '%', 'Dalle 12 al tramonto, sotto questa carica, la batteria non cede più di quanto produce il fotovoltaico. 0: mai');
+          emu_input('afternoon_soc', '%', 'Dalle 12 al tramonto, sotto questa carica, la batteria non cede più di quanto produce il fotovoltaico, ma almeno il consumo minimo. 0: mai');
           ?>
         </div>
       </fieldset>

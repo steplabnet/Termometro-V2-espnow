@@ -233,7 +233,8 @@ class Control:
 
     In the winter afternoon (AFTERNOON_FROM to sunset), with the SoC below
     afternoon_soc, the same cap is the power the PV is producing, so the
-    battery gives the house no more than the sun puts back. Released
+    battery gives the house no more than the sun puts back; never less than
+    min_discharge_w, the smallest discharge it is allowed at all. Released
     HOLD_RELEASE above the threshold; skipped without fresh PV data.
 
     With no fresh battery data, or while battery_bridge.py is charging it over
@@ -423,7 +424,8 @@ class Control:
         if (low and self.cfg["afternoon_soc"]
                 and _time.localtime(now).tm_hour >= AFTERNOON_FROM
                 and now - self.pv_ts <= PV_MAX_AGE and self.pv is not None):
-            return self.pv, "pomeriggio"
+            # Never under min_discharge_w: below that it would not discharge anyway.
+            return max(self.pv, self.cfg["min_discharge_w"]), "pomeriggio"
         return None, None
 
     def cap_reading(self, grid, value, cap, why):
