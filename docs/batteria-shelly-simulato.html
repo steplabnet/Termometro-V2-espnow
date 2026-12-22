@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Batteria e Shelly simulato: come decide</title>
+<style>
+  /* Una colonna di lettura. Il diagramma è una "scala": ogni domanda scende con il NO,
+     il SÌ porta a destra all'esito. Nessun font esterno: si apre anche senza internet. */
+  :root {
+    --bg: #f4f6f8; --surface: #fff; --fg: #1d2530; --muted: #5b6676; --line: #d5dbe2;
+    --q: #e8eefc; --q-line: #2563eb; --ok: #e7f6ec; --ok-line: #16a34a;
+    --stop: #fdecea; --stop-line: #dc2626; --chg: #fff4e0; --chg-line: #d97706;
+    --cap: #f1eafd; --cap-line: #7c3aed; --sun: #eab308; --night: #334155;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12161c; --surface: #1a2028; --fg: #e4e8ee; --muted: #9aa5b4; --line: #2c3540;
+      --q: #18243d; --q-line: #7aa7ff; --ok: #12291b; --ok-line: #4ade80;
+      --stop: #33171a; --stop-line: #f87171; --chg: #33260f; --chg-line: #fbbf24;
+      --cap: #241a3a; --cap-line: #a78bfa; --sun: #facc15; --night: #64748b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--fg); }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 32px 20px 80px; }
+  h1 { font-size: 1.75rem; line-height: 1.2; margin: 0 0 .4rem; }
+  h2 { font-size: 1.25rem; margin: 2.5rem 0 .75rem; }
+  h3 { font-size: 1rem; margin: 1.75rem 0 .5rem; }
+  p, li { max-width: 68ch; }
+  .lead { color: var(--muted); margin: 0 0 1rem; }
+  code { font: .875em ui-monospace, Consolas, monospace; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 .3em; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 1.25rem; }
+
+  /* Architettura */
+  .chain { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; align-items: center; gap: .5rem; }
+  .node { background: var(--surface); border: 2px solid var(--line); border-radius: 10px; padding: .75rem; text-align: center; font-size: .9rem; }
+  .node b { display: block; font-size: 1rem; }
+  .node.pi { border-color: var(--q-line); }
+  .arrow { text-align: center; font-size: .8rem; color: var(--muted); line-height: 1.3; }
+  .arrow::before { content: "⇄"; display: block; font-size: 1.5rem; color: var(--fg); }
+  .inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: .5rem; margin-top: 1rem; font-size: .875rem; }
+  .inputs div { border-left: 3px solid var(--q-line); padding: .25rem .75rem; }
+
+  /* Diagramma di flusso a scala */
+  .flow { display: grid; gap: 0; }
+  .step { display: grid; grid-template-columns: minmax(0, 1fr) 70px minmax(0, 1fr); align-items: center; }
+  .q, .end { border: 2px solid; border-radius: 10px; padding: .6rem .8rem; font-size: .925rem; }
+  .q { background: var(--q); border-color: var(--q-line); position: relative; }
+  .q::before { content: "?"; position: absolute; left: -11px; top: 50%; transform: translateY(-50%); width: 20px; height: 20px; border-radius: 50%; background: var(--q-line); color: var(--bg); font: 700 13px/20px system-ui; text-align: center; }
+  .yes { text-align: center; font-size: .75rem; font-weight: 700; color: var(--muted); }
+  .yes::after { content: ""; display: block; height: 2px; background: var(--fg); margin: 2px 4px 0; position: relative; }
+  .yes span::after { content: " →"; }
+  .end b { display: block; }
+  .end small { display: block; color: var(--muted); font-size: .8rem; line-height: 1.35; margin-top: .15rem; }
+  .ok { background: var(--ok); border-color: var(--ok-line); }
+  .stop { background: var(--stop); border-color: var(--stop-line); }
+  .chg { background: var(--chg); border-color: var(--chg-line); }
+  .cap { background: var(--cap); border-color: var(--cap-line); }
+  .no { width: calc((100% - 70px) / 2); text-align: center; font-size: .75rem; font-weight: 700; color: var(--muted); padding: 2px 0; }
+  .no::before { content: ""; display: block; width: 2px; height: 14px; background: var(--fg); margin: 0 auto 1px; }
+  .no::after { content: "↓ NO"; }
+  .no.go::after { content: "↓"; }
+  .start, .finish { width: calc((100% - 70px) / 2); text-align: center; border-radius: 999px; padding: .4rem; font-weight: 600; font-size: .9rem; background: var(--fg); color: var(--bg); }
+  .finish { background: var(--ok-line); }
+
+  /* Giornata invernale */
+  .day { position: relative; height: 56px; border-radius: 8px; overflow: hidden; display: flex; font-size: .75rem; font-weight: 600; color: #fff; }
+  .day div { display: grid; place-items: center; text-align: center; line-height: 1.2; padding: 0 .25rem; }
+  .ticks { display: flex; justify-content: space-between; font-size: .75rem; color: var(--muted); margin-top: .25rem; font-variant-numeric: tabular-nums; }
+
+  table { width: 100%; border-collapse: collapse; font-size: .9rem; background: var(--surface); border-radius: 12px; overflow: hidden; }
+  th, td { text-align: left; padding: .55rem .75rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; background: var(--q); }
+  td.n { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+
+  @media (max-width: 640px) {
+    .chain { grid-template-columns: 1fr; }
+    .arrow::before { content: "⇅"; }
+    .step { grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr); }
+    .no, .start, .finish { width: calc((100% - 44px) / 2); }
+    .q, .end { font-size: .85rem; padding: .5rem .6rem; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Batteria e Shelly simulato: come decide</h1>
+<p class="lead">Marstek Venus E 3.0 con il contatore simulato dal Raspberry (<code>shelly_emulator.py</code>, servizio <code>meteo-shelly-emu</code>). Stato al 22/12/2026.</p>
+
+<h2>1. Chi parla con chi</h2>
+<div class="card">
+  <div class="chain">
+    <div class="node"><b>Venus E</b>la batteria</div>
+    <div class="arrow">chiede la potenza di rete<br>ogni ~1,5 s<br>UDP 1010</div>
+    <div class="node pi"><b>Raspberry</b>shelly_emulator.py<br>finge di essere uno Shelly Pro 3EM</div>
+    <div class="arrow">legge la rete vera<br>a ogni richiesta<br>UDP 2223</div>
+    <div class="node"><b>Shelly Pro EM-50</b>la pinza sul contatore di casa</div>
+  </div>
+  <p>La batteria regola la sua potenza per portare a zero il valore che riceve. Il Raspberry può quindi guidarla <b>solo cambiando il valore che le manda</b>: non scrive mai nei registri della batteria. Se lo Shelly vero non risponde, il Raspberry non risponde: per la batteria è un contatore scollegato, e si ferma.</p>
+  <div class="inputs">
+    <div><b>Batteria</b>: carica % e potenza, ogni ~7 s<br><code>/dev/shm/battery_latest.json</code></div>
+    <div><b>Fotovoltaico</b>: potenza prodotta, ogni 4–7 s<br><code>/dev/shm/energy_latest.json</code></div>
+    <div><b>Impostazioni</b>: dalla pagina Shelly simulato, attive entro 2 s<br><code>shelly_emu.json</code></div>
+    <div><b>Alba e tramonto</b>: calcolati dallo script per la posizione di casa</div>
+  </div>
+</div>
+
+<h2>2. Il diagramma di flusso</h2>
+<p>A ogni richiesta della batteria il Raspberry legge la rete vera e fa due passi: prima capisce <b>in che stato</b> si trova, poi decide <b>quale valore mandare</b>. Le domande si leggono dall'alto: il primo SÌ decide.</p>
+
+<h3>Passo A — In che stato sono?</h3>
+<div class="card flow">
+  <div class="start">Richiesta della batteria</div>
+  <div class="no go"></div>
+  <div class="step">
+    <div class="q">Lo Shelly vero <b>non</b> risponde?</div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end stop"><b>Nessuna risposta</b><small>La batteria vede il contatore scollegato</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">Modalità <b>Estate</b>?</div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end ok"><b>Letture reali</b><small>Vale solo la regola del consumo basso (passo B)</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">Dati batteria vecchi (oltre 60 s)?</div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end ok"><b>Letture reali, senza regole</b><small>Se era in blocco scarica, resta in blocco: è il lato sicuro</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">Carica via Modbus in corso?<br><small>battery_bridge.py, ricarica di emergenza all'11%</small></div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end ok"><b>Letture reali, senza regole</b><small>La batteria in quel momento ignora il contatore</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">Sta già caricando dalla rete e la carica è arrivata a <b>Fine carica</b> (20%)?</div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end ok"><b>Fine della carica</b><small>Si passa al controllo dello Stop scarica qui sotto</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">La carica è scesa a <b>Inizio carica</b> (16%) o sotto?</div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end chg"><b>Carica dalla rete</b><small>Continua finché non arriva a Fine carica</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">La carica è a <b>Stop scarica</b> (20%) o sotto?<br><small>Si sblocca 1 punto sopra, al 21%</small></div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end stop"><b>Blocco scarica</b></div>
+  </div>
+  <div class="no"></div>
+  <div class="finish">Letture reali, con le regole del passo B</div>
+</div>
+
+<h3>Passo B — Che valore mando?</h3>
+<div class="card flow">
+  <div class="start">Stato deciso al passo A</div>
+  <div class="no go"></div>
+  <div class="step">
+    <div class="q">Stato <b>Blocco scarica</b>?</div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end stop"><b>Non scarica</b><small>Il prelievo dalla rete viene nascosto. Il surplus del sole si vede ancora, quindi può caricare</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">Stato <b>Carica dalla rete</b>?</div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end chg"><b>Carica a 500 W</b><small>Le si manda la distanza da 500 W di carica. Se la casa supera il Prelievo massimo (900 W), la carica si riduce. Il sole in più la può far salire</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">La casa chiede meno di <b>150 W</b> e la carica è sotto il 99%?<br><small>Riparte a 150 W, si ferma sotto 120 W. Estate e inverno</small></div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end stop"><b>Consumo basso: non scarica</b><small>Il consumo lo copre la rete</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q"><b>Inverno</b> ed è notte, dal tramonto all'alba?</div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end cap"><b>Scarica al massimo 200 W</b><small>Il resto della casa lo copre la rete</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q"><b>Inverno</b>, dalle 12 al tramonto, con la carica sotto il <b>70%</b>?<br><small>Si sblocca al 71%. Serve un dato del fotovoltaico recente</small></div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end cap"><b>Scarica al massimo quanto produce il sole</b><small>Con 300 W di sole la batteria cede al massimo 300 W: la carica non scende</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="finish">Lettura reale: la batteria copre tutto il consumo</div>
+</div>
+
+<h3>Come si applica un limite</h3>
+<p>La batteria corregge la sua potenza ogni volta che riceve un valore, quindi un numero fisso la porterebbe al massimo. Per tenerla a un limite (500 W di carica, 200 W di scarica, la potenza del sole) le si manda invece <b>la distanza da quel limite</b>: quando ci arriva, riceve circa zero e resta lì.</p>
+<p>La potenza vera della batteria si misura solo ogni ~7 s. Nel frattempo il Raspberry la stima dalla rete, e tiene il valore anche entro il limite meno l'ultima scarica misurata. Così un carico che si accende tra due misure non la spinge oltre il limite. Al cambio di un carico può comunque superarlo per pochi secondi.</p>
+
+<h2>3. Una giornata d'inverno</h2>
+<p>Il 22 dicembre, con le impostazioni attuali. Alba e tramonto cambiano ogni giorno: lo script li ricalcola.</p>
+<div class="card">
+  <div class="day" role="img" aria-label="Giornata: notte fino alle 7:52 con scarica al massimo 200 W; mattina senza limiti fino alle 12; pomeriggio fino alle 16:30 con scarica al massimo pari al sole se la carica è sotto il 70%; notte dalle 16:30 con scarica al massimo 200 W">
+    <div style="flex: 7.87; background: var(--night)">Notte<br>max 200 W</div>
+    <div style="flex: 4.13; background: #2563eb">Mattina<br>nessun limite</div>
+    <div style="flex: 4.5; background: #b45309">Pomeriggio<br>sotto 70%: max sole</div>
+    <div style="flex: 7.5; background: var(--night)">Notte<br>max 200 W</div>
+  </div>
+  <div class="ticks"><span>0:00</span><span>alba 7:52</span><span>12:00</span><span>tramonto 16:30</span><span>24:00</span></div>
+  <p style="margin-bottom:0">Per tutto il giorno valgono anche la carica dalla rete al 16%, il blocco scarica al 20% e il consumo basso sotto 150 W. Hanno la precedenza sui limiti di orario.</p>
+</div>
+
+<h2>4. Le impostazioni</h2>
+<p>Si cambiano dalla pagina <b>Shelly simulato</b> sul Raspberry (<code>shelly_emu.php</code>), o da <b>Meter</b> su cesana (<code>meter.php</code>). Valori al 22/12/2026:</p>
+<table>
+  <tr><th>Impostazione</th><th>Valore</th><th>Cosa fa</th></tr>
+  <tr><td>Modalità</td><td class="n">Inverno</td><td>In Estate valgono solo le letture reali e il consumo basso</td></tr>
+  <tr><td>Inizio carica</td><td class="n">16%</td><td>Da qui in giù parte la carica dalla rete</td></tr>
+  <tr><td>Fine carica</td><td class="n">20%</td><td>Qui la carica dalla rete finisce</td></tr>
+  <tr><td>Stop scarica</td><td class="n">20%</td><td>Da qui in giù non scarica; riprende al 21%</td></tr>
+  <tr><td>Potenza di carica</td><td class="n">500 W</td><td>Potenza della carica dalla rete</td></tr>
+  <tr><td>Prelievo massimo</td><td class="n">900 W</td><td>Oltre questo prelievo la carica dalla rete si riduce</td></tr>
+  <tr><td>Consumo minimo</td><td class="n">150 W</td><td>Sotto questa richiesta non scarica, salvo dal 99% in su. 0: scarica sempre</td></tr>
+  <tr><td>Scarica massima di notte</td><td class="n">200 W</td><td>Inverno, dal tramonto all'alba. 0: nessun limite</td></tr>
+  <tr><td>Pomeriggio: limite al sole sotto</td><td class="n">70%</td><td>Inverno, dalle 12 al tramonto: scarica al massimo quanto produce il sole. 0: mai</td></tr>
+  <tr><td>Correzione letture</td><td class="n">0 W</td><td>Aggiunta alle letture reali: positiva scarica di più, negativa carica di più</td></tr>
+</table>
+
+<h2>5. Se qualcosa non va</h2>
+<ul>
+  <li><b>La batteria non regola più</b>: controlla <code>journalctl -u meteo-shelly-emu</code> sul Raspberry. Se il Raspberry è spento, la batteria resta senza contatore.</li>
+  <li><b>Tornare indietro</b>: nell'app Marstek scegli di nuovo lo Shelly Pro EM come contatore. La batteria torna a leggere lo Shelly vero, senza nessuna di queste regole.</li>
+  <li><b>Le pagine</b> mostrano lo stato in tempo reale: Shelly simulato, Gestione (Raspberry) e Meter (cesana).</li>
+</ul>
+
+</div>
+</body>
+</html>
