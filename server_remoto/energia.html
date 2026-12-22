@@ -1049,15 +1049,16 @@ function caricaPrese() {
       var p = d.prese[k], a = document.createElement('a'), testo, chip;
       var giorno = function (ts) { return iso(ts) === iso(d.now) ? '' : 'domani '; };   /* the next 11:00: today or tomorrow */
       if (!p.attiva) { chip = 'Senza prenotazione'; testo = 'Parte appena lo avvii'; }
-      else if (p.stato === 'prenotata') { chip = 'Prenotato'; testo = 'Parte col sole o ' + giorno(p.entro) + 'alle ' + ora(p.entro); }
-      else if (p.stato === 'attiva') { chip = 'In funzione'; testo = 'Dalle ' + ora(p.partita) + (manca(p.power) ? '' : ' · ' + fW(p.power)); }
+      else if (p.stato === 'prenotata') { var pt = p.partenza || p.entro; chip = 'Prenotato'; testo = p.avvio ? 'Sta partendo' : 'Parte col sole o ' + giorno(pt) + 'alle ' + ora(pt); }
+      else if (p.stato === 'attiva') { chip = 'In funzione'; testo = 'Partita alle ' + ora(p.partita) + (p.fase ? ' · ' + p.fase : '') + (manca(p.power) ? '' : ' · ' + fW(p.power)); }
+      else if (p.fase) { chip = 'In funzione'; testo = p.fase + (manca(p.power) ? '' : ' · ' + fW(p.power)); }
       else { chip = 'Pronto'; testo = p.online === false ? 'Presa non in linea' : p.output === false ? 'Presa spenta' : 'Avvialo: il ciclo si prenota da solo'; }
       a.href = 'presa.php?p=' + encodeURIComponent(k);
       a.innerHTML = '<svg class="ico" aria-hidden="true"><use href="#i-lavatrice"/></svg><span class="nome"><b></b><span class="sub"></span></span><span class="chip"></span>';
       a.querySelector('b').textContent = p.nome;
       a.querySelector('.sub').textContent = testo;
       a.querySelector('.chip').textContent = chip;
-      a.querySelector('.chip').classList.add(p.attiva ? p.stato : 'spenta');
+      a.querySelector('.chip').classList.add(p.stato === 'libera' && p.fase ? 'attiva' : p.attiva ? p.stato : 'spenta');
       box.appendChild(a);
     });
     box.hidden = !box.children.length;

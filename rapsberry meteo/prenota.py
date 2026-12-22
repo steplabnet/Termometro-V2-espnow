@@ -26,15 +26,22 @@ the bookings. The pages read RAM (what is shown, rewritten every few seconds)
 and write COMANDI (presa.php?setprenota). presa_profilo.py reads the cut times
 from RAM, so the few seconds before a booking are not taken for a use.
 
+The phase of a running dishwasher cycle (fase_lavastoviglie) is worked out
+here too, from the plug's log, for the plug that presa_profilo.json says feeds
+the "Lavastoviglie": energia.html shows it.
+
   python3 prenota.py           the service
 """
 
 import json
 import os
+import sqlite3
 import threading
 import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
+
+import presa_profilo
 
 PRESE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prese.json")
 STATO = os.environ.get("PRENOTA_STATO", "/home/admin/Desktop/meteo/prenota.json")
@@ -65,6 +72,10 @@ TAGLIO_MAX = 30         # s to obey a cut; then it is taken as switched on by ha
 AVVIO_MAX = 20          # s to obey a start before trying again
 CMD_MAX_ETA = 120       # s; an older request from the page is ignored
 GIRO = 1.0
+FASE_OGNI = 10          # s between two looks at the phase
+CALDO_W = 1000.0        # W; above this the dishwasher is heating its water
+CALDO_MIN = 60          # s of heating that count as a heating
+CALDO_BUCO = 120        # s below CALDO_W that do not split one heating
 SCRIVI_OGNI = 5         # s between two RAM writes when nothing changes
 
 
@@ -117,6 +128,40 @@ def lettura(path, adesso):
     return r if adesso - t <= LETTURA_MAX_ETA else {}
 
 
+def riscaldamenti(pezzi):
+    """[(start, end)] of the heatings in a use's pieces (ts, end, W)."""
+    out = []
+    for a, b, w in pezzi:
+        if w < CALDO_W:
+            continue
+        if out and a - out[-1][1] <= CALDO_BUCO:
+            out[-1][1] = b
+        else:
+            out.append([a, b])
+    return [(a, b) for a, b in out if b - a >= CALDO_MIN]
+
+
+def fase_lavastoviglie(righe, adesso, tagli, partita=None):
+    """Phase of the cycle now, from the plug log rows, or None.
+
+    Two heatings mark it: before the first the prewash, the first heats the
+    wash, between them the wash and the cold rinses, the second heats the
+    last rinse, then the drying. Programmes without prewash or with more
+    heatings shift the names a little."""
+    finiti, corso, _ = presa_profilo.cerca(righe, adesso, tagli)
+    if corso is None:
+        if partita is None:
+            return None
+        if any(c["a"] >= partita for c in finiti):
+            return "Finito"
+        return "Ferma" if adesso - partita > 300 else "Sta partendo"
+    r = riscaldamenti(corso["pezzi"])
+    caldo = bool(r) and adesso - r[-1][1] <= CALDO_BUCO and corso["pezzi"][-1][2] >= CALDO_W
+    if caldo:
+        return "Lavaggio caldo" if len(r) == 1 else "Risciacquo caldo"
+    return ["Prelavaggio", "Lavaggio e risciacqui", "Asciugatura"][min(len(r), 2)]
+
+
 def adesso_casa(adesso):
     """(W of sun over what the house uses, battery %), each None when not known.
     The battery charging is not "use": that is where the surplus goes now."""
@@ -159,6 +204,7 @@ class Prenota:
         self.avanzo, self.soc, self.sopra_da = None, None, None
         self.cmd_mtime = None
         self.cambiato = False
+        self.fasi = {}          # plug -> phase of the dishwasher on it
         self.lock = threading.Lock()
 
     # ── what the plug says ──
@@ -336,23 +382,62 @@ class Prenota:
         if adesso - (self.stato[k].get("partita") or adesso) >= DURATA:
             self.passa(k, "libera", adesso)
 
+    def guarda_fasi(self, adesso, ram=presa_profilo.RAM):
+        nomi = presa_profilo.leggi_config()[0]
+        fasi = {}
+        for k, p in self.prese.items():
+            s = self.stato[k]
+            if nomi.get(k) != "Lavastoviglie" or s["stato"] == "prenotata":
+                continue
+            partita = s.get("partita") if s["stato"] == "attiva" else None
+            db = f"{ram}/presa_{k}.db"
+            if not os.path.exists(db):
+                continue
+            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+            try:
+                righe = con.execute("SELECT ts, output, online, power, energy FROM presa WHERE ts >= ? "
+                                    "ORDER BY ts, rowid", (int(adesso) - 6 * 3600,)).fetchall()
+            finally:
+                con.close()
+            f = fase_lavastoviglie(righe, int(adesso), p.tagli, partita)
+            if f:
+                fasi[k] = f
+        with self.lock:
+            if fasi != self.fasi:
+                log(f"[fase] {fasi}")
+            self.fasi = fasi
+
     # ── out ──
     def salvato(self):
         return {"prese": self.stato, "ultimoAvvio": self.ultimo_avvio,
                 "cmdFatti": self.cmd_fatti, "disattivate": sorted(self.disattivate)}
 
+    def partenze(self, adesso):
+        """{plug: when its booked cycle starts if the sun does not come first}:
+        its ORA_LIMITE, DISTACCO after the start before it, in booking order."""
+        out, dopo = {}, self.ultimo_avvio + DISTACCO
+        for k in sorted(self.prese, key=lambda k: self.stato[k].get("da") or 0):
+            s = self.stato[k]
+            if s["stato"] != "prenotata" or k in self.disattivate:
+                continue
+            t = max(int(s.get("entro") or 0), dopo, int(adesso))
+            out[k] = t
+            dopo = t + DISTACCO
+        return out
+
     def mostra(self, adesso):
-        prese = {}
+        prese, partenze = {}, self.partenze(adesso)
         for k, p in self.prese.items():
             s = self.stato[k]
             v = {"nome": p.nome, "attiva": k not in self.disattivate, "stato": s["stato"],
                  "online": p.online, "output": p.output, "power": p.power, "armata": p.armata,
                  "da": s.get("da"), "entro": s.get("entro"), "partita": s.get("partita"),
                  "fine": s["partita"] + DURATA if s.get("partita") else None, "come": s.get("come"),
-                 "cmdTs": self.cmd_fatti.get(k), "tagli": p.tagli}
+                 "cmdTs": self.cmd_fatti.get(k), "tagli": p.tagli, "fase": self.fasi.get(k)}
             if s["stato"] == "prenotata":
                 v["attesa"] = self.ultimo_avvio + DISTACCO if adesso - self.ultimo_avvio < DISTACCO else None
                 v["avvio"] = p.avvio[1] if p.avvio else ("forzata" if p.forza else None)
+                v["partenza"] = partenze.get(k)
             prese[k] = v
         return {"ts": int(adesso), "avanzo": None if self.avanzo is None else round(self.avanzo),
                 "soc": self.soc, "battMin": BATT_MIN,
@@ -403,12 +488,18 @@ def main():
     client.loop_start()
 
     scrivi_json(STATO, pr.salvato(), disco=True)     # also shows at once that the SD can be written
-    scritto, chiesto = 0.0, time.time()
+    scritto, chiesto, fase = 0.0, time.time(), 0.0
     log(f"Booking on {', '.join(pr.prese)}; state {pr.stato}")
     while True:
         adesso = time.time()
         try:
             pr.giro(adesso)
+            if adesso - fase >= FASE_OGNI:
+                fase = adesso
+                try:
+                    pr.guarda_fasi(adesso)
+                except (sqlite3.Error, OSError, ValueError) as e:
+                    log(f"[fase] {type(e).__name__}: {e}")
             if pr.cambiato:
                 scrivi_json(STATO, pr.salvato(), disco=True)
             if pr.cambiato or adesso - scritto >= SCRIVI_OGNI:

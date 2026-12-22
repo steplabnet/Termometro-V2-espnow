@@ -603,8 +603,7 @@ if (isset($_GET['data'])) {
       if (s.errore) t = s.errore;
       else if (!s.attiva) t = 'Prenotazione spenta: l\'elettrodomestico parte appena lo avvii.';
       else if (s.stato === 'prenotata') {
-        t = s.avvio ? 'Avvio in corso…' : `Prenotato ${giorno(s.da, s.now)} alle ${hm(s.da)}. Parte con il sole o al più tardi ${giorno(s.entro, s.now)} alle ${hm(s.entro)}.`;
-        if (s.attesa && !s.avvio) t += ` Non prima delle ${hm(s.attesa)}, per non partire insieme all'altro ciclo.`;
+        t = s.avvio ? 'Avvio in corso…' : `Prenotato ${giorno(s.da, s.now)} alle ${hm(s.da)}. Parte con il sole o al più tardi ${giorno(s.partenza || s.entro, s.now)} alle ${hm(s.partenza || s.entro)}.`;
         sole = s.avanzo == null ? 'Dati del sole non disponibili.' : `Adesso il sole dà ${watt(Math.max(0, s.avanzo))} oltre i consumi della casa` +
           (s.soc == null ? '.' : `, batteria al ${num(s.soc, 0)}%.`) + (s.sopraDa ? ` Condizioni buone da ${dur((s.now - s.sopraDa) / 60)}.` : '');
         b.push('forza', 'annulla');
