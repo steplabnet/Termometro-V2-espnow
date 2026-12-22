@@ -252,7 +252,7 @@ function emu_input(string $k, string $unit, string $help): void
           emu_input('charge_w', 'W', 'Il surplus fotovoltaico può farla salire');
           emu_input('max_grid_w', 'W', 'Se la casa consuma molto, la carica si riduce');
           emu_input('night_max_w', 'W', 'Dal tramonto all\'alba la batteria non cede di più. 0: nessun limite');
-          emu_input('afternoon_soc', '%', 'Dalle 12 al tramonto, sotto questa carica, la batteria non cede più di quanto produce il fotovoltaico, ma almeno il consumo minimo. 0: mai');
+          emu_input('afternoon_soc', '%', 'Dalle 12 al tramonto, sotto questa carica, la batteria non cede più di quanto produce il fotovoltaico; con il sole sotto il consumo minimo non cede nulla. 0: mai');
           ?>
         </div>
       </fieldset>
@@ -349,7 +349,7 @@ function emu_input(string $k, string $unit, string $help): void
       else if (hold) status('hold', 'Scarica bloccata', `La carica dalla rete parte al ${c.soc_start}%`);
       else if (s.mode === 'inverno' && s.note !== 'letture reali') status(battOk ? 'ok' : 'bad', 'Inverno', s.note);
       else if (s.small) status('hold', 'Consumo basso', `Sotto ${c.min_discharge_w} W la batteria non scarica (fino al 99%)`);
-      else if (s.capped) status('hold', 'Scarica limitata', s.cap_why === 'pomeriggio' ? `Sotto il ${c.afternoon_soc}% nel pomeriggio la batteria cede al massimo quanto produce il sole (${W(s.cap_w)})` : `Di notte la batteria cede al massimo ${c.night_max_w} W`);
+      else if (s.capped) status('hold', 'Scarica limitata', s.cap_why === 'pomeriggio' ? s.cap_w ? `Sotto il ${c.afternoon_soc}% nel pomeriggio la batteria cede al massimo quanto produce il sole (${W(s.cap_w)})` : `Sotto il ${c.afternoon_soc}% nel pomeriggio, con il sole sotto ${c.min_discharge_w} W, la batteria non cede nulla` : `Di notte la batteria cede al massimo ${c.night_max_w} W`);
       else if (s.mode === 'inverno') status('ok', 'Inverno, letture reali', `Scarica bloccata dal ${c.soc_hold}%` + (s.night && c.night_max_w ? `, di notte al massimo ${c.night_max_w} W` : ''));
       else status('ok', 'Estate, letture reali', c.offset_w ? `Corrette di ${c.offset_w} W` : 'Nessuna modifica');
 
