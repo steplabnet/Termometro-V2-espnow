@@ -137,6 +137,8 @@ h2 { font-size: 16px; line-height: 24px; font-weight: 500; }
 .sc-fulmine { fill: #ffd257; stroke: #001d36; stroke-width: 1; stroke-linejoin: round; opacity: 0; }
 .sc-pct { fill: var(--on-primary-c); font-size: 22px; font-weight: 500; text-anchor: middle; }
 .sc-batt { transition: opacity .4s; }
+.sc-stato circle { stroke: var(--card); stroke-width: 2.5; }
+.sc-stato use { fill: #fff; }
 .sc-batt.via { opacity: .35; }
 .sc-batt.carica .sc-fulmine { opacity: 1; animation: pulsa 1.6s ease-in-out infinite; }
 .cielo > g { opacity: 0; transition: opacity .6s; }
@@ -289,6 +291,9 @@ th, td { padding: 8px 2px; text-align: right; border-bottom: 1px solid var(--lin
 thead th { color: var(--testo-2); font-weight: 500; }
 th:first-child { text-align: left; }
 .nota { font-size: 12px; line-height: 16px; color: var(--testo-2); }
+.prev-g { margin-top: 16px; }
+.prev-barra { display: inline-block; height: 8px; border-radius: 4px; background: var(--sole); margin-right: 8px; vertical-align: middle; max-width: 100px; }
+.prev-h { font-size: 14px; line-height: 20px; font-weight: 500; margin-top: 16px; }
 .card .nota { padding-top: 12px; }
 .carico { opacity: .5; transition: opacity .2s .25s; }
 
@@ -344,6 +349,8 @@ th:first-child { text-align: left; }
   <symbol id="i-sin" viewBox="0 0 24 24"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></symbol>
   <symbol id="i-des" viewBox="0 0 24 24"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></symbol>
   <symbol id="i-meter" viewBox="0 0 24 24"><path d="M20.38 8.57l-1.23 1.85a8 8 0 0 1-.22 7.58H5.07A8 8 0 0 1 15.58 6.85l1.85-1.23A10 10 0 0 0 3.35 19a2 2 0 0 0 1.72 1h13.85a2 2 0 0 0 1.74-1 10 10 0 0 0-.27-10.44zm-9.79 6.84a2 2 0 0 0 2.83 0l5.66-8.49-8.49 5.66a2 2 0 0 0 0 2.83z"/></symbol>
+  <symbol id="i-lucchetto" viewBox="0 0 24 24"><path d="M18 8h-1V6c0-2.760-2.240-5-5-5S7 3.240 7 6v2H6c-1.100 0-2 .900-2 2v10c0 1.100.900 2 2 2h12c1.100 0 2-.900 2-2V10c0-1.100-.900-2-2-2zm-6 9c-1.100 0-2-.900-2-2s.900-2 2-2 2 .900 2 2-.900 2-2 2zm3.100-9H8.900V6c0-1.710 1.390-3.100 3.100-3.100s3.100 1.390 3.100 3.100v2z"/></symbol>
+  <symbol id="i-spina" viewBox="0 0 24 24"><path d="M16.010 7 16 3h-2v4h-4V3H8v4h-.010C7 6.990 6 7.990 6 8.990v5.490L9.500 18v3h5v-3l3.500-3.510v-5.500c0-1-1-2-1.990-1.990z"/></symbol>
   <symbol id="i-giu" viewBox="0 0 24 24"><path d="M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z"/></symbol>
 </svg>
 
@@ -406,6 +413,12 @@ th:first-child { text-align: left; }
             <rect class="sc-carica" id="sc-carica" x="369" y="117" width="42" height="68" rx="4" style="transform:scaleY(0)"/>
             <path class="sc-fulmine" d="M394 130l-13 22h8l-3 18 14-24h-8z"/>
           </g>
+          <!-- stato deciso dal Raspberry (meter.php), solo con il login -->
+          <g class="sc-stato" id="sc-stato" style="display:none">
+            <title id="sc-stato-tit"></title>
+            <circle id="sc-stato-bg" cx="417" cy="113" r="13"/>
+            <use id="sc-stato-ico" href="#i-spunta" x="408" y="104" width="18" height="18"/>
+          </g>
         </svg>
       </div>
       <div class="el" id="el" aria-label="Elettrodomestici" hidden></div>
@@ -442,6 +455,17 @@ th:first-child { text-align: left; }
     <div class="card larga">
       <h2>Oggi</h2>
       <div class="riquadri" id="oggi"></div>
+    </div>
+
+    <div class="card larga" id="c-prev" hidden>
+      <h2 class="con-sub">Sole previsto</h2>
+      <p class="sub" id="prev-sub">Quanto possono produrre i pannelli</p>
+      <div class="riquadri" id="prev-riq"></div>
+      <div id="g-prev" class="prev-g"></div>
+      <details id="t-prev"><summary>Vedi i numeri<svg class="ico" aria-hidden="true"><use href="#i-giu"/></svg></summary><div></div></details>
+      <h3 class="prev-h">Prossimi giorni</h3>
+      <dl class="elenco" id="prev-giorni"></dl>
+      <p class="nota" id="prev-nota"></p>
     </div>
   </section>
 
@@ -850,7 +874,69 @@ function Grafico(id) {
   return g;
 }
 var gUso = Grafico('g-uso'), gSole = Grafico('g-sole'), gCarica = Grafico('g-carica');
-var C = { sole: 'var(--sole)', batt: 'var(--batt)', rete: 'var(--rete)', casa: 'var(--primary)' };
+var C = { sole: 'var(--sole)', batt: 'var(--batt)', rete: 'var(--rete)', casa: 'var(--primary)',
+  previsto: 'color-mix(in srgb, var(--sole) 55%, var(--card))' };
+
+/* ---------- Sole previsto (energia_api.php?previsione=1) ---------- */
+var gPrev = Grafico('g-prev'), prevAt = 0;
+var giornoF = new Intl.DateTimeFormat('it-IT', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+function nomeGiorno(d, k) {
+  if (k === 0) return 'Oggi';
+  if (k === 1) return 'Domani';
+  var p = d.split('-').map(Number), t = giornoF.format(Date.UTC(p[0], p[1] - 1, p[2]));
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+function caricaPrevisione() {
+  prevAt = Date.now();
+  chiedi('previsione=1').then(mostraPrevisione, function () {});
+}
+function mostraPrevisione(r) {
+  if (!r || !r.giorni || !r.giorni.length) { $('c-prev').hidden = true; return; }
+  $('c-prev').hidden = false;
+  var oggi = r.giorni[0], domani = r.giorni[1], adessoH = parseInt(ora(r.ora), 10);
+  var fatto = oggi.prodotto || 0, resto = oggi.previsto || 0;
+  var finito = resto < 50, picco = null;
+  (finito ? r.oreDomani || [] : r.ore).forEach(function (o) {
+    if ((finito || o.h >= adessoH) && o.picco > 0 && (!picco || o.picco > picco.picco)) picco = o;
+  });
+  var pOk = picco && picco.picco >= 50;
+  riquadri($('prev-riq'), [
+    ['Oggi in tutto', fWh(fatto + resto), finito ? 'già tutti prodotti' : fWh(fatto) + ' già prodotti'],
+    ['Ancora oggi', fWh(resto), finito ? 'il sole di oggi è finito' : 'da adesso al tramonto'],
+    ['Domani', domani ? fWh(domani.previsto) : '--'],
+    [finito ? 'Ora con più sole domani' : 'Ora con più sole', pOk ? picco.h + '–' + (picco.h + 1) : '--', pOk ? 'circa ' + fW(picco.picco) : 'poco sole']
+  ]);
+  /* Finito il sole di oggi, il grafico passa a domani. */
+  var perDomani = resto < 50 && r.oreDomani && r.oreDomani.some(function (o) { return o.previsto > 1; });
+  var sorgente = perDomani ? r.oreDomani : r.ore;
+  var usate = sorgente.filter(function (o) { return o.prodotto > 1 || o.previsto > 1; });
+  var da = usate.length ? Math.min(7, usate[0].h) : 7, a = usate.length ? Math.max(17, usate[usate.length - 1].h) : 17;
+  var ore = sorgente.filter(function (o) { return o.h >= da && o.h <= a; });
+  var kw = function (v) { return manca(v) ? null : v / 1000; };
+  $('prev-sub').textContent = perDomani ? 'Domani ora per ora, dalle previsioni del meteo' : 'Oggi ora per ora: già prodotto e ancora previsto';
+  gPrev.dati({
+    tipo: 'barre', unita: 'kWh', totale: !perDomani, vuoto: 'Previsione non disponibile.',
+    descr: perDomani ? 'Energia del sole prevista per domani ora per ora.' : 'Energia del sole di oggi ora per ora: quella già prodotta e quella prevista.',
+    serie: perDomani ? [{ nome: 'Previsto', colore: C.sole }] : [{ nome: 'Prodotto', colore: C.sole }, { nome: 'Previsto', colore: C.previsto }],
+    righe: ore.map(function (o) { return { v: perDomani ? [kw(o.previsto)] : [kw(o.prodotto), kw(o.previsto)] }; }),
+    tacche: function (W) { return ore.map(function (o, i) { return [i, String(o.h)]; }).filter(function (x) { return parseInt(x[1], 10) % (W < 420 ? 3 : 2) === 0; }); },
+    valore: function (v) { return fWh(manca(v) ? null : v * 1000); },
+    titolo: function (i) { return 'Ore ' + ore[i].h + '–' + (ore[i].h + 1); }
+  });
+  tabella('t-prev', perDomani ? ['', 'Previsto'] : ['', 'Prodotto', 'Previsto'], ore.filter(function (o) { return o.prodotto > 1 || o.previsto > 1; })
+    .map(function (o) { return perDomani ? [o.h + '–' + (o.h + 1), o.previsto] : [o.h + '–' + (o.h + 1), o.prodotto, o.previsto]; }));
+  var max = Math.max.apply(null, r.giorni.map(function (g) { return (g.prodotto || 0) + g.previsto; }));
+  elenco($('prev-giorni'), r.giorni.map(function (g, k) {
+    var tot = (g.prodotto || 0) + g.previsto, w = max > 0 ? Math.max(2, tot / max * 100) : 0;
+    return [nomeGiorno(g.giorno, k), '<span class="prev-barra" style="width:' + w.toFixed(0) + 'px"></span>' + fWh(tot)];
+  }));
+  var R = r.rendimento, t = 'Stima dall\'irraggiamento previsto sui pannelli (' + n(r.kwp, 1) + ' kWp). ';
+  t += R.appreso ? 'Rendimento imparato dalla produzione degli ultimi ' + R.giorni + ' giorni: ' + n(R.valore * 100) + '%' +
+    (R.errore !== null && R.giorniErrore ? '; la previsione del giorno prima sbaglia in media del ' + n(R.errore * 100) + '%.' : '.')
+    : 'Rendimento fisso al ' + n(R.valore * 100) + '%, ancora da imparare.';
+  if (r.aggiornata) t += ' Previsione delle ' + ora(r.aggiornata) + '.';
+  $('prev-nota').textContent = t;
+}
 
 /* ---------- Storico ---------- */
 var per = { tipo: 'giorno', rif: iso(Date.now() / 1000) }, giro = 0, storico = null, seguiOggi = true;
@@ -1066,6 +1152,49 @@ function caricaPrese() {
   }).catch(function () { if (elFermo || Date.now() - elOk > 120000) $('el').hidden = true; });
 }
 setInterval(caricaPrese, 30000);
+
+/* Icona sulla batteria del disegno: in che stato la tiene il Raspberry
+   (shelly_emulator.py, via meter.php come la pagina Meter). Senza login o
+   senza risposta l'icona non c'è. Stesse regole, nello stesso ordine, di
+   show() in meter.php. */
+var statoFermo = false;
+var STATI = {
+  rete: ['spina', '#2a78d6'], blocco: ['lucchetto', '#ba1a1a'], solo: ['sole', '#b36b00'],
+  basso: ['lucchetto', '#5b6676'], limite: ['meter', '#7c3aed'], libera: ['spunta', '#0b8f6a']
+};
+function statoBatteria(d) {
+  var s = d && d.state, c = d && d.cfg;
+  if (!s || !c || d.error || d.now - s.ts > 15) return null;
+  var eta = Object.keys(s.clients || {}).filter(function (ip) { return ip !== '127.0.0.1'; }).map(function (ip) { return s.clients[ip]; });
+  if (!eta.length || Math.min.apply(null, eta) > 30 || s.sent_ts === null || d.now - s.sent_ts > 15) return null;
+  var kwh = function (v) { return manca(v) ? '--' : n(v / 1000, 1) + ' kWh'; };
+  if (s.charging && s.note === 'carica') return ['rete', 'Carica dalla rete fino al ' + c.soc_stop + '%'];
+  if (s.note === 'blocco scarica') return ['blocco', 'Scarica bloccata: al ' + c.soc_hold + '% o sotto non cede energia'];
+  if (s.note !== 'letture reali') return null;
+  if (s.capped && s.cap_why === 'solo carica') return ['solo', 'Solo carica fino al tramonto: oggi il sole previsto (' + kwh(s.solo && s.solo.previsto_wh) + ') non basta a riempirla (mancano ' + kwh(s.solo && s.solo.manca_wh) + ')'];
+  if (s.capped && s.cap_why === 'mattina') return ['blocco', 'Mattina sotto il ' + c.morning_soc + '%: non cede energia, si carica col sole'];
+  if (s.small) return ['basso', 'Consumo sotto ' + c.min_discharge_w + ' W: lo copre la rete'];
+  if (s.capped && s.cap_why === 'pomeriggio') return ['limite', s.cap_w ? 'Pomeriggio sotto il ' + c.afternoon_soc + '%: cede al massimo quanto dà il sole (' + fW(s.cap_w) + ')' : 'Pomeriggio sotto il ' + c.afternoon_soc + '% con poco sole: non cede energia'];
+  if (s.capped) return ['limite', 'Notte: cede al massimo ' + fW(c.night_max_w)];
+  return ['libera', 'Nessun limite: copre la casa e si carica col sole'];
+}
+function caricaStato() {
+  if (statoFermo || document.hidden) return;
+  fetch('meter.php?api=data', { cache: 'no-store', credentials: 'same-origin' }).then(function (r) {
+    if (r.status === 401) { statoFermo = true; throw new Error('login'); }
+    return r.json();
+  }).then(statoBatteria, function () { return null; }).then(function (x) {
+    var g = $('sc-stato');
+    g.style.display = x ? '' : 'none';
+    $('sc-cassa').closest('svg').setAttribute('aria-label', 'Disegno della casa con sole, rete elettrica e batteria' + (x ? '. Batteria: ' + x[1] : ''));
+    if (!x) return;
+    var st = STATI[x[0]];
+    $('sc-stato-ico').setAttribute('href', '#i-' + st[0]);
+    $('sc-stato-bg').setAttribute('fill', st[1]);
+    $('sc-stato-tit').textContent = x[1];
+  });
+}
+setInterval(caricaStato, 30000);
 var timer = null, lento = 0, inCorso = false;
 function ciclo() {
   clearTimeout(timer);
@@ -1077,6 +1206,7 @@ function ciclo() {
     disegna();
     if (Date.now() - lento > 60000 && !fallite) {
       lento = Date.now(); caricaOggi();
+      if (Date.now() - prevAt > 300000) caricaPrevisione();
       if (sez === 'storico' && seguiOggi) caricaStorico(true);
       if (sez === 'batteria') caricaCarica();
     }
@@ -1090,9 +1220,9 @@ document.querySelector('.nav a[href="#adesso"]').addEventListener('click', funct
   if (Date.now() - cambiata > 500) location.href = 'index.php';
 });
 window.addEventListener('hashchange', vai);
-document.addEventListener('visibilitychange', function () { if (!document.hidden) { ciclo(); caricaPrese(); } });
+document.addEventListener('visibilitychange', function () { if (!document.hidden) { ciclo(); caricaPrese(); caricaStato(); } });
 window.addEventListener('online', ciclo);
-impostazioni(); comandi(); vai(); disegna(); ciclo(); caricaPrese();
+impostazioni(); comandi(); vai(); disegna(); ciclo(); caricaPrese(); caricaStato();
 })();
 </script>
 <script src="visite.js?v=2" defer></script>
