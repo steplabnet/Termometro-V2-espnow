@@ -85,6 +85,8 @@ PV_START_W = 20                   # W of PV that start the winter morning
 OVER_PV_W = 30                    # W; a charge this far above the PV comes from the grid
 FORECAST_PATH = "/dev/shm/pv_previsto.json"   # consigli.py: today's PV forecast
 FORECAST_MAX_AGE = 6 * 3600       # s; an older weather download is not used
+FULL_PATH = "/home/admin/Desktop/meteo/batt_full.json"   # SD: when the SoC last reached 100 %
+FULL_SAVE_EVERY = 600             # s between two writes while it stays at 100 %
 BATTERY_WH = 5120                 # Venus E 3.0, as BATT_WH in consigli.py
 GUARD_LOG_EVERY = 60              # s between two journal lines of the grid-charge guard
 
@@ -100,6 +102,7 @@ PARAMS = {
     "night_max_w": (200, 0, 2500),    # W, winter: discharge cap from sunset to sunrise; 0 = off
     "afternoon_soc": (70, 0, 100),    # %, winter afternoon below this: discharge <= PV; 0 = off
     "morning_soc": (30, 0, 100),      # %, winter PV start to noon below this: no discharge; 0 = off
+    "calib_days": (3, 0, 30),         # days without 100 % before the calibration; 0 = off
     "solo_free_soc": (80, 0, 100),    # %, "solo carica" ends here for the rest of the day; 0 = no solo carica
 }
 
@@ -253,6 +256,13 @@ class Control:
     soc_hold, so it only charges, from PV surplus. This comes before the night
     cap and before min_discharge_w. Released HOLD_RELEASE above the threshold.
 
+    Calibration, in both modes: when the SoC has not reached 100 % for more
+    than calib_days days (FULL_PATH, on the SD card), the battery gives
+    nothing at all, day and night, and only charges from PV surplus
+    (hold_reading), until it reaches 100 %: its SoC reading drifts without a
+    full charge now and then. It comes before "solo carica" and every other
+    rule on real readings; the winter grid charge and soc_hold go on as before.
+
     "Solo carica", in both modes: from sunrise to sunset, when the PV forecast
     for the rest of the day (consigli.py, FORECAST_PATH) is less than what the
     battery lacks to be full ((100 - SoC) % of BATTERY_WH), the battery gives
@@ -299,6 +309,8 @@ class Control:
         self.afternoon_low = False    # SoC under afternoon_soc (with hysteresis)
         self.morning_low = False      # SoC under morning_soc (with hysteresis)
         self.pv_day = None            # local date the PV started producing
+        self.full_ts = self.load_full()   # last time the SoC was at 100 %
+        self.calib = False            # calibration running
         self.solo = None              # {"giorno", "on", "previsto_wh", "manca_wh", "soc"}: today's "solo carica"
         self.guard = False            # the last value was raised by no_grid_charge()
         self.guard_log = 0
@@ -310,6 +322,39 @@ class Control:
         self.sent_ts = None
         self.history = deque(maxlen=HISTORY_POINTS)
         self.next_state = self.next_point = 0
+
+    @staticmethod
+    def load_full():
+        """When the SoC last reached 100 %; a missing file counts as now, so a
+        new install does not start a calibration out of the blue."""
+        ts = load_json(FULL_PATH).get("ts")
+        if isinstance(ts, (int, float)) and not isinstance(ts, bool):
+            return float(ts)
+        now = time()
+        Control.save_full(now)
+        return now
+
+    @staticmethod
+    def save_full(ts):
+        try:
+            tmp = FULL_PATH + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump({"ts": int(ts)}, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, FULL_PATH)
+        except OSError as e:
+            log(f"last full charge not saved: {e}")
+
+    def calibrating(self, now):
+        """Whether the calibration runs: see the class notes."""
+        days = self.cfg["calib_days"]
+        on = bool(days) and now - self.full_ts > days * 86400
+        if on != self.calib:
+            when = _time.strftime("%d/%m %H:%M", _time.localtime(self.full_ts))
+            log(f"calibration {'ON' if on else 'off'}: last 100 % on {when}, SoC {self.soc} %")
+            self.calib = on
+        return on
 
     def resume(self, now):
         """Pick up a charge that was running before a restart."""
@@ -356,6 +401,9 @@ class Control:
             self.soc = soc
             self.charge = -ac         # ac_power is negative while charging
             self.measured()
+            if soc >= 100 and now - self.full_ts >= FULL_SAVE_EVERY:
+                self.full_ts = now
+                self.save_full(now)
         if self.cfg["mode"] != "inverno":
             self.stop("letture reali")
             self.holding = False
@@ -433,7 +481,10 @@ class Control:
                     and value >= self.cfg["min_discharge_w"]):
                 self.small = False            # a load came on: act now
             winter = self.cfg["mode"] == "inverno" and self.note == "letture reali"
-            if self.note == "letture reali" and self.solo_carica(now):
+            if self.note == "letture reali" and self.calibrating(now):
+                value = self.hold_reading(grid)
+                self.capped, self.cap_why, self.cap_w = True, "calibrazione", 0
+            elif self.note == "letture reali" and self.solo_carica(now):
                 value = self.hold_reading(grid)
                 self.capped, self.cap_why, self.cap_w = True, "solo carica", 0
             elif winter and self.morning_hold(now):
@@ -598,7 +649,7 @@ class Control:
                  "charging": self.charging, "holding": self.holding,
                  "small": self.small_on, "night": self.night, "guard": self.guard,
                  "capped": self.capped, "cap_why": self.cap_why, "cap_w": self.cap_w,
-                 "solo": self.solo,
+                 "solo": self.solo, "full_ts": int(self.full_ts), "calib": self.calib,
                  "since": self.since,
                  "limited": self.limited, "soc": self.soc, "charge": self.charge,
                  "battery_ts": int(self.battery_ts), "real": self.real,

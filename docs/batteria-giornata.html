@@ -169,12 +169,13 @@
 <div class="sempre">
   <div class="regola rete"><span class="n">1</span><b>Carica al 16% o sotto: carica dalla rete</b><small>A 500 W fino al 20%. Se la casa supera 900 W di prelievo, la carica si riduce. Solo inverno</small></div>
   <div class="regola stop"><span class="n">2</span><b>Carica al 20% o sotto: non scarica</b><small>Il sole in più la carica ancora. Riprende a scaricare al 21%. Solo inverno</small></div>
-  <div class="regola stop"><span class="n">3</span><b>La casa chiede meno di 150 W: non scarica</b><small>Il consumo lo copre la rete. Riparte a 150 W, si ferma sotto 120 W; non vale dal 99% in su. Estate e inverno</small></div>
-  <div class="regola sole"><span class="n">4</span><b>Mai carica dalla rete</b><small>Fuori dalla regola 1 la batteria si carica solo con il sole: un valore che la farebbe caricare dalla rete viene corretto subito. Estate e inverno</small></div>
+  <div class="regola stop"><span class="n">3</span><b>Più di 3 giorni senza arrivare al 100%: calibrazione</b><small>Non scarica mai, né di giorno né di notte, e si carica solo col sole finché non arriva al 100%: serve a ricalibrare la carica. Vince anche sulla decisione dell'alba. Estate e inverno</small></div>
+  <div class="regola stop"><span class="n">4</span><b>La casa chiede meno di 150 W: non scarica</b><small>Il consumo lo copre la rete. Riparte a 150 W, si ferma sotto 120 W; non vale dal 99% in su. Estate e inverno</small></div>
+  <div class="regola sole"><span class="n">5</span><b>Mai carica dalla rete</b><small>Fuori dalla regola 1 la batteria si carica solo con il sole: un valore che la farebbe caricare dalla rete viene corretto subito. Estate e inverno</small></div>
 </div>
 
 <h2>In estate</h2>
-<p>In modalità <b>estate</b> la batteria segue le letture reali. Restano solo la decisione dell'alba ("solo carica"), il consumo sotto 150 W e il divieto di caricare dalla rete: niente limite di notte, niente regole di mattina e pomeriggio, niente carica dalla rete al 16%.</p>
+<p>In modalità <b>estate</b> la batteria segue le letture reali. Restano solo la calibrazione, la decisione dell'alba ("solo carica"), il consumo sotto 150 W e il divieto di caricare dalla rete: niente limite di notte, niente regole di mattina e pomeriggio, niente carica dalla rete al 16%.</p>
 
 <h2>Esempio: 24 dicembre</h2>
 <table>
@@ -195,6 +196,7 @@
   <tr><td>Consumo minimo</td><td class="n">150 W</td><td>Regola 3; anche il sole minimo del pomeriggio</td></tr>
   <tr><td>Inizio carica · Fine carica</td><td class="n">16% · 20%</td><td>Regola 1</td></tr>
   <tr><td>Stop scarica</td><td class="n">20%</td><td>Regola 2</td></tr>
+  <tr><td>Calibrazione dopo</td><td class="n">3 giorni</td><td>Regola 3: giorni senza arrivare al 100%. 0: mai</td></tr>
   <tr><td>Solo carica: sblocco al</td><td class="n">80%</td><td>Decisione dell'alba (capacità 5,12 kWh): a questa carica la regola finisce per il resto del giorno. 0: regola spenta</td></tr>
 </table>
 <p>Si cambiano dalla pagina <b>Shelly simulato</b> sul Raspberry (<code>shelly_emu.php</code>) o da <b>Meter</b> su cesana (<code>meter.php</code>). Il dettaglio di come il Raspberry decide ogni valore è in <code>batteria-shelly-simulato.html</code>.</p>

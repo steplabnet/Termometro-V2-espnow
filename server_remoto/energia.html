@@ -139,6 +139,7 @@ h2 { font-size: 16px; line-height: 24px; font-weight: 500; }
 .sc-batt { transition: opacity .4s; }
 .sc-stato circle { stroke: var(--card); stroke-width: 2.5; }
 .sc-stato use { fill: #fff; }
+.sc-msg { fill: var(--on-primary-c); font-size: 12.5px; font-weight: 500; text-anchor: middle; }
 .sc-batt.via { opacity: .35; }
 .sc-batt.carica .sc-fulmine { opacity: 1; animation: pulsa 1.6s ease-in-out infinite; }
 .cielo > g { opacity: 0; transition: opacity .6s; }
@@ -351,6 +352,7 @@ th:first-child { text-align: left; }
   <symbol id="i-meter" viewBox="0 0 24 24"><path d="M20.38 8.57l-1.23 1.85a8 8 0 0 1-.22 7.58H5.07A8 8 0 0 1 15.58 6.85l1.85-1.23A10 10 0 0 0 3.35 19a2 2 0 0 0 1.72 1h13.85a2 2 0 0 0 1.74-1 10 10 0 0 0-.27-10.44zm-9.79 6.84a2 2 0 0 0 2.83 0l5.66-8.49-8.49 5.66a2 2 0 0 0 0 2.83z"/></symbol>
   <symbol id="i-lucchetto" viewBox="0 0 24 24"><path d="M18 8h-1V6c0-2.760-2.240-5-5-5S7 3.240 7 6v2H6c-1.100 0-2 .900-2 2v10c0 1.100.900 2 2 2h12c1.100 0 2-.900 2-2V10c0-1.100-.900-2-2-2zm-6 9c-1.100 0-2-.900-2-2s.900-2 2-2 2 .900 2 2-.900 2-2 2zm3.100-9H8.900V6c0-1.710 1.390-3.100 3.100-3.100s3.100 1.390 3.100 3.100v2z"/></symbol>
   <symbol id="i-spina" viewBox="0 0 24 24"><path d="M16.010 7 16 3h-2v4h-4V3H8v4h-.010C7 6.990 6 7.990 6 8.990v5.490L9.500 18v3h5v-3l3.500-3.510v-5.500c0-1-1-2-1.990-1.990z"/></symbol>
+  <symbol id="i-calib" viewBox="0 0 24 24"><path d="M12 6v3l4-4-4-4v3c-4.420 0-8 3.580-8 8 0 1.570.460 3.030 1.240 4.260L6.700 14.800A5.870 5.870 0 0 1 6 12c0-3.310 2.690-6 6-6zm6.760 1.740L17.300 9.200c.440.840.700 1.790.700 2.800 0 3.310-2.690 6-6 6v-3l-4 4 4 4v-3c4.420 0 8-3.580 8-8 0-1.570-.460-3.030-1.240-4.260z"/></symbol>
   <symbol id="i-giu" viewBox="0 0 24 24"><path d="M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z"/></symbol>
 </svg>
 
@@ -376,7 +378,7 @@ th:first-child { text-align: left; }
       <p class="grande" id="casa">--</p>
       <p class="spiega" id="spiega">Aspetto la prima lettura.</p>
       <div class="scena">
-        <svg viewBox="0 0 460 206" role="img" aria-label="Disegno della casa con sole, rete elettrica e batteria">
+        <svg viewBox="0 0 460 222" role="img" aria-label="Disegno della casa con sole, rete elettrica e batteria">
           <g class="cielo" id="cielo">
             <g class="c-sole">
               <path class="c-raggi" stroke="#f5a300" stroke-width="4" stroke-linecap="round" d="M70 12v8M70 64v8M40 42h8M92 42h8M48.800 20.800l5.600 5.600M85.600 57.600l5.600 5.600M48.800 63.200l5.600-5.600M85.600 26.400l5.600-5.600"/>
@@ -419,6 +421,7 @@ th:first-child { text-align: left; }
             <circle id="sc-stato-bg" cx="417" cy="113" r="13"/>
             <use id="sc-stato-ico" href="#i-spunta" x="408" y="104" width="18" height="18"/>
           </g>
+          <text class="sc-msg" id="sc-msg" x="390" y="211"></text>
         </svg>
       </div>
       <div class="el" id="el" aria-label="Elettrodomestici" hidden></div>
@@ -1160,7 +1163,7 @@ setInterval(caricaPrese, 30000);
 var statoFermo = false;
 var STATI = {
   rete: ['spina', '#2a78d6'], blocco: ['lucchetto', '#ba1a1a'], solo: ['sole', '#b36b00'],
-  basso: ['lucchetto', '#5b6676'], limite: ['meter', '#7c3aed'], libera: ['spunta', '#0b8f6a']
+  calib: ['calib', '#0e7490'], basso: ['lucchetto', '#5b6676'], limite: ['meter', '#7c3aed'], libera: ['spunta', '#0b8f6a']
 };
 function statoBatteria(d) {
   var s = d && d.state, c = d && d.cfg;
@@ -1168,15 +1171,16 @@ function statoBatteria(d) {
   var eta = Object.keys(s.clients || {}).filter(function (ip) { return ip !== '127.0.0.1'; }).map(function (ip) { return s.clients[ip]; });
   if (!eta.length || Math.min.apply(null, eta) > 30 || s.sent_ts === null || d.now - s.sent_ts > 15) return null;
   var kwh = function (v) { return manca(v) ? '--' : n(v / 1000, 1) + ' kWh'; };
-  if (s.charging && s.note === 'carica') return ['rete', 'Carica dalla rete fino al ' + c.soc_stop + '%'];
-  if (s.note === 'blocco scarica') return ['blocco', 'Scarica bloccata: al ' + c.soc_hold + '% o sotto non cede energia'];
+  if (s.charging && s.note === 'carica') return ['rete', 'Carica dalla rete fino al ' + c.soc_stop + '%', 'Carica dalla rete'];
+  if (s.note === 'blocco scarica') return ['blocco', 'Scarica bloccata: al ' + c.soc_hold + '% o sotto non cede energia', 'Scarica bloccata'];
   if (s.note !== 'letture reali') return null;
-  if (s.capped && s.cap_why === 'solo carica') return ['solo', 'Solo carica fino al tramonto: oggi il sole previsto (' + kwh(s.solo && s.solo.previsto_wh) + ') non basta a riempirla (mancano ' + kwh(s.solo && s.solo.manca_wh) + ')'];
-  if (s.capped && s.cap_why === 'mattina') return ['blocco', 'Mattina sotto il ' + c.morning_soc + '%: non cede energia, si carica col sole'];
-  if (s.small) return ['basso', 'Consumo sotto ' + c.min_discharge_w + ' W: lo copre la rete'];
-  if (s.capped && s.cap_why === 'pomeriggio') return ['limite', s.cap_w ? 'Pomeriggio sotto il ' + c.afternoon_soc + '%: cede al massimo quanto dà il sole (' + fW(s.cap_w) + ')' : 'Pomeriggio sotto il ' + c.afternoon_soc + '% con poco sole: non cede energia'];
-  if (s.capped) return ['limite', 'Notte: cede al massimo ' + fW(c.night_max_w)];
-  return ['libera', 'Nessun limite: copre la casa e si carica col sole'];
+  if (s.capped && s.cap_why === 'calibrazione') return ['calib', 'Calibrazione: non arriva al 100% da più di ' + c.calib_days + ' giorni, non cede energia finché il sole non la riempie', 'Calibrazione'];
+  if (s.capped && s.cap_why === 'solo carica') return ['solo', 'Solo carica fino al tramonto: oggi il sole previsto (' + kwh(s.solo && s.solo.previsto_wh) + ') non basta a riempirla (mancano ' + kwh(s.solo && s.solo.manca_wh) + ')', 'Solo carica'];
+  if (s.capped && s.cap_why === 'mattina') return ['blocco', 'Mattina sotto il ' + c.morning_soc + '%: non cede energia, si carica col sole', 'Non scarica'];
+  if (s.small) return ['basso', 'Consumo sotto ' + c.min_discharge_w + ' W: lo copre la rete', 'Consumo basso'];
+  if (s.capped && s.cap_why === 'pomeriggio') return ['limite', s.cap_w ? 'Pomeriggio sotto il ' + c.afternoon_soc + '%: cede al massimo quanto dà il sole (' + fW(s.cap_w) + ')' : 'Pomeriggio sotto il ' + c.afternoon_soc + '% con poco sole: non cede energia', s.cap_w ? 'Max ' + fW(s.cap_w) : 'Non scarica'];
+  if (s.capped) return ['limite', 'Notte: cede al massimo ' + fW(c.night_max_w), 'Max ' + fW(c.night_max_w)];
+  return ['libera', 'Nessun limite: copre la casa e si carica col sole', 'Nessun limite'];
 }
 function caricaStato() {
   if (statoFermo || document.hidden) return;
@@ -1186,6 +1190,7 @@ function caricaStato() {
   }).then(statoBatteria, function () { return null; }).then(function (x) {
     var g = $('sc-stato');
     g.style.display = x ? '' : 'none';
+    $('sc-msg').textContent = x ? x[2] : '';
     $('sc-cassa').closest('svg').setAttribute('aria-label', 'Disegno della casa con sole, rete elettrica e batteria' + (x ? '. Batteria: ' + x[1] : ''));
     if (!x) return;
     var st = STATI[x[0]];

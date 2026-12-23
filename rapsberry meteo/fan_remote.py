@@ -87,7 +87,7 @@ PLUG_PAGE = "http://127.0.0.1/presa.php"         # checks hours, act and min its
 METER_PAGE = "http://127.0.0.1/shelly_emu.php"   # checks every setting itself
 METER_FIELDS = ("mode", "soc_start", "soc_hold", "soc_stop", "charge_w", "max_grid_w",
                 "offset_w", "min_discharge_w", "night_max_w", "afternoon_soc", "morning_soc",
-                "solo_free_soc")
+                "solo_free_soc", "calib_days")
 HUM_CFG = "/var/www/html/bagno_hum.json"
 HUM_STATE = "/dev/shm/bagno_hum_state.json"
 SCRIPT_CACHE = "/dev/shm/bagno_scripts.json"

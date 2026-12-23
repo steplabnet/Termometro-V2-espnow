@@ -177,6 +177,12 @@
   </div>
   <div class="no"></div>
   <div class="step">
+    <div class="q">La batteria <b>non arriva al 100%</b> da più di <b>3 giorni</b>?<br><small>L'ultima volta è salvata sulla SD (<code>~/Desktop/meteo/batt_full.json</code>), quindi resiste ai riavvii. Giorno e notte, estate e inverno</small></div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end stop"><b>Calibrazione: non scarica</b><small>Come il blocco scarica, finché non arriva al 100%: serve a ricalibrare la carica. Nel registro: <code>calibration ON</code> / <code>off</code></small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
     <div class="q">Dall'alba al tramonto, il <b>sole previsto</b> per il resto della giornata è <b>meno di quanto manca</b> alla batteria per essere piena?<br><small>Mancano (100 − carica)% di 5,12 kWh: al 20% mancano 4,1 kWh. Lo decide una volta al giorno, la prima volta dopo l'alba che ha la previsione (consigli.py) e la carica, e vale fino al tramonto, anche dopo un riavvio. Se la batteria arriva all'<b>80%</b> prima del tramonto finisce per il resto del giorno: valgono le regole qui sotto. Estate e inverno</small></div>
     <div class="yes"><span>SÌ</span></div>
     <div class="end stop"><b>Solo carica: non scarica</b><small>Come il blocco scarica: il prelievo dalla rete viene nascosto, il surplus del sole la carica. Nel registro: <code>solo carica ON today</code>, e all'80% <code>solo carica released</code></small></div>
@@ -269,6 +275,7 @@
   <tr><td>Scarica massima di notte</td><td class="n">150 W</td><td>Inverno, dal tramonto all'alba. 0: nessun limite</td></tr>
   <tr><td>Pomeriggio: limite al sole sotto</td><td class="n">70%</td><td>Inverno, dalle 12 al tramonto: scarica al massimo quanto produce il sole; con il sole sotto il consumo minimo non scarica. 0: mai</td></tr>
   <tr><td>Mattina: niente scarica sotto</td><td class="n">30%</td><td>Inverno, da quando il fotovoltaico produce almeno 20 W fino alle 12: non scarica, si carica solo con il surplus del sole; riprende al 31%. 0: mai</td></tr>
+  <tr><td>Calibrazione dopo</td><td class="n">3 giorni</td><td>Estate e inverno: se non arriva al 100% da più di questi giorni non scarica, giorno e notte, finché il sole non la riempie. 0: mai</td></tr>
   <tr><td>Solo carica: sblocco al</td><td class="n">80%</td><td>Estate e inverno: se all'alba il sole previsto non basta a riempire la batteria, fino al tramonto non scarica; a questa carica si sblocca per il resto del giorno. 0: regola spenta</td></tr>
   <tr><td>Correzione letture</td><td class="n">0 W</td><td>Aggiunta alle letture reali: positiva scarica di più, negativa carica di più</td></tr>
 </table>
