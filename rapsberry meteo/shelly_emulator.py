@@ -82,6 +82,8 @@ SUN_DOWN = -0.833                 # degrees: the sun's upper edge on the horizon
 AFTERNOON_FROM = 12               # local hour the afternoon starts; it ends at sunset
 PV_MAX_AGE = 60                   # s; older PV data = no afternoon cap
 PV_START_W = 20                   # W of PV that start the winter morning
+OVER_PV_W = 30                    # W; a charge this far above the PV comes from the grid
+GUARD_LOG_EVERY = 60              # s between two journal lines of the grid-charge guard
 
 # name -> (default, min, max); shelly_emu.php checks the same ranges
 PARAMS = {
@@ -247,6 +249,17 @@ class Control:
     soc_hold, so it only charges, from PV surplus. This comes before the night
     cap and before min_discharge_w. Released HOLD_RELEASE above the threshold.
 
+    Outside the winter charge from the grid, the battery must never charge
+    from the grid. A battery that is not discharging is never sent less than
+    the real export: a reading worked out from a wrong `rest` (a load switching
+    at a battery measurement) once sent -1345 W with +28 W on the grid, and the
+    battery charged at 1336 W with 371 W of PV. A discharging one may still
+    be sent down to minus its discharge, which stops it. And when the measured
+    charge is over the PV by OVER_PV_W while the grid imports, it is sent at
+    least the real import (at most its charge), so it comes down at once. Both
+    are real readings, taken at every poll, so the correction ends by itself
+    as the battery comes down. See no_grid_charge().
+
     With no fresh battery data, or while battery_bridge.py is charging it over
     Modbus, the readings go out unaltered.
     """
@@ -270,6 +283,8 @@ class Control:
         self.afternoon_low = False    # SoC under afternoon_soc (with hysteresis)
         self.morning_low = False      # SoC under morning_soc (with hysteresis)
         self.pv_day = None            # local date the PV started producing
+        self.guard = False            # the last value was raised by no_grid_charge()
+        self.guard_log = 0
         self.pv = None                # W, from ENERGY_PATH
         self.pv_ts = 0
         self.grid_log = deque(maxlen=40)
@@ -388,6 +403,7 @@ class Control:
         self.small_on = False
         self.capped = False
         self.cap_why = self.cap_w = None
+        self.guard = False
         self.night = sun_elevation(now) < SUN_DOWN
         if self.note == "blocco scarica":
             value = self.hold_reading(grid)
@@ -421,8 +437,34 @@ class Control:
             over = grid - self.cfg["max_grid_w"]
             if over > value:
                 value, self.limited = over, True
+        if self.note in ("letture reali", "blocco scarica"):
+            value = self.no_grid_charge(grid, value, now)
         self.real, self.sent, self.sent_ts = grid, value, int(now)
         return value
+
+    def no_grid_charge(self, grid, value, now):
+        """`value`, raised so a battery that is not discharging does not
+        charge from the grid; see the class notes."""
+        if now - self.battery_ts > BATTERY_MAX_AGE:
+            return value
+        charge = self.charge or 0
+        # No more than the real export; a discharging battery may still be
+        # told to stop (down to -its discharge), not to turn to grid charging.
+        floor = min(0, grid + self.cfg["offset_w"], charge)
+        over_pv = (charge > IDLE_W and grid > 0 and self.pv is not None
+                   and now - self.pv_ts <= PV_MAX_AGE
+                   and charge > self.pv + OVER_PV_W)
+        if over_pv:
+            floor = max(floor, min(grid, charge))
+        if value >= floor:
+            return value
+        self.guard = True
+        if now - self.guard_log >= GUARD_LOG_EVERY:
+            self.guard_log = now
+            pv = "?" if self.pv is None else f"{self.pv:.0f}"
+            log(f"grid charge stopped: sent {floor:.0f} W instead of {value:.0f} W "
+                f"(grid {grid:.0f} W, charge {charge:.0f} W, PV {pv} W)")
+        return floor
 
     def morning_hold(self, now):
         """Whether it is a winter morning with the SoC under morning_soc."""
@@ -505,7 +547,7 @@ class Control:
         self.next_state = now + STATE_INTERVAL
         state = {"ts": int(now), "mode": self.cfg["mode"], "note": self.note,
                  "charging": self.charging, "holding": self.holding,
-                 "small": self.small_on, "night": self.night,
+                 "small": self.small_on, "night": self.night, "guard": self.guard,
                  "capped": self.capped, "cap_why": self.cap_why, "cap_w": self.cap_w,
                  "since": self.since,
                  "limited": self.limited, "soc": self.soc, "charge": self.charge,

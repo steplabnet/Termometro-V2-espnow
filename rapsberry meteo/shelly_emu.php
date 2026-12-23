@@ -358,7 +358,7 @@ function emu_input(string $k, string $unit, string $help): void
       $('real').textContent = W(s.real);
       $('real-sub').textContent = s.real == null ? '' : s.real >= 0 ? 'prelievo' : 'immissione';
       $('sent').textContent = W(s.sent);
-      $('sent-sub').textContent = active || hold || s.small || s.capped ? 'alterata' : c.offset_w ? 'corretta' : 'uguale alla reale';
+      $('sent-sub').textContent = active || hold || s.small || s.capped || s.guard ? 'alterata' : c.offset_w ? 'corretta' : 'uguale alla reale';
       $('charge').textContent = s.charge == null ? '–' : W(Math.abs(s.charge));
       $('charge-sub').textContent = !battOk ? 'dato vecchio' : s.charge > 5 ? 'in carica' : s.charge < -5 ? 'in scarica' : 'ferma';
       $('soc').textContent = s.soc == null ? '–' : s.soc.toLocaleString('it-IT') + '%';
