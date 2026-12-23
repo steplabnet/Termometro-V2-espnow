@@ -167,7 +167,7 @@
   <div class="step">
     <div class="q">Stato <b>Blocco scarica</b>?</div>
     <div class="yes"><span>SÌ</span></div>
-    <div class="end stop"><b>Non scarica</b><small>Il prelievo dalla rete viene nascosto. Il surplus del sole si vede ancora, quindi può caricare</small></div>
+    <div class="end stop"><b>Non scarica</b><small>Il prelievo dalla rete viene nascosto. Il surplus del sole si vede ancora, quindi può caricare. Se resta a pochi W di carica dalla rete le si mandano quei W, così si spegne (vedi sotto)</small></div>
   </div>
   <div class="no"></div>
   <div class="step">
@@ -245,6 +245,7 @@
 <h3>Come si applica un limite</h3>
 <p>La batteria corregge la sua potenza ogni volta che riceve un valore, quindi un numero fisso la porterebbe al massimo. Per tenerla a un limite (500 W di carica, 150 W di scarica, la potenza del sole) le si manda invece <b>la distanza da quel limite</b>: quando ci arriva, riceve circa zero e resta lì.</p>
 <p>La potenza vera della batteria si misura solo ogni ~7 s. Nel frattempo il Raspberry la stima dalla rete, e tiene il valore anche entro il limite meno l'ultima scarica misurata. Così un carico che si accende tra due misure non la spinge oltre il limite. Al cambio di un carico può comunque superarlo per pochi secondi.</p>
+<p><b>Ferma davvero.</b> Per la batteria uno 0 vuol dire "resta come sei", non "spegniti". Il 23/12 sera, dopo la carica invernale, è rimasta in <i>Charge</i> a vuoto: prendeva 10 W dalla rete e dal pacco uscivano 22 W per tenere acceso l'inverter. Quando non deve scaricare, il Raspberry le manda quindi anche i pochi W (sotto i 20 W) che sta caricando dalla rete, come una piccola scarica che sta facendo: scende a 0 W in AC e passa in <i>Standby</i>. In Standby il pacco perde comunque circa 10 W: è il consumo proprio della batteria, e con il contatore non si può togliere.</p>
 
 <h2>3. Una giornata d'inverno</h2>
 <p>Il 23 dicembre, con le impostazioni attuali. Alba e tramonto cambiano ogni giorno: lo script li ricalcola.</p>
