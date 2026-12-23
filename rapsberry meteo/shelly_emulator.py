@@ -81,6 +81,7 @@ LAT, LON = 46.0186, 11.9931       # house, as in consigli.py: sunset and sunrise
 SUN_DOWN = -0.833                 # degrees: the sun's upper edge on the horizon
 AFTERNOON_FROM = 12               # local hour the afternoon starts; it ends at sunset
 PV_MAX_AGE = 60                   # s; older PV data = no afternoon cap
+PV_START_W = 20                   # W of PV that start the winter morning
 
 # name -> (default, min, max); shelly_emu.php checks the same ranges
 PARAMS = {
@@ -93,6 +94,7 @@ PARAMS = {
     "min_discharge_w": (150, 0, 1000),  # W, no discharge for a smaller demand; 0 = off
     "night_max_w": (200, 0, 2500),    # W, winter: discharge cap from sunset to sunrise; 0 = off
     "afternoon_soc": (70, 0, 100),    # %, winter afternoon below this: discharge <= PV; 0 = off
+    "morning_soc": (30, 0, 100),      # %, winter PV start to noon below this: no discharge; 0 = off
 }
 
 STATS_INTERVAL = 600              # seconds between summary lines in the journal
@@ -238,6 +240,13 @@ class Control:
     while the PV is also below the house use, it is sent a fixed 0. Released
     HOLD_RELEASE above the threshold; skipped without fresh PV data.
 
+    In the winter morning, from the first fresh PV reading of the day at
+    PV_START_W or more until AFTERNOON_FROM, with the SoC below morning_soc,
+    the battery gives nothing at all (a cloud later on does not end the
+    morning; no PV data, no morning): the reading is held as at
+    soc_hold, so it only charges, from PV surplus. This comes before the night
+    cap and before min_discharge_w. Released HOLD_RELEASE above the threshold.
+
     With no fresh battery data, or while battery_bridge.py is charging it over
     Modbus, the readings go out unaltered.
     """
@@ -259,6 +268,8 @@ class Control:
         self.cap_why = None           # ..."notte" or "pomeriggio"
         self.cap_w = None
         self.afternoon_low = False    # SoC under afternoon_soc (with hysteresis)
+        self.morning_low = False      # SoC under morning_soc (with hysteresis)
+        self.pv_day = None            # local date the PV started producing
         self.pv = None                # W, from ENERGY_PATH
         self.pv_ts = 0
         self.grid_log = deque(maxlen=40)
@@ -385,12 +396,16 @@ class Control:
             if (self.small and abs(self.charge or 0) <= IDLE_W
                     and value >= self.cfg["min_discharge_w"]):
                 self.small = False            # a load came on: act now
-            if (self.note == "letture reali" and self.cfg["min_discharge_w"]
+            winter = self.cfg["mode"] == "inverno" and self.note == "letture reali"
+            if winter and self.morning_hold(now):
+                value = self.hold_reading(grid)
+                self.capped, self.cap_why, self.cap_w = True, "mattina", 0
+            elif (self.note == "letture reali" and self.cfg["min_discharge_w"]
                     and self.small and now - self.battery_ts <= BATTERY_MAX_AGE
                     and self.soc is not None and self.soc < SMALL_SOC_MAX):
                 value = self.hold_reading(grid)
                 self.small_on = True
-            elif self.cfg["mode"] == "inverno" and self.note == "letture reali":
+            elif winter:
                 cap, why = self.winter_cap(now)
                 if cap is not None:
                     value = self.cap_reading(grid, value, cap, why)
@@ -408,6 +423,27 @@ class Control:
                 value, self.limited = over, True
         self.real, self.sent, self.sent_ts = grid, value, int(now)
         return value
+
+    def morning_hold(self, now):
+        """Whether it is a winter morning with the SoC under morning_soc."""
+        local = _time.localtime(now)
+        if local.tm_hour >= AFTERNOON_FROM:
+            return False
+        today = local.tm_yday
+        if (self.pv_day != today and not self.night and self.pv is not None
+                and self.pv >= PV_START_W and now - self.pv_ts <= PV_MAX_AGE):
+            log(f"PV started: {self.pv:.0f} W")
+            self.pv_day = today
+        if self.pv_day != today:
+            return False
+        limit = self.cfg["morning_soc"]
+        if self.morning_low:
+            limit += HOLD_RELEASE - 0.01      # released AT the upper level
+        low = bool(self.cfg["morning_soc"]) and self.soc is not None and self.soc < limit
+        if low != self.morning_low:
+            log(f"morning hold {'on' if low else 'off'}, SoC {self.soc} %")
+            self.morning_low = low
+        return low
 
     def winter_cap(self, now):
         """(W, why) the winter discharge is capped at now, or (None, None)."""
