@@ -635,7 +635,12 @@ class Control:
             return max(charge, min(0, now_charge))
         if charge > IDLE_W:               # on PV surplus: follow it, never below 0
             return min(grid, now_charge, charge)
-        return min(0, grid, charge)       # charge: take out the last few W
+        if charge > 0:
+            # A few W of grid charge: send them, so it comes to 0. A 0 means
+            # "carry on" to the battery: it stayed in Charge at ~10 W AC with
+            # ~22 W off the pack instead of its ~10 W Standby (2026-12-23).
+            return max(0, min(grid, charge))
+        return min(0, grid, charge)       # discharge: take out the last few W
 
     def publish(self, now, clients):
         if now >= self.next_point and self.real is not None:
