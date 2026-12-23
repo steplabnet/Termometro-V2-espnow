@@ -109,7 +109,7 @@
 </div>
 
 <h2>2. Il diagramma di flusso</h2>
-<p>A ogni richiesta della batteria il Raspberry legge la rete vera e fa due passi: prima capisce <b>in che stato</b> si trova, poi decide <b>quale valore mandare</b>. Le domande si leggono dall'alto: il primo SÌ decide.</p>
+<p>A ogni richiesta della batteria il Raspberry legge la rete vera e fa tre passi: prima capisce <b>in che stato</b> si trova, poi decide <b>quale valore mandare</b>, infine controlla che quel valore <b>non la faccia caricare dalla rete</b>. Le domande si leggono dall'alto: il primo SÌ decide.</p>
 
 <h3>Passo A — In che stato sono?</h3>
 <div class="card flow">
@@ -202,6 +202,33 @@
   <div class="no"></div>
   <div class="finish">Lettura reale: la batteria copre tutto il consumo</div>
 </div>
+
+<h3>Passo C — Il valore la fa caricare dalla rete?</h3>
+<p>Fuori dalla carica invernale la batteria deve caricarsi solo con il sole. Il 23/12 alle 11:13 un carico da 1,4 kW si è acceso proprio durante una misura della batteria: il Raspberry ha stimato male il consumo della casa e le ha mandato −1345 W con la rete a +28 W. La batteria ha caricato a 1336 W con 371 W di sole, quasi 1 kW dalla rete. Questo controllo lo impedisce.</p>
+<div class="card flow">
+  <div class="start">Valore deciso al passo B</div>
+  <div class="no go"></div>
+  <div class="step">
+    <div class="q">Stato <b>Carica dalla rete</b>, dati batteria vecchi o carica via Modbus?</div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end ok"><b>Valore invariato</b><small>Lì la carica dalla rete è voluta, o la batteria ignora il contatore</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">La batteria carica <b>più del fotovoltaico</b> (oltre 30 W) e la casa preleva dalla rete?<br><small>Succede quando si spegne un carico e la batteria sale troppo</small></div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end stop"><b>Le si manda almeno il prelievo vero</b><small>Al massimo quanto sta caricando. Scende subito alla quota di sole; il prelievo si rilegge a ogni richiesta, quindi la correzione finisce da sola</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">Il valore le direbbe di caricare <b>più di quanto la casa immette</b> davvero?<br><small>Succede quando la stima del consumo è sbagliata, per esempio con un carico che si accende durante una misura</small></div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end stop"><b>Le si manda l'immissione vera</b><small>0 se la casa preleva. Una batteria in scarica si può ancora fermare, ma non far girare in carica dalla rete</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="finish">Valore del passo B</div>
+</div>
+<p>Quando questo controllo interviene, la pagina mostra il valore inviato come <b>alterata</b> e nel registro del servizio compare <code>grid charge stopped</code>, al massimo una riga al minuto.</p>
 
 <h3>Come si applica un limite</h3>
 <p>La batteria corregge la sua potenza ogni volta che riceve un valore, quindi un numero fisso la porterebbe al massimo. Per tenerla a un limite (500 W di carica, 150 W di scarica, la potenza del sole) le si manda invece <b>la distanza da quel limite</b>: quando ci arriva, riceve circa zero e resta lì.</p>
