@@ -17,6 +17,7 @@
     --cap: #f1eafd; --cap-line: #7c3aed;
     --free: #e0f2fe; --free-line: #0284c7;
     --night: #e8ecf1; --night-line: #334155;
+    --calib: #dff4f7; --calib-line: #0e7490;
   }
   * { box-sizing: border-box; }
   body { margin: 0; font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--fg); }
@@ -61,10 +62,11 @@
 <div class="wrap">
 
 <h1>Batteria: come carica e scarica durante il giorno</h1>
-<p class="lead">Marstek Venus E 3.0 guidata dal contatore simulato sul Raspberry (<code>shelly_emulator.py</code>). Modalità <b>inverno</b>, impostazioni al 23/12/2026. Il diagramma si legge dall'alto, da mezzanotte a mezzanotte.</p>
+<p class="lead">Marstek Venus E 3.0 guidata dal contatore simulato sul Raspberry (<code>shelly_emulator.py</code>). Modalità <b>inverno</b>, impostazioni al 23/12/2026. Il diagramma si legge dall'alto: prima la calibrazione, che vale a qualsiasi ora, poi la giornata da mezzanotte a mezzanotte.</p>
 
 <div class="card">
   <div class="legenda" aria-hidden="true">
+    <span><i style="background:var(--calib);border-color:var(--calib-line)"></i>Calibrazione: non scarica, giorno e notte</span>
     <span><i style="background:var(--night);border-color:var(--night-line)"></i>Scarica limitata di notte</span>
     <span><i style="background:var(--free);border-color:var(--free-line)"></i>Nessun limite: scarica e carica col sole</span>
     <span><i style="background:var(--stop);border-color:var(--stop-line)"></i>Non scarica: carica solo col surplus del sole</span>
@@ -73,15 +75,34 @@
   </div>
 
   <div class="schema">
-  <svg viewBox="0 0 1000 760" role="img" aria-labelledby="sch-t sch-d">
+  <svg viewBox="0 0 1000 890" role="img" aria-labelledby="sch-t sch-d">
     <title id="sch-t">Diagramma a blocchi della giornata della batteria</title>
-    <desc id="sch-d">Di notte, fino all'alba, la batteria scarica al massimo 150 W. All'alba si chiede se il sole previsto per il resto della giornata basta a riempire la batteria. Se no, fino al tramonto la batteria non scarica mai e si carica solo con il surplus del sole; se però arriva all'80% prima del tramonto, si sblocca e valgono le regole di mattina e pomeriggio. Se sì: dall'alba a quando il fotovoltaico dà 20 W nessun limite; al mattino fino alle 12, sotto il 30% di carica, non scarica, altrimenti nessun limite; dalle 12 al tramonto, sotto il 70%, scarica al massimo quanto produce il sole e niente se il sole è sotto 150 W, altrimenti nessun limite. Dal tramonto a mezzanotte scarica al massimo 150 W.</desc>
+    <desc id="sch-d">Prima di tutto, a qualsiasi ora: se la batteria non arriva al 100% da più di 3 giorni è in calibrazione, non scarica mai, né di giorno né di notte, e si carica solo col sole finché non arriva al 100%; poi tornano le regole della giornata. Di notte, fino all'alba, la batteria scarica al massimo 150 W. All'alba si chiede se il sole previsto per il resto della giornata basta a riempire la batteria. Se no, fino al tramonto la batteria non scarica mai e si carica solo con il surplus del sole; se però arriva all'80% prima del tramonto, si sblocca e valgono le regole di mattina e pomeriggio. Se sì: dall'alba a quando il fotovoltaico dà 20 W nessun limite; al mattino fino alle 12, sotto il 30% di carica, non scarica, altrimenti nessun limite; dalle 12 al tramonto, sotto il 70%, scarica al massimo quanto produce il sole e niente se il sole è sotto 150 W, altrimenti nessun limite. Dal tramonto a mezzanotte scarica al massimo 150 W.</desc>
     <defs>
       <marker id="fr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
         <path d="M0 0L10 5L0 10z" fill="#1d2530"/>
       </marker>
     </defs>
 
+    <!-- 0: calibrazione, a qualsiasi ora -->
+    <rect x="340" y="20" width="320" height="86" rx="10" fill="var(--q)" stroke="var(--q-line)" stroke-width="2"/>
+    <text class="t" x="500" y="47" text-anchor="middle">A qualsiasi ora: più di 3 giorni</text>
+    <text class="t" x="500" y="68" text-anchor="middle">senza arrivare al 100%?</text>
+    <text class="s" x="500" y="91" text-anchor="middle">ultima volta salvata sulla SD · estate e inverno</text>
+    <line class="fr" x1="660" y1="63" x2="726" y2="63" marker-end="url(#fr)"/>
+    <text class="lab" x="693" y="55" text-anchor="middle">SÌ</text>
+    <rect x="730" y="14" width="250" height="100" rx="10" fill="var(--calib)" stroke="var(--calib-line)" stroke-width="2"/>
+    <text class="t" x="855" y="40" text-anchor="middle">Calibrazione</text>
+    <text class="r" x="855" y="63" text-anchor="middle">Non scarica mai, giorno e notte.</text>
+    <text class="r" x="855" y="81" text-anchor="middle">Si carica solo col sole</text>
+    <text class="r" x="855" y="99" text-anchor="middle">finché non arriva al 100%</text>
+    <path class="fr" d="M855 114V193H664" marker-end="url(#fr)"/>
+    <rect x="690" y="150" width="130" height="28" rx="8" fill="var(--surface)" stroke="var(--line)"/>
+    <text class="lab" x="755" y="169" text-anchor="middle">arriva al 100%</text>
+    <line class="fr" x1="500" y1="106" x2="500" y2="146" marker-end="url(#fr)"/>
+    <text class="lab" x="512" y="132">NO</text>
+
+    <g transform="translate(0 130)">
     <!-- A: notte -->
     <rect x="340" y="20" width="320" height="86" rx="10" fill="var(--night)" stroke="var(--night-line)" stroke-width="2"/>
     <text class="t" x="500" y="47" text-anchor="middle">Notte · da mezzanotte all'alba</text>
@@ -160,6 +181,7 @@
     <text class="t" x="500" y="677" text-anchor="middle">Sera · dal tramonto a mezzanotte</text>
     <text class="r" x="500" y="701" text-anchor="middle">Scarica al massimo 150 W</text>
     <text class="s" x="500" y="722" text-anchor="middle">domani all'alba si decide di nuovo</text>
+    </g>
   </svg>
   </div>
 </div>
