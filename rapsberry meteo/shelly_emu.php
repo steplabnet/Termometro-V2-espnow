@@ -283,6 +283,7 @@ function emu_input(string $k, string $unit, string $help): void
   <script>
     const $ = id => document.getElementById(id);
     const W = v => v == null ? '–' : (Math.round(v) || 0) + ' W';
+    const kWh = v => v == null ? '–' : (v / 1000).toFixed(1).replace('.', ',') + ' kWh';
     const hhmm = ts => new Date(ts * 1000).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
     const ICON = {
       ok: 'M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z',
@@ -351,7 +352,7 @@ function emu_input(string $k, string $unit, string $help): void
       else if (hold) status('hold', 'Scarica bloccata', `La carica dalla rete parte al ${c.soc_start}%`);
       else if (s.mode === 'inverno' && s.note !== 'letture reali') status(battOk ? 'ok' : 'bad', 'Inverno', s.note);
       else if (s.small) status('hold', 'Consumo basso', `Sotto ${c.min_discharge_w} W la batteria non scarica (fino al 99%)`);
-      else if (s.capped) status('hold', 'Scarica limitata', s.cap_why === 'mattina' ? `Sotto il ${c.morning_soc}% al mattino, con il sole, la batteria non cede nulla: si carica solo con il surplus del sole` : s.cap_why === 'pomeriggio' ? s.cap_w ? `Sotto il ${c.afternoon_soc}% nel pomeriggio la batteria cede al massimo quanto produce il sole (${W(s.cap_w)})` : `Sotto il ${c.afternoon_soc}% nel pomeriggio, con il sole sotto ${c.min_discharge_w} W, la batteria non cede nulla` : `Di notte la batteria cede al massimo ${c.night_max_w} W`);
+      else if (s.capped) status('hold', s.cap_why === 'solo carica' ? 'Solo carica fino al tramonto' : 'Scarica limitata', s.cap_why === 'solo carica' ? `Oggi il sole previsto (${kWh(s.solo && s.solo.previsto_wh)}) non basta a riempire la batteria (mancano ${kWh(s.solo && s.solo.manca_wh)}): fino al tramonto non cede nulla e si carica solo con il surplus del sole` : s.cap_why === 'mattina' ? `Sotto il ${c.morning_soc}% al mattino, con il sole, la batteria non cede nulla: si carica solo con il surplus del sole` : s.cap_why === 'pomeriggio' ? s.cap_w ? `Sotto il ${c.afternoon_soc}% nel pomeriggio la batteria cede al massimo quanto produce il sole (${W(s.cap_w)})` : `Sotto il ${c.afternoon_soc}% nel pomeriggio, con il sole sotto ${c.min_discharge_w} W, la batteria non cede nulla` : `Di notte la batteria cede al massimo ${c.night_max_w} W`);
       else if (s.mode === 'inverno') status('ok', 'Inverno, letture reali', `Scarica bloccata dal ${c.soc_hold}%` + (s.night && c.night_max_w ? `, di notte al massimo ${c.night_max_w} W` : ''));
       else status('ok', 'Estate, letture reali', c.offset_w ? `Corrette di ${c.offset_w} W` : 'Nessuna modifica');
 

@@ -48,6 +48,7 @@ TOPIC = "casa/consigli"
 METEO_DB = "/dev/shm/meteo.db"
 ENERGY_LATEST = "/dev/shm/energy_latest.json"
 BATTERY_LATEST = "/dev/shm/battery_latest.json"
+PREVISTO = "/dev/shm/pv_previsto.json"   # today's PV forecast, for shelly_emulator.py
 ORE_DB = os.environ.get("CONSIGLI_DB", "/home/admin/Desktop/meteo/consigli.db")
 STORICO_URL = "https://cesana.steplab.net/energia_api.php"
 LETTURA_MAX_ETA = 180       # seconds; older readings are not "now"
@@ -422,9 +423,34 @@ class Consigli:
             self.resa, self.fondo = impara(self.con, self.meteo, adesso)
             self.sett = None
 
+    def previsto(self, adesso):
+        """Today's PV forecast (Wh, whole day and from now on) to PREVISTO, for
+        shelly_emulator.py's "solo carica"; nothing without a fresh forecast."""
+        if not self.meteo or adesso - self.meteo_ts > METEO_MAX_ETA:
+            return
+        oggi, tutto, resto = locale(adesso).date(), 0.0, 0.0
+        for o in self.meteo:
+            d = locale(o["da"])
+            if d.date() != oggi:
+                continue
+            wh = o["gti"] * KWP * self.resa[d.hour]
+            tutto += wh
+            fine = o["da"] + 3600
+            if fine > adesso:
+                resto += wh * (min(1.0, (fine - adesso) / 3600))
+        v = {"ts": int(adesso), "meteo": int(self.meteo_ts), "giorno": oggi.isoformat(),
+             "giorno_wh": round(tutto), "resto_wh": round(resto)}
+        try:
+            with open(PREVISTO + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(v, f)
+            os.replace(PREVISTO + ".tmp", PREVISTO)
+        except OSError as e:
+            log(f"[previsto] {e}")
+
     def calcola(self, adesso):
         """The message, or None until there is a forecast to give."""
         self.aggiorna(adesso)
+        self.previsto(adesso)
         ora_si, soc = subito(adesso, self.meteo, self.resa)
         prima = self.soc is None
         if soc is not None:

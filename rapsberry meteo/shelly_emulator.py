@@ -83,6 +83,10 @@ AFTERNOON_FROM = 12               # local hour the afternoon starts; it ends at 
 PV_MAX_AGE = 60                   # s; older PV data = no afternoon cap
 PV_START_W = 20                   # W of PV that start the winter morning
 OVER_PV_W = 30                    # W; a charge this far above the PV comes from the grid
+FORECAST_PATH = "/dev/shm/pv_previsto.json"   # consigli.py: today's PV forecast
+FORECAST_MAX_AGE = 6 * 3600       # s; an older weather download is not used
+SOLO_FREE_SOC = 80                # %; "solo carica" ends here for the rest of the day
+BATTERY_WH = 5120                 # Venus E 3.0, as BATT_WH in consigli.py
 GUARD_LOG_EVERY = 60              # s between two journal lines of the grid-charge guard
 
 # name -> (default, min, max); shelly_emu.php checks the same ranges
@@ -249,6 +253,17 @@ class Control:
     soc_hold, so it only charges, from PV surplus. This comes before the night
     cap and before min_discharge_w. Released HOLD_RELEASE above the threshold.
 
+    "Solo carica", in both modes: from sunrise to sunset, when the PV forecast
+    for the rest of the day (consigli.py, FORECAST_PATH) is less than what the
+    battery lacks to be full ((100 - SoC) % of BATTERY_WH), the battery gives
+    nothing at all and only charges from PV surplus (hold_reading). It is
+    decided once a day, the first time after sunrise that a fresh forecast and
+    SoC are there, and holds until sunset, a restart included, unless the SoC
+    reaches SOLO_FREE_SOC first: then it ends for the rest of the day and the
+    usual rules apply (user's choice, 2026-12-23). This comes
+    before every other rule on real readings; the winter grid charge and the
+    soc_hold block go on as before.
+
     Outside the winter charge from the grid, the battery must never charge
     from the grid. A battery that is not discharging is never sent less than
     the real export: a reading worked out from a wrong `rest` (a load switching
@@ -283,6 +298,7 @@ class Control:
         self.afternoon_low = False    # SoC under afternoon_soc (with hysteresis)
         self.morning_low = False      # SoC under morning_soc (with hysteresis)
         self.pv_day = None            # local date the PV started producing
+        self.solo = None              # {"giorno", "on", "previsto_wh", "manca_wh", "soc"}: today's "solo carica"
         self.guard = False            # the last value was raised by no_grid_charge()
         self.guard_log = 0
         self.pv = None                # W, from ENERGY_PATH
@@ -300,6 +316,9 @@ class Control:
         if now - old.get("ts", 0) >= 600:
             return
         self.holding = old.get("holding") is True
+        solo = old.get("solo")
+        if isinstance(solo, dict) and solo.get("giorno") == _time.strftime("%Y-%m-%d", _time.localtime(now)):
+            self.solo = solo
         if old.get("charging") is True:
             self.charging = True
             self.since = old.get("since")
@@ -413,7 +432,10 @@ class Control:
                     and value >= self.cfg["min_discharge_w"]):
                 self.small = False            # a load came on: act now
             winter = self.cfg["mode"] == "inverno" and self.note == "letture reali"
-            if winter and self.morning_hold(now):
+            if self.note == "letture reali" and self.solo_carica(now):
+                value = self.hold_reading(grid)
+                self.capped, self.cap_why, self.cap_w = True, "solo carica", 0
+            elif winter and self.morning_hold(now):
                 value = self.hold_reading(grid)
                 self.capped, self.cap_why, self.cap_w = True, "mattina", 0
             elif (self.note == "letture reali" and self.cfg["min_discharge_w"]
@@ -465,6 +487,31 @@ class Control:
             log(f"grid charge stopped: sent {floor:.0f} W instead of {value:.0f} W "
                 f"(grid {grid:.0f} W, charge {charge:.0f} W, PV {pv} W)")
         return floor
+
+    def solo_carica(self, now):
+        """Whether today, sun up, is a "solo carica" day: see the class notes."""
+        if self.night:
+            return False
+        giorno = _time.strftime("%Y-%m-%d", _time.localtime(now))
+        if self.solo and self.solo.get("giorno") == giorno:
+            if (self.solo["on"] and self.soc is not None and self.soc >= SOLO_FREE_SOC
+                    and now - self.battery_ts <= BATTERY_MAX_AGE):
+                self.solo = dict(self.solo, on=False, libera=int(now))
+                log(f"solo carica released: SoC {self.soc} % >= {SOLO_FREE_SOC} %")
+            return self.solo["on"]
+        f = load_json(FORECAST_PATH)
+        prev = f.get("resto_wh")
+        if (f.get("giorno") != giorno or not isinstance(prev, (int, float))
+                or now - f.get("meteo", 0) > FORECAST_MAX_AGE
+                or self.soc is None or now - self.battery_ts > BATTERY_MAX_AGE):
+            return False                  # not decided yet: tried again at the next poll
+        manca = (100 - self.soc) / 100 * BATTERY_WH
+        on = prev < manca
+        self.solo = {"giorno": giorno, "on": on, "previsto_wh": round(prev),
+                     "manca_wh": round(manca), "soc": self.soc}
+        log(f"solo carica {'ON' if on else 'off'} today: forecast {prev / 1000:.2f} kWh, "
+            f"battery lacks {manca / 1000:.2f} kWh (SoC {self.soc} %)")
+        return on
 
     def morning_hold(self, now):
         """Whether it is a winter morning with the SoC under morning_soc."""
@@ -549,6 +596,7 @@ class Control:
                  "charging": self.charging, "holding": self.holding,
                  "small": self.small_on, "night": self.night, "guard": self.guard,
                  "capped": self.capped, "cap_why": self.cap_why, "cap_w": self.cap_w,
+                 "solo": self.solo,
                  "since": self.since,
                  "limited": self.limited, "soc": self.soc, "charge": self.charge,
                  "battery_ts": int(self.battery_ts), "real": self.real,

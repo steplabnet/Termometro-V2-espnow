@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Batteria: come carica e scarica durante il giorno</title>
+<style>
+  /* Tema chiaro, nessun font esterno: si apre anche senza internet.
+     Stessi colori di batteria-shelly-simulato.html. */
+  :root {
+    color-scheme: light;
+    --bg: #f4f6f8; --surface: #fff; --fg: #1d2530; --muted: #5b6676; --line: #d5dbe2;
+    --q: #e8eefc; --q-line: #2563eb;
+    --sole: #e7f6ec; --sole-line: #16a34a;
+    --stop: #fdecea; --stop-line: #dc2626;
+    --rete: #fff4e0; --rete-line: #d97706;
+    --cap: #f1eafd; --cap-line: #7c3aed;
+    --free: #e0f2fe; --free-line: #0284c7;
+    --night: #e8ecf1; --night-line: #334155;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--fg); }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 32px 20px 80px; }
+  h1 { font-size: 1.75rem; line-height: 1.2; margin: 0 0 .4rem; }
+  h2 { font-size: 1.25rem; margin: 2.25rem 0 .75rem; }
+  p, li { max-width: 72ch; }
+  .lead { color: var(--muted); margin: 0 0 1.25rem; }
+  code { font: .875em ui-monospace, Consolas, monospace; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 .3em; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 1.25rem; }
+
+  .legenda { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; font-size: .875rem; margin-bottom: 1rem; }
+  .legenda span { display: inline-flex; align-items: center; gap: .4rem; }
+  .legenda i { width: 22px; height: 14px; border-radius: 4px; border: 2px solid; display: inline-block; }
+
+  .schema { overflow-x: auto; }
+  .schema svg { display: block; width: 100%; min-width: 760px; height: auto; }
+  svg text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: var(--fg); }
+  svg .t { font-size: 15px; font-weight: 600; }
+  svg .r { font-size: 13.5px; }
+  svg .s { font-size: 12px; fill: var(--muted); }
+  svg .lab { font-size: 12px; font-weight: 700; fill: var(--muted); }
+  svg .fr { fill: none; stroke: var(--fg); stroke-width: 2; }
+
+  .sempre { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .75rem; }
+  .regola { border: 2px solid; border-radius: 10px; padding: .7rem .85rem; font-size: .9rem; position: relative; }
+  .regola b { display: block; }
+  .regola small { display: block; color: var(--muted); font-size: .8rem; line-height: 1.35; margin-top: .2rem; }
+  .regola .n { position: absolute; top: -11px; left: 10px; background: var(--fg); color: #fff; border-radius: 999px; font: 700 12px/20px system-ui; padding: 0 7px; }
+  .rete { background: var(--rete); border-color: var(--rete-line); }
+  .stop { background: var(--stop); border-color: var(--stop-line); }
+  .sole { background: var(--sole); border-color: var(--sole-line); }
+
+  table { width: 100%; border-collapse: collapse; font-size: .9rem; background: var(--surface); border-radius: 12px; overflow: hidden; }
+  th, td { text-align: left; padding: .55rem .75rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; background: var(--q); }
+  td.n { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Batteria: come carica e scarica durante il giorno</h1>
+<p class="lead">Marstek Venus E 3.0 guidata dal contatore simulato sul Raspberry (<code>shelly_emulator.py</code>). Modalità <b>inverno</b>, impostazioni al 23/12/2026. Il diagramma si legge dall'alto, da mezzanotte a mezzanotte.</p>
+
+<div class="card">
+  <div class="legenda" aria-hidden="true">
+    <span><i style="background:var(--night);border-color:var(--night-line)"></i>Scarica limitata di notte</span>
+    <span><i style="background:var(--free);border-color:var(--free-line)"></i>Nessun limite: scarica e carica col sole</span>
+    <span><i style="background:var(--stop);border-color:var(--stop-line)"></i>Non scarica: carica solo col surplus del sole</span>
+    <span><i style="background:var(--cap);border-color:var(--cap-line)"></i>Scarica al massimo quanto dà il sole</span>
+    <span><i style="background:var(--q);border-color:var(--q-line)"></i>Domanda</span>
+  </div>
+
+  <div class="schema">
+  <svg viewBox="0 0 1000 760" role="img" aria-labelledby="sch-t sch-d">
+    <title id="sch-t">Diagramma a blocchi della giornata della batteria</title>
+    <desc id="sch-d">Di notte, fino all'alba, la batteria scarica al massimo 150 W. All'alba si chiede se il sole previsto per il resto della giornata basta a riempire la batteria. Se no, fino al tramonto la batteria non scarica mai e si carica solo con il surplus del sole; se però arriva all'80% prima del tramonto, si sblocca e valgono le regole di mattina e pomeriggio. Se sì: dall'alba a quando il fotovoltaico dà 20 W nessun limite; al mattino fino alle 12, sotto il 30% di carica, non scarica, altrimenti nessun limite; dalle 12 al tramonto, sotto il 70%, scarica al massimo quanto produce il sole e niente se il sole è sotto 150 W, altrimenti nessun limite. Dal tramonto a mezzanotte scarica al massimo 150 W.</desc>
+    <defs>
+      <marker id="fr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0 0L10 5L0 10z" fill="#1d2530"/>
+      </marker>
+    </defs>
+
+    <!-- A: notte -->
+    <rect x="340" y="20" width="320" height="86" rx="10" fill="var(--night)" stroke="var(--night-line)" stroke-width="2"/>
+    <text class="t" x="500" y="47" text-anchor="middle">Notte · da mezzanotte all'alba</text>
+    <text class="r" x="500" y="71" text-anchor="middle">Scarica al massimo 150 W</text>
+    <text class="s" x="500" y="92" text-anchor="middle">Il resto della casa lo copre la rete</text>
+    <line class="fr" x1="500" y1="106" x2="500" y2="146" marker-end="url(#fr)"/>
+
+    <!-- B: decisione dell'alba -->
+    <rect x="340" y="150" width="320" height="92" rx="10" fill="var(--q)" stroke="var(--q-line)" stroke-width="2"/>
+    <text class="t" x="500" y="176" text-anchor="middle">All'alba: il sole previsto per oggi</text>
+    <text class="t" x="500" y="197" text-anchor="middle">basta a riempire la batteria?</text>
+    <text class="s" x="500" y="219" text-anchor="middle">previsto ≥ (100 − carica)% di 5,12 kWh</text>
+    <text class="s" x="500" y="235" text-anchor="middle">si decide una volta al giorno · estate e inverno</text>
+
+    <!-- NO: solo carica -->
+    <line class="fr" x1="340" y1="196" x2="254" y2="196" marker-end="url(#fr)"/>
+    <text class="lab" x="297" y="188" text-anchor="middle">NO</text>
+    <rect x="20" y="150" width="230" height="122" rx="10" fill="var(--stop)" stroke="var(--stop-line)" stroke-width="2"/>
+    <text class="t" x="135" y="177" text-anchor="middle">Solo carica</text>
+    <text class="t" x="135" y="197" text-anchor="middle">fino al tramonto</text>
+    <text class="r" x="135" y="222" text-anchor="middle">Non scarica mai.</text>
+    <text class="r" x="135" y="241" text-anchor="middle">Carica con il surplus</text>
+    <text class="r" x="135" y="259" text-anchor="middle">del sole</text>
+    <path class="fr" d="M135 272V693H336" marker-end="url(#fr)"/>
+    <text class="s" x="147" y="560" transform="rotate(-90 147 560)" text-anchor="middle">valgono solo le regole di sempre (sotto)</text>
+    <!-- sblocco all'80% -->
+    <path class="fr" d="M135 330H300V315H336" marker-end="url(#fr)"/>
+    <rect x="160" y="290" width="128" height="30" rx="8" fill="var(--surface)" stroke="var(--line)"/>
+    <text class="lab" x="224" y="310" text-anchor="middle">arriva all'80%</text>
+    <text class="s" x="224" y="348" text-anchor="middle">si sblocca per il</text>
+    <text class="s" x="224" y="363" text-anchor="middle">resto del giorno</text>
+
+    <!-- SÌ -->
+    <line class="fr" x1="500" y1="242" x2="500" y2="276" marker-end="url(#fr)"/>
+    <text class="lab" x="512" y="264">SÌ</text>
+
+    <!-- C: alba -> fotovoltaico 20 W -->
+    <rect x="340" y="280" width="320" height="70" rx="10" fill="var(--free)" stroke="var(--free-line)" stroke-width="2"/>
+    <text class="t" x="500" y="307" text-anchor="middle">Dall'alba a quando il sole dà 20 W</text>
+    <text class="r" x="500" y="331" text-anchor="middle">Nessun limite</text>
+    <line class="fr" x1="500" y1="350" x2="500" y2="388" marker-end="url(#fr)"/>
+
+    <!-- D: mattina -->
+    <rect x="340" y="392" width="320" height="86" rx="10" fill="var(--q)" stroke="var(--q-line)" stroke-width="2"/>
+    <text class="t" x="500" y="419" text-anchor="middle">Mattina, fino alle 12:</text>
+    <text class="t" x="500" y="440" text-anchor="middle">carica sotto il 30%?</text>
+    <text class="s" x="500" y="463" text-anchor="middle">si sblocca al 31% · solo inverno</text>
+    <path class="fr" d="M660 435H700M700 407V463"/>
+    <line class="fr" x1="700" y1="407" x2="726" y2="407" marker-end="url(#fr)"/>
+    <line class="fr" x1="700" y1="463" x2="726" y2="463" marker-end="url(#fr)"/>
+    <rect x="730" y="384" width="250" height="46" rx="10" fill="var(--stop)" stroke="var(--stop-line)" stroke-width="2"/>
+    <text class="r" x="745" y="403"><tspan font-weight="700">SÌ</tspan> · non scarica,</text>
+    <text class="r" x="745" y="421">carica solo col surplus del sole</text>
+    <rect x="730" y="442" width="250" height="42" rx="10" fill="var(--free)" stroke="var(--free-line)" stroke-width="2"/>
+    <text class="r" x="745" y="468"><tspan font-weight="700">NO</tspan> · nessun limite</text>
+    <line class="fr" x1="500" y1="478" x2="500" y2="516" marker-end="url(#fr)"/>
+
+    <!-- E: pomeriggio -->
+    <rect x="340" y="520" width="320" height="86" rx="10" fill="var(--q)" stroke="var(--q-line)" stroke-width="2"/>
+    <text class="t" x="500" y="547" text-anchor="middle">Pomeriggio, dalle 12 al tramonto:</text>
+    <text class="t" x="500" y="568" text-anchor="middle">carica sotto il 70%?</text>
+    <text class="s" x="500" y="591" text-anchor="middle">si sblocca al 71% · solo inverno</text>
+    <path class="fr" d="M660 563H700M700 536V604"/>
+    <line class="fr" x1="700" y1="536" x2="726" y2="536" marker-end="url(#fr)"/>
+    <line class="fr" x1="700" y1="604" x2="726" y2="604" marker-end="url(#fr)"/>
+    <rect x="730" y="504" width="250" height="64" rx="10" fill="var(--cap)" stroke="var(--cap-line)" stroke-width="2"/>
+    <text class="r" x="745" y="525"><tspan font-weight="700">SÌ</tspan> · scarica al massimo</text>
+    <text class="r" x="745" y="543">quanto produce il sole</text>
+    <text class="s" x="745" y="560">sole sotto 150 W: niente</text>
+    <rect x="730" y="583" width="250" height="42" rx="10" fill="var(--free)" stroke="var(--free-line)" stroke-width="2"/>
+    <text class="r" x="745" y="609"><tspan font-weight="700">NO</tspan> · nessun limite</text>
+    <line class="fr" x1="500" y1="606" x2="500" y2="646" marker-end="url(#fr)"/>
+
+    <!-- F: sera e notte -->
+    <rect x="340" y="650" width="320" height="90" rx="10" fill="var(--night)" stroke="var(--night-line)" stroke-width="2"/>
+    <text class="t" x="500" y="677" text-anchor="middle">Sera · dal tramonto a mezzanotte</text>
+    <text class="r" x="500" y="701" text-anchor="middle">Scarica al massimo 150 W</text>
+    <text class="s" x="500" y="722" text-anchor="middle">domani all'alba si decide di nuovo</text>
+  </svg>
+  </div>
+</div>
+
+<h2>Sempre, a qualsiasi ora</h2>
+<p>Queste regole valgono per tutta la giornata e vincono sulle fasce orarie del diagramma. Il numero è l'ordine in cui il Raspberry le controlla.</p>
+<div class="sempre">
+  <div class="regola rete"><span class="n">1</span><b>Carica al 16% o sotto: carica dalla rete</b><small>A 500 W fino al 20%. Se la casa supera 900 W di prelievo, la carica si riduce. Solo inverno</small></div>
+  <div class="regola stop"><span class="n">2</span><b>Carica al 20% o sotto: non scarica</b><small>Il sole in più la carica ancora. Riprende a scaricare al 21%. Solo inverno</small></div>
+  <div class="regola stop"><span class="n">3</span><b>La casa chiede meno di 150 W: non scarica</b><small>Il consumo lo copre la rete. Riparte a 150 W, si ferma sotto 120 W; non vale dal 99% in su. Estate e inverno</small></div>
+  <div class="regola sole"><span class="n">4</span><b>Mai carica dalla rete</b><small>Fuori dalla regola 1 la batteria si carica solo con il sole: un valore che la farebbe caricare dalla rete viene corretto subito. Estate e inverno</small></div>
+</div>
+
+<h2>In estate</h2>
+<p>In modalità <b>estate</b> la batteria segue le letture reali. Restano solo la decisione dell'alba ("solo carica"), il consumo sotto 150 W e il divieto di caricare dalla rete: niente limite di notte, niente regole di mattina e pomeriggio, niente carica dalla rete al 16%.</p>
+
+<h2>Esempio: 24 dicembre</h2>
+<table>
+  <tr><th>Dato</th><th>Valore</th><th>Da dove</th></tr>
+  <tr><td>Sole previsto per la giornata</td><td class="n">2,7 kWh</td><td>Irraggiamento previsto sui pannelli × 3 kWp × rendimento imparato (<code>consigli.py</code>)</td></tr>
+  <tr><td>Carica della batteria la sera prima</td><td class="n">19%</td><td>Batteria</td></tr>
+  <tr><td>Quanto manca per riempirla</td><td class="n">4,1 kWh</td><td>(100 − 19)% di 5,12 kWh</td></tr>
+  <tr><td>Decisione dell'alba</td><td class="n">Solo carica</td><td>2,7 kWh &lt; 4,1 kWh: fino al tramonto non scarica, a meno che arrivi all'80%</td></tr>
+</table>
+<p>I numeri dell'alba possono cambiare un po' rispetto a quelli della sera: si usano la previsione e la carica di quel momento. La previsione del giorno prima tende a essere ottimista (negli ultimi 30 giorni +17% sul totale), quindi in genere la regola scatta meno spesso di quanto servirebbe.</p>
+
+<h2>Le impostazioni</h2>
+<table>
+  <tr><th>Impostazione</th><th>Valore</th><th>Nel diagramma</th></tr>
+  <tr><td>Scarica massima di notte</td><td class="n">150 W</td><td>Notte e sera</td></tr>
+  <tr><td>Mattina: niente scarica sotto</td><td class="n">30%</td><td>Mattina</td></tr>
+  <tr><td>Pomeriggio: limite al sole sotto</td><td class="n">70%</td><td>Pomeriggio</td></tr>
+  <tr><td>Consumo minimo</td><td class="n">150 W</td><td>Regola 3; anche il sole minimo del pomeriggio</td></tr>
+  <tr><td>Inizio carica · Fine carica</td><td class="n">16% · 20%</td><td>Regola 1</td></tr>
+  <tr><td>Stop scarica</td><td class="n">20%</td><td>Regola 2</td></tr>
+  <tr><td>Solo carica</td><td class="n">sempre attiva</td><td>Decisione dell'alba (capacità 5,12 kWh, non si imposta). Finisce all'80% per il resto del giorno (fisso nello script)</td></tr>
+</table>
+<p>Si cambiano dalla pagina <b>Shelly simulato</b> sul Raspberry (<code>shelly_emu.php</code>) o da <b>Meter</b> su cesana (<code>meter.php</code>). Il dettaglio di come il Raspberry decide ogni valore è in <code>batteria-shelly-simulato.html</code>.</p>
+
+</div>
+</body>
+</html>
