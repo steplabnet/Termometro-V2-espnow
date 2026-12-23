@@ -547,6 +547,7 @@ th:first-child { text-align: left; }
       <h2 class="con-sub">Nuvole nelle prossime 12 ore</h2>
       <p class="sub" id="nv-testo"></p>
       <div id="g-nuvole"></div>
+      <p class="nota">Più il colore di una fascia è pieno, più quella parte di cielo è coperta. Tocca un'ora per leggere le percentuali.</p>
     </div>
 
     <div class="card larga" id="c-zero" hidden>
@@ -851,16 +852,16 @@ function nuvole() {
   var poi = h.cloud_cover[su] - v0 >= 25 ? ' Le nuvole aumentano: ' + n(h.cloud_cover[su]) + '% verso le ' + ora(h.time[su]) + '.' :
     v0 - h.cloud_cover[giu] >= 25 ? ' Il cielo si apre: ' + n(h.cloud_cover[giu]) + '% verso le ' + ora(h.time[giu]) + '.' : ' Più o meno così per tutte le 12 ore.';
   $('nv-testo').textContent = 'Alle ' + ora(h.time[a[0]]) + ' cielo ' + cielo(v0) + ' (' + n(v0) + '%).' + poi;
-  var pc = function (v) { return manca(v) ? '--' : n(v) + '%'; };
+  /* Una fascia per altezza: più è scura, più quella parte di cielo è coperta. */
   gNuv.dati({
-    tipo: 'linee', basso: true, unita: '%', min: 0, max: 100, vuoto: 'La previsione non è disponibile.',
-    descr: 'Parte del cielo coperta dalle nuvole, ora per ora, nelle prossime 12 ore.',
-    da: h.time[a[0]], a: h.time[a[a.length - 1]], serie: [{ nome: 'Nuvole', colore: C.ombra }],
-    righe: a.map(function (i) { return { t: h.time[i], v: [h.cloud_cover[i]] }; }),
-    valore: function (v) { return manca(v) ? '--' : n(v) + '% · ' + cielo(v); },
+    tipo: 'fasce', vuoto: 'La previsione non è disponibile.',
+    descr: 'Nuvole previste ora per ora nelle prossime 12 ore: alte, medie, basse e in totale.',
+    serie: ['Alte', 'Medie', 'Basse', 'Totale'].map(function (x) { return { nome: x, colore: C.altro }; }),
+    righe: a.map(function (i) { return { t: h.time[i], v: [h.cloud_cover_high[i], h.cloud_cover_mid[i], h.cloud_cover_low[i], h.cloud_cover[i]] }; }),
+    valore: function (v) { return manca(v) ? '--' : n(v) + '%'; },
     titolo: function (k) { return quandoOra(h.time[a[k]]); },
-    extra: function (k) { var i = a[k]; return ['Basse · medie · alte', pc(h.cloud_cover_low[i]) + ' · ' + pc(h.cloud_cover_mid[i]) + ' · ' + pc(h.cloud_cover_high[i])]; },
-    tacche: function (W) { return a.filter(function (i) { return numOra(h.time[i]) % (W < 420 ? 3 : 2) === 0; }).map(function (i) { return [h.time[i], ora(h.time[i])]; }); }
+    extra: function (k) { return ['Cielo', cielo(h.cloud_cover[a[k]])]; },
+    tacche: function (W) { return a.map(function (i, k) { return [k, String(numOra(h.time[i]))]; }).filter(function (x) { return x[1] % (W < 420 ? 3 : 2) === 0; }); }
   });
 }
 
