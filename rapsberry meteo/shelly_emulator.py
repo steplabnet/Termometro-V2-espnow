@@ -85,7 +85,6 @@ PV_START_W = 20                   # W of PV that start the winter morning
 OVER_PV_W = 30                    # W; a charge this far above the PV comes from the grid
 FORECAST_PATH = "/dev/shm/pv_previsto.json"   # consigli.py: today's PV forecast
 FORECAST_MAX_AGE = 6 * 3600       # s; an older weather download is not used
-SOLO_FREE_SOC = 80                # %; "solo carica" ends here for the rest of the day
 BATTERY_WH = 5120                 # Venus E 3.0, as BATT_WH in consigli.py
 GUARD_LOG_EVERY = 60              # s between two journal lines of the grid-charge guard
 
@@ -101,6 +100,7 @@ PARAMS = {
     "night_max_w": (200, 0, 2500),    # W, winter: discharge cap from sunset to sunrise; 0 = off
     "afternoon_soc": (70, 0, 100),    # %, winter afternoon below this: discharge <= PV; 0 = off
     "morning_soc": (30, 0, 100),      # %, winter PV start to noon below this: no discharge; 0 = off
+    "solo_free_soc": (80, 0, 100),    # %, "solo carica" ends here for the rest of the day; 0 = no solo carica
 }
 
 STATS_INTERVAL = 600              # seconds between summary lines in the journal
@@ -259,8 +259,9 @@ class Control:
     nothing at all and only charges from PV surplus (hold_reading). It is
     decided once a day, the first time after sunrise that a fresh forecast and
     SoC are there, and holds until sunset, a restart included, unless the SoC
-    reaches SOLO_FREE_SOC first: then it ends for the rest of the day and the
-    usual rules apply (user's choice, 2026-12-23). This comes
+    reaches solo_free_soc first (80 %): then it ends for the rest of the day
+    and the usual rules apply (user's choice, 2026-12-23). solo_free_soc = 0
+    turns the rule off. This comes
     before every other rule on real readings; the winter grid charge and the
     soc_hold block go on as before.
 
@@ -490,14 +491,15 @@ class Control:
 
     def solo_carica(self, now):
         """Whether today, sun up, is a "solo carica" day: see the class notes."""
-        if self.night:
+        if self.night or not self.cfg["solo_free_soc"]:
             return False
         giorno = _time.strftime("%Y-%m-%d", _time.localtime(now))
         if self.solo and self.solo.get("giorno") == giorno:
-            if (self.solo["on"] and self.soc is not None and self.soc >= SOLO_FREE_SOC
+            free = self.cfg["solo_free_soc"]
+            if (self.solo["on"] and self.soc is not None and self.soc >= free
                     and now - self.battery_ts <= BATTERY_MAX_AGE):
                 self.solo = dict(self.solo, on=False, libera=int(now))
-                log(f"solo carica released: SoC {self.soc} % >= {SOLO_FREE_SOC} %")
+                log(f"solo carica released: SoC {self.soc} % >= {free} %")
             return self.solo["on"]
         f = load_json(FORECAST_PATH)
         prev = f.get("resto_wh")

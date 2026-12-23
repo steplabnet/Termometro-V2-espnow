@@ -18,10 +18,11 @@ const EMU_PARAMS = [
     'night_max_w' => [200, 0, 2500],
     'afternoon_soc' => [70, 0, 100],
     'morning_soc' => [30, 0, 100],
+    'solo_free_soc' => [80, 0, 100],
 ];
 const EMU_NAMES = [
     'soc_hold' => 'Stop scarica', 'soc_start' => 'Inizio carica', 'soc_stop' => 'Fine carica', 'charge_w' => 'Potenza di carica',
-    'max_grid_w' => 'Prelievo massimo', 'offset_w' => 'Correzione letture', 'min_discharge_w' => 'Consumo minimo', 'night_max_w' => 'Scarica massima di notte', 'afternoon_soc' => 'Pomeriggio: limite al sole sotto', 'morning_soc' => 'Mattina: niente scarica sotto',
+    'max_grid_w' => 'Prelievo massimo', 'offset_w' => 'Correzione letture', 'min_discharge_w' => 'Consumo minimo', 'night_max_w' => 'Scarica massima di notte', 'afternoon_soc' => 'Pomeriggio: limite al sole sotto', 'morning_soc' => 'Mattina: niente scarica sotto', 'solo_free_soc' => 'Solo carica: sblocco al',
 ];
 
 function emu_json(string $path): ?array
@@ -265,6 +266,7 @@ function emu_input(string $k, string $unit, string $help): void
           <?php
           emu_input('offset_w', 'W', 'Positiva: scarica di più. Negativa: carica di più. 0: nessuna modifica');
           emu_input('min_discharge_w', 'W', 'Se la casa chiede meno, la batteria non scarica, salvo se è al 99% o più. 0: scarica sempre');
+          emu_input('solo_free_soc', '%', 'Se all\'alba il sole previsto non basta a riempire la batteria, fino al tramonto non scarica e si carica solo col sole; a questa carica si sblocca per il resto del giorno. Estate e inverno. 0: regola spenta');
           ?>
         </div>
       </fieldset>
@@ -352,7 +354,7 @@ function emu_input(string $k, string $unit, string $help): void
       else if (hold) status('hold', 'Scarica bloccata', `La carica dalla rete parte al ${c.soc_start}%`);
       else if (s.mode === 'inverno' && s.note !== 'letture reali') status(battOk ? 'ok' : 'bad', 'Inverno', s.note);
       else if (s.small) status('hold', 'Consumo basso', `Sotto ${c.min_discharge_w} W la batteria non scarica (fino al 99%)`);
-      else if (s.capped) status('hold', s.cap_why === 'solo carica' ? 'Solo carica fino al tramonto' : 'Scarica limitata', s.cap_why === 'solo carica' ? `Oggi il sole previsto (${kWh(s.solo && s.solo.previsto_wh)}) non basta a riempire la batteria (mancano ${kWh(s.solo && s.solo.manca_wh)}): fino al tramonto non cede nulla e si carica solo con il surplus del sole` : s.cap_why === 'mattina' ? `Sotto il ${c.morning_soc}% al mattino, con il sole, la batteria non cede nulla: si carica solo con il surplus del sole` : s.cap_why === 'pomeriggio' ? s.cap_w ? `Sotto il ${c.afternoon_soc}% nel pomeriggio la batteria cede al massimo quanto produce il sole (${W(s.cap_w)})` : `Sotto il ${c.afternoon_soc}% nel pomeriggio, con il sole sotto ${c.min_discharge_w} W, la batteria non cede nulla` : `Di notte la batteria cede al massimo ${c.night_max_w} W`);
+      else if (s.capped) status('hold', s.cap_why === 'solo carica' ? 'Solo carica fino al tramonto' : 'Scarica limitata', s.cap_why === 'solo carica' ? `Oggi il sole previsto (${kWh(s.solo && s.solo.previsto_wh)}) non basta a riempire la batteria (mancano ${kWh(s.solo && s.solo.manca_wh)}): fino al tramonto non cede nulla e si carica solo con il surplus del sole; si sblocca al ${c.solo_free_soc}%` : s.cap_why === 'mattina' ? `Sotto il ${c.morning_soc}% al mattino, con il sole, la batteria non cede nulla: si carica solo con il surplus del sole` : s.cap_why === 'pomeriggio' ? s.cap_w ? `Sotto il ${c.afternoon_soc}% nel pomeriggio la batteria cede al massimo quanto produce il sole (${W(s.cap_w)})` : `Sotto il ${c.afternoon_soc}% nel pomeriggio, con il sole sotto ${c.min_discharge_w} W, la batteria non cede nulla` : `Di notte la batteria cede al massimo ${c.night_max_w} W`);
       else if (s.mode === 'inverno') status('ok', 'Inverno, letture reali', `Scarica bloccata dal ${c.soc_hold}%` + (s.night && c.night_max_w ? `, di notte al massimo ${c.night_max_w} W` : ''));
       else status('ok', 'Estate, letture reali', c.offset_w ? `Corrette di ${c.offset_w} W` : 'Nessuna modifica');
 
