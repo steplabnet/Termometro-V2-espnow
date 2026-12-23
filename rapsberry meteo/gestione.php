@@ -265,7 +265,7 @@ $h = fn($s) => htmlspecialchars((string)$s, ENT_QUOTES);
         let c, kind = '', t;
         if (p.online === false) { c = 'Non in linea'; kind = 'bad'; t = 'La presa non risponde'; }
         else if (!p.attiva) { c = 'Senza prenotazione'; t = 'Parte appena lo avvii'; }
-        else if (p.stato === 'prenotata') { c = 'Prenotato'; kind = 'on'; t = p.avvio ? 'Sta partendo' : 'Parte col sole' + (p.partenza || p.entro ? ' o alle ' + hhmm(p.partenza || p.entro) : ''); }
+        else if (p.stato === 'prenotata') { c = 'Prenotato'; kind = 'on'; t = p.avvio ? 'Sta partendo' : p.dopoCaldo ? 'Dopo il ' + p.dopoCaldo.n + '° riscaldamento della ' + p.dopoCaldo.nome.toLowerCase() + (p.partenza ? ', verso le ' + hhmm(p.partenza) : '') : 'Parte col sole' + (p.partenza || p.entro ? ' o alle ' + hhmm(p.partenza || p.entro) : ''); }
         else if (p.stato === 'attiva') { c = 'In funzione'; kind = 'on'; t = 'Partito alle ' + hhmm(p.partita) + (p.fase ? ' · ' + p.fase : ''); }
         else { c = p.fase ? 'In funzione' : 'Pronto'; kind = p.fase ? 'on' : ''; t = p.fase || (p.output === false ? 'Presa spenta' : 'Avvialo: il ciclo si prenota da solo'); }
         chip(f('chip'), c, kind);

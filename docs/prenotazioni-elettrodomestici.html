@@ -107,6 +107,15 @@
     <li>"Avvia adesso" non conta come partenza automatica: non fa aspettare l'altro.</li>
   </ul>
 </div>
+<div class="card">
+  <p><b>Lavatrice dopo la lavastoviglie.</b> Se la lavatrice è prenotata e il ciclo della lavastoviglie è in corso (è partita prima, oppure era già accesa):</p>
+  <ul>
+    <li>la lavatrice aspetta la fine del <b>terzo riscaldamento</b> della lavastoviglie e parte <b>10 secondi</b> dopo, senza i 30 minuti di distacco;</li>
+    <li>nel profilo acquisito la lavastoviglie scalda 4 volte a circa 2 kW: il terzo riscaldamento finisce circa <b>47 minuti</b> dopo la partenza, poi per circa 55 minuti assorbe 50 W, e infine scalda la quarta volta;</li>
+    <li>vale se la lavastoviglie è partita col sole o all'ora limite, oppure se per la lavatrice c'è già sole a sufficienza o è arrivata la sua ora limite. Con la lavastoviglie accesa a mano di sera, la lavatrice resta prenotata e parte con le regole normali;</li>
+    <li>con un programma che scalda meno di 3 volte, la lavatrice aspetta che la lavastoviglie abbia finito di scaldare, poi valgono le regole normali.</li>
+  </ul>
+</div>
 
 <h2>6. Dopo la partenza</h2>
 <div class="card">
@@ -130,6 +139,7 @@
   <tr><td>Un'altra presa scalda</td><td class="n">100 W</td><td>Sopra questa potenza un ciclo prenotato aspetta; finisce dopo 2 min sotto</td></tr>
   <tr><td>Partenza vista</td><td class="n">5 W</td><td>Sopra questa potenza l'elettrodomestico è partito</td></tr>
   <tr><td>Attesa prima di spegnere</td><td class="n">10 s</td><td>Dalla partenza vista al taglio della presa</td></tr>
+  <tr><td>Lavatrice dopo la lavastoviglie</td><td class="n">3° + 10 s</td><td>Riscaldamento della lavastoviglie (sopra 1000 W) dopo cui parte la lavatrice, e attesa dalla sua fine</td></tr>
   <tr><td>Durata di un ciclo</td><td class="n">4 h</td><td>Poi la presa torna libera</td></tr>
   <tr><td>Partenza mancata</td><td class="n">8 h</td><td>Oltre questo ritardo (Raspberry spento) si passa alle 11:00 dopo</td></tr>
 </table>

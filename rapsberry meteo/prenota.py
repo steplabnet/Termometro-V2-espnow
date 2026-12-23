@@ -22,6 +22,16 @@ apart, so two heaters never start together, and none starts by itself while
 another plug draws more than CARICO_W (its appliance is heating water): it
 waits until that plug has stayed below for CARICO_FINE.
 
+Washing machine after the dishwasher: when the washing machine is booked and
+the dishwasher's cycle is running (it started first, or was already on), the
+washing machine waits for the end of the dishwasher's TERZO_CALDO-th heating
+(3: the acquired profile heats 4 times, the 3rd ends ~47 min after the start,
+then ~55 min at 50 W) and starts DOPO_CALDO seconds after it, without the
+DISTACCO. That is when the dishwasher's cycle is a daytime one (it started for
+the sun or the hour) or the washing machine's own sun or hour has come;
+otherwise, or with a programme that heats fewer times, the usual rules hold
+once the dishwasher is past its heatings.
+
 If the Pi is down nothing is booked and the appliances simply run. The state
 is kept on the SD card (STATO, written only when it changes), so a reboot keeps
 the bookings. The pages read RAM (what is shown, rewritten every few seconds)
@@ -92,6 +102,8 @@ GIRI_W = 250.0          # W; washing machine between this and CALDO_W: spinning
 GIRI_ORA = 20           # s of it that make the spin of now
 GIRI_MIN = 60           # s of it that count as a spin done
 GIRI_BUCO = 30          # s outside it that do not split one spin
+TERZO_CALDO = 3         # the washing machine starts after this heating of the dishwasher...
+DOPO_CALDO = 10         # ...this many s after the dishwasher went below CALDO_W
 FINE_DOPO = 180         # s below SALITA_W after a spin: the washing machine is done
 SCRIVI_OGNI = 5         # s between two RAM writes when nothing changes
 
@@ -211,20 +223,33 @@ def riscaldamenti_curva(v):
     return len(riscaldamenti([(60 * i, 60 * (i + 1), w) for i, w in enumerate(v)]))
 
 
-def attesi(path=None):
-    """Heatings of the dishwasher's last uses (median of up to 3), or None."""
+def profilo_lavastoviglie(path=None):
+    """(heatings of the dishwasher's last uses, s from its start to the end of
+    its TERZO_CALDO-th heating), each the median of up to 3, or None."""
     try:
         con = sqlite3.connect(f"file:{path or CICLI_DB}?mode=ro", uri=True, timeout=5)
         try:
-            v = [riscaldamenti_curva(json.loads(c)) for (c,) in con.execute(
+            curve = [json.loads(c) for (c,) in con.execute(
                 "SELECT curva FROM cicli WHERE apparecchio = 'Lavastoviglie' AND NOT interrotto "
                 "ORDER BY da DESC LIMIT 3")]
         finally:
             con.close()
     except (sqlite3.Error, ValueError, TypeError):
-        return None
-    v = sorted(n for n in v if n)
-    return v[len(v) // 2] if v else None
+        return None, None
+    n, terzo = [], []
+    for v in curve:
+        r = riscaldamenti([(60 * i, 60 * (i + 1), w) for i, w in enumerate(v)])
+        if r:
+            n.append(len(r))
+        if len(r) >= TERZO_CALDO:
+            terzo.append(r[TERZO_CALDO - 1][1])
+    mediana = lambda x: sorted(x)[len(x) // 2] if x else None
+    return mediana(n), mediana(terzo)
+
+
+def attesi(path=None):
+    """Heatings of the dishwasher's last uses (median of up to 3), or None."""
+    return profilo_lavastoviglie(path)[0]
 
 
 def ferma(finiti, adesso, partita):
@@ -322,6 +347,7 @@ class Presa:
         self.riarma = None      # cancelled: when the plug was asked on again, armed at once
         self.tagli = []         # cut times, for presa_profilo.py
         self.carico = None      # last time it drew more than CARICO_W
+        self.sotto_caldo = None  # since when it draws below CALDO_W (None: above, or not known)
 
 
 class Prenota:
@@ -340,6 +366,8 @@ class Prenota:
         self.cmd_mtime = None
         self.cambiato = False
         self.fasi = {}          # plug -> phase of the dishwasher on it
+        self.caldi = {}         # dishwasher plug -> {"da": start of its use, "caldi": [(a, b)]}
+        self.attesi, self.terzo = None, None     # profilo_lavastoviglie()
         self.lock = threading.Lock()
 
     # ── what the plug says ──
@@ -438,12 +466,18 @@ class Prenota:
         sole = f"il sole dà {AVANZO_W / 1000:g} kW più dei consumi per {AVANZO_PER // 60} min con la batteria almeno al {BATT_MIN:g}%"
         if prima == "libera" and stato == "prenotata":
             t = self.partenze(adesso).get(k) or s.get("entro") or adesso
-            testo = f"🕒 {n} prenotata. Parte quando {sole}, al più tardi {ora_txt(t, adesso)}."
+            lv = self.dopo_lavastoviglie(k)
+            if lv:
+                testo = (f"🕒 {n} prenotata. Parte {DOPO_CALDO} s dopo il {TERZO_CALDO}° riscaldamento "
+                         f"della {self.nome(lv).lower()}, verso {ora_txt(t, adesso).removeprefix('alle ')}.")
+            else:
+                testo = f"🕒 {n} prenotata. Parte quando {sole}, al più tardi {ora_txt(t, adesso)}."
         elif stato == "attiva" and prima == "libera" and s.get("come") == "sole":
             testo = f"▶️ {n} partita subito, senza prenotazione: c'è abbastanza sole{self.energia()}."
         elif stato == "attiva" and prima == "prenotata":
             perche = {"sole": f"c'è abbastanza sole{self.energia()}", "ora": f"è arrivata l'ora limite delle {ORA_LIMITE}:00",
-                      "forzata": "avviata dalla pagina", "manuale": "presa accesa a mano"}.get(s.get("come"), s.get("come"))
+                      "forzata": "avviata dalla pagina", "manuale": "presa accesa a mano",
+                      "lavastoviglie": f"la lavastoviglie ha finito il {TERZO_CALDO}° riscaldamento"}.get(s.get("come"), s.get("come"))
             testo = f"▶️ {n} partita {ora_txt(adesso, adesso)}: {perche}."
         else:
             return
@@ -507,6 +541,11 @@ class Prenota:
             for p in self.prese.values():
                 if p.online and p.output and p.power is not None and p.power > CARICO_W:
                     p.carico = adesso
+                if p.online is False or p.output is False or (p.power is not None and p.power < CALDO_W):
+                    if p.sotto_caldo is None:
+                        p.sotto_caldo = adesso
+                elif p.power is not None:
+                    p.sotto_caldo = None
             # The first booked starts first.
             for k in sorted(self.prese, key=lambda k: self.stato[k].get("da") or 0):
                 st = self.stato[k]["stato"]
@@ -540,7 +579,7 @@ class Prenota:
             p.salita = adesso
             log(f"[{k}] start seen ({p.power:.1f} W): off in {ATTESA} s")
         if adesso - p.salita >= ATTESA:
-            if self.sole_ok(adesso) and not self.scalda(k, adesso):
+            if self.sole_ok(adesso) and not self.scalda(k, adesso) and not self.dopo_lavastoviglie(k):
                 # Nothing to wait for: no off and on again.
                 self.ultimo_avvio = int(adesso)
                 self.passa(k, "attiva", adesso, da=int(adesso), partita=int(p.salita), come="sole")
@@ -555,6 +594,30 @@ class Prenota:
         """The name of another plug whose appliance is heating, or None."""
         return next((p.nome for j, p in self.prese.items()
                      if j != k and p.carico is not None and adesso - p.carico < CARICO_FINE), None)
+
+    def dopo_lavastoviglie(self, k):
+        """The dishwasher's plug when k feeds the washing machine and the
+        dishwasher's cycle is running, else None."""
+        nomi = presa_profilo.leggi_config()[0]
+        if nomi.get(k) != "Lavatrice":
+            return None
+        return next((j for j, n in nomi.items() if n == "Lavastoviglie" and j != k and j in self.prese
+                     and self.caldi.get(j) and self.stato[j]["stato"] != "prenotata"), None)
+
+    def terzo_finito(self, j, adesso):
+        """The dishwasher on j is past its TERZO_CALDO-th heating by DOPO_CALDO s."""
+        c, p = self.caldi[j]["caldi"], self.prese[j]
+        return (len(c) >= TERZO_CALDO and p.sotto_caldo is not None
+                and p.sotto_caldo > c[TERZO_CALDO - 1][0] and adesso - p.sotto_caldo >= DOPO_CALDO)
+
+    def giorno_ok(self, j, k, adesso):
+        """The washing machine on k may go with the dishwasher on j: its cycle
+        started for the sun or the hour, or k's own sun or hour has come."""
+        s = self.stato[j]
+        if s["stato"] == "attiva" and s.get("come") in ("sole", "ora"):
+            return True
+        entro = int(self.stato[k].get("entro") or prossimo_limite(self.stato[k].get("da") or adesso))
+        return adesso >= entro or (self.sopra_da is not None and adesso - self.sopra_da >= AVANZO_PER)
 
     def sole_ok(self, adesso):
         return (self.sopra_da is not None and adesso - self.sopra_da >= AVANZO_PER
@@ -586,8 +649,14 @@ class Prenota:
             log(f"[{k}] start of {datetime.fromtimestamp(entro, TZ):%d/%m %H:%M} missed: moved on")
             return
         perche = None
+        lv = self.dopo_lavastoviglie(k)
+        dopo = lv and self.terzo_finito(lv, adesso)
         if p.forza:
             perche = "forzata"
+        elif dopo and self.giorno_ok(lv, k, adesso):
+            perche = "lavastoviglie"
+        elif lv and not dopo:
+            pass                        # wait for the dishwasher's TERZO_CALDO-th heating
         elif self.scalda(k, adesso):
             pass                        # wait for the other one to stop heating
         elif adesso >= entro and adesso - self.ultimo_avvio >= DISTACCO:
@@ -609,8 +678,9 @@ class Prenota:
     def guarda_fasi(self, adesso, ram=presa_profilo.RAM):
         nomi = presa_profilo.leggi_config()[0]
         if adesso - getattr(self, "attesi_ts", 0) >= 600:
-            self.attesi_ts, self.attesi = adesso, attesi()
-        fasi = {}
+            self.attesi_ts = adesso
+            self.attesi, self.terzo = profilo_lavastoviglie()
+        fasi, caldi = {}, {}
         for k, p in self.prese.items():
             s = self.stato[k]
             if nomi.get(k) not in FASI or s["stato"] == "prenotata":
@@ -628,10 +698,17 @@ class Prenota:
             f = FASI[nomi[k]](righe, int(adesso), p.tagli, partita, self.attesi)
             if f:
                 fasi[k] = f
+            if nomi[k] == "Lavastoviglie":
+                corso = presa_profilo.cerca(righe, int(adesso), p.tagli)[1]
+                if corso is not None:
+                    caldi[k] = {"da": corso["da"], "caldi": riscaldamenti(corso["pezzi"])}
         with self.lock:
             if fasi != self.fasi:
                 log(f"[fase] {fasi}")
             self.fasi = fasi
+            if {j: len(c["caldi"]) for j, c in caldi.items()} != {j: len(c["caldi"]) for j, c in self.caldi.items()}:
+                log(f"[caldi] {caldi}")
+            self.caldi = caldi
 
     # ── out ──
     def salvato(self):
@@ -646,10 +723,24 @@ class Prenota:
             s = self.stato[k]
             if s["stato"] != "prenotata" or k in self.disattivate:
                 continue
-            t = max(int(s.get("entro") or 0), dopo, int(adesso))
+            lv = self.dopo_lavastoviglie(k)
+            if lv:
+                t = max(self.stima_terzo(lv, adesso), int(adesso))
+                if not self.giorno_ok(lv, k, max(t, adesso)):
+                    t = max(int(s.get("entro") or 0), t)
+            else:
+                t = max(int(s.get("entro") or 0), dopo, int(adesso))
             out[k] = t
             dopo = t + DISTACCO
         return out
+
+    def stima_terzo(self, j, adesso):
+        """When the dishwasher on j will be past its TERZO_CALDO-th heating."""
+        c, p = self.caldi[j], self.prese[j]
+        if len(c["caldi"]) >= TERZO_CALDO and p.sotto_caldo and p.sotto_caldo > c["caldi"][TERZO_CALDO - 1][0]:
+            return int(p.sotto_caldo + DOPO_CALDO)
+        # From the profile (48 min without one); a slower cycle: some time more.
+        return int(max(c["da"] + (self.terzo or 48 * 60), adesso + 60) + DOPO_CALDO)
 
     def mostra(self, adesso):
         prese, partenze = {}, self.partenze(adesso)
@@ -665,6 +756,11 @@ class Prenota:
                 v["avvio"] = p.avvio[1] if p.avvio else ("forzata" if p.forza else None)
                 v["partenza"] = partenze.get(k)
                 v["aspetta"] = self.scalda(k, adesso)
+                lv = self.dopo_lavastoviglie(k)
+                if lv:
+                    v["aspetta"] = self.nome(lv)
+                    v["dopoCaldo"] = {"nome": self.nome(lv), "n": TERZO_CALDO,
+                                      "fatti": len(self.caldi[lv]["caldi"]), "stima": partenze.get(k)}
             prese[k] = v
         return {"ts": int(adesso), "avanzo": None if self.avanzo is None else round(self.avanzo),
                 "soc": self.soc, "battMin": BATT_MIN,

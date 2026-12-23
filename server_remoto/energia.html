@@ -1050,7 +1050,7 @@ function caricaPrese() {
       var p = d.prese[k], a = document.createElement('a'), testo, chip;
       var giorno = function (ts) { return iso(ts) === iso(d.now) ? '' : 'domani '; };   /* the next 11:00: today or tomorrow */
       if (!p.attiva) { chip = 'Senza prenotazione'; testo = 'Parte appena lo avvii'; }
-      else if (p.stato === 'prenotata') { var pt = p.partenza || p.entro; chip = 'Prenotato'; testo = p.avvio ? 'Sta partendo' : p.aspetta ? 'Aspetta che ' + p.aspetta.toLowerCase() + ' finisca di scaldare' : 'Parte col sole o ' + giorno(pt) + 'alle ' + ora(pt); }
+      else if (p.stato === 'prenotata') { var pt = p.partenza || p.entro; chip = 'Prenotato'; testo = p.avvio ? 'Sta partendo' : p.dopoCaldo ? 'Parte dopo il ' + p.dopoCaldo.n + '° riscaldamento della ' + p.dopoCaldo.nome.toLowerCase() + ', verso le ' + ora(p.dopoCaldo.stima) : p.aspetta ? 'Aspetta che ' + p.aspetta.toLowerCase() + ' finisca di scaldare' : 'Parte col sole o ' + giorno(pt) + 'alle ' + ora(pt); }
       else if (p.stato === 'attiva') { chip = 'In funzione'; testo = 'Partita alle ' + ora(p.partita) + (p.fase ? ' · ' + p.fase : '') + (manca(p.power) ? '' : ' · ' + fW(p.power)); }
       else if (p.fase) { chip = 'In funzione'; testo = p.fase + (manca(p.power) ? '' : ' · ' + fW(p.power)); }
       else { chip = 'Pronto'; testo = p.online === false ? 'Presa non in linea' : p.output === false ? 'Presa spenta' : 'Avvialo: il ciclo si prenota da solo'; }

@@ -589,7 +589,7 @@ if (isset($_GET['data'])) {
     // ── Profile of the appliance ──
     const dur = m => { m = Math.round(m); return m < 60 ? m + ' min' : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
     // ── Booked cycle (prenota.py on the Pi) ──
-    const COME = { sole: 'partito col sole', ora: 'partito all\'ora fissata', forzata: 'avviato dalla pagina', manuale: 'presa accesa a mano' };
+    const COME = { sole: 'partito col sole', ora: 'partito all\'ora fissata', forzata: 'avviato dalla pagina', manuale: 'presa accesa a mano', lavastoviglie: 'partito dopo il terzo riscaldamento della lavastoviglie' };
     const giorno = (ts, now) => {
       const d = Math.round((new Date(new Date(ts * 1000).toDateString()) - new Date(new Date(now * 1000).toDateString())) / 864e5);
       return d === 0 ? 'oggi' : d === 1 ? 'domani' : d === -1 ? 'ieri' : new Date(ts * 1000).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric' });
@@ -604,7 +604,8 @@ if (isset($_GET['data'])) {
       else if (!s.attiva) t = 'Prenotazione spenta: l\'elettrodomestico parte appena lo avvii.';
       else if (s.stato === 'prenotata') {
         t = s.avvio ? 'Avvio in corso…' : `Prenotato ${giorno(s.da, s.now)} alle ${hm(s.da)}. Parte con il sole o al più tardi ${giorno(s.partenza || s.entro, s.now)} alle ${hm(s.partenza || s.entro)}.`;
-        if (s.aspetta && !s.avvio) t += ` Adesso aspetta: ${s.aspetta} sta scaldando l'acqua.`;
+        if (s.dopoCaldo && !s.avvio) t = `Prenotato ${giorno(s.da, s.now)} alle ${hm(s.da)}. Parte 10 secondi dopo il ${s.dopoCaldo.n}° riscaldamento di ${s.dopoCaldo.nome} (finiti ${s.dopoCaldo.fatti}), verso le ${hm(s.dopoCaldo.stima)}.`;
+        else if (s.aspetta && !s.avvio) t += ` Adesso aspetta: ${s.aspetta} sta scaldando l'acqua.`;
         sole = s.avanzo == null ? 'Dati del sole non disponibili.' : `Adesso il sole dà ${watt(Math.max(0, s.avanzo))} oltre i consumi della casa` +
           (s.soc == null ? '.' : `, batteria al ${num(s.soc, 0)}%.`) + (s.sopraDa ? ` Condizioni buone da ${dur((s.now - s.sopraDa) / 60)}.` : '');
         b.push('forza', 'annulla');
