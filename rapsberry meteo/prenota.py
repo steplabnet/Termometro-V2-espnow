@@ -15,7 +15,10 @@ picks up its programme, when
     by hand.
 
 When those conditions of sun and battery already hold at the start, the plug is
-not switched off at all: the cycle simply runs. From then on ("attiva") nothing
+not switched off at all: the cycle simply runs. So it does for the dishwasher
+booked from POMERIGGIO (12:00) local until sunset (pomeriggio()), whatever the
+sun gives: unless another plug is heating, then it starts once that is over,
+if the sun is still up. From then on ("attiva") nothing
 is switched off; DURATA after the start the cycle
 counts as over and a new rise books again. Two automatic starts are DISTACCO
 apart, so two heaters never start together, and none starts by itself while
@@ -53,6 +56,7 @@ DURATA after which the plug is free again; it is noted in the state
 """
 
 import json
+import math
 import os
 import sqlite3
 import threading
@@ -81,6 +85,9 @@ ATTESA = 10             # s from the rise to the cut
 AVANZO_W = 1000.0       # W of sun over what the house uses...
 AVANZO_PER = 300        # ...for this many seconds in a row
 BATT_MIN = 25.0         # % of battery needed too
+POMERIGGIO = 12         # local hour from which a dishwasher booked starts at once, until sunset
+LAT, LON = 46.0186, 11.9931     # house, as in shelly_emulator.py: the sunset
+TRAMONTO = -0.833       # degrees of sun elevation at sunset
 ORA_LIMITE = 11         # local hour at which a booked cycle starts anyway
 DURATA = 4 * 3600       # s after the start: the cycle is over
 DISTACCO = 30 * 60      # s between two automatic starts
@@ -157,6 +164,27 @@ class Telegram:
                         break           # a wrong request does not get better
                 except requests.exceptions.RequestException as e:
                     log(f"[telegram] {e}")
+
+
+def sun_elevation(ts, lat=LAT, lon=LON):
+    """Elevation of the sun in degrees at unix time ts (within ~0.5 degrees),
+    as in shelly_emulator.py."""
+    d = ts / 86400 - 10957.5              # days since J2000.0
+    g = math.radians((357.529 + 0.98560028 * d) % 360)
+    q = (280.459 + 0.98564736 * d) % 360
+    ecl = math.radians(q + 1.915 * math.sin(g) + 0.020 * math.sin(2 * g))
+    tilt = math.radians(23.439 - 0.00000036 * d)
+    ra = math.atan2(math.cos(tilt) * math.sin(ecl), math.cos(ecl))
+    dec = math.asin(math.sin(tilt) * math.sin(ecl))
+    hour = math.radians((280.46061837 + 360.98564736629 * d + lon) % 360) - ra
+    lat = math.radians(lat)
+    return math.degrees(math.asin(math.sin(lat) * math.sin(dec)
+                                  + math.cos(lat) * math.cos(dec) * math.cos(hour)))
+
+
+def pomeriggio(ts):
+    """From POMERIGGIO local to sunset."""
+    return datetime.fromtimestamp(ts, TZ).hour >= POMERIGGIO and sun_elevation(ts) > TRAMONTO
 
 
 def prossimo_limite(ts):
@@ -470,13 +498,18 @@ class Prenota:
             if lv:
                 testo = (f"🕒 {n} prenotata. Parte {DOPO_CALDO} s dopo il {TERZO_CALDO}° riscaldamento "
                          f"della {self.nome(lv).lower()}, verso {ora_txt(t, adesso).removeprefix('alle ')}.")
+            elif n == "Lavastoviglie" and pomeriggio(adesso) and self.scalda(k, adesso):
+                testo = f"🕒 {n} prenotata. Parte appena {self.scalda(k, adesso).lower()} finisce di scaldare, se prima del tramonto."
             else:
                 testo = f"🕒 {n} prenotata. Parte quando {sole}, al più tardi {ora_txt(t, adesso)}."
         elif stato == "attiva" and prima == "libera" and s.get("come") == "sole":
             testo = f"▶️ {n} partita subito, senza prenotazione: c'è abbastanza sole{self.energia()}."
+        elif stato == "attiva" and prima == "libera" and s.get("come") == "pomeriggio":
+            testo = f"▶️ {n} partita subito, senza prenotazione: è pomeriggio, prima del tramonto."
         elif stato == "attiva" and prima == "prenotata":
             perche = {"sole": f"c'è abbastanza sole{self.energia()}", "ora": f"è arrivata l'ora limite delle {ORA_LIMITE}:00",
                       "forzata": "avviata dalla pagina", "manuale": "presa accesa a mano",
+                      "pomeriggio": "prenotata nel pomeriggio, prima del tramonto",
                       "lavastoviglie": f"la lavastoviglie ha finito il {TERZO_CALDO}° riscaldamento"}.get(s.get("come"), s.get("come"))
             testo = f"▶️ {n} partita {ora_txt(adesso, adesso)}: {perche}."
         else:
@@ -584,6 +617,10 @@ class Prenota:
                 self.ultimo_avvio = int(adesso)
                 self.passa(k, "attiva", adesso, da=int(adesso), partita=int(p.salita), come="sole")
                 return
+            if self.nome(k) == "Lavastoviglie" and pomeriggio(adesso) and not self.scalda(k, adesso):
+                self.ultimo_avvio = int(adesso)
+                self.passa(k, "attiva", adesso, da=int(adesso), partita=int(p.salita), come="pomeriggio")
+                return
             self.passa(k, "prenotata", adesso, da=int(adesso), entro=prossimo_limite(adesso))
             p.taglio = adesso
             p.tagli = [t for t in p.tagli if adesso - t < 3 * 86400][-19:] + [int(adesso)]
@@ -612,9 +649,9 @@ class Prenota:
 
     def giorno_ok(self, j, k, adesso):
         """The washing machine on k may go with the dishwasher on j: its cycle
-        started for the sun or the hour, or k's own sun or hour has come."""
+        started for the sun, the hour or the afternoon, or k's own sun or hour has come."""
         s = self.stato[j]
-        if s["stato"] == "attiva" and s.get("come") in ("sole", "ora"):
+        if s["stato"] == "attiva" and s.get("come") in ("sole", "ora", "pomeriggio"):
             return True
         entro = int(self.stato[k].get("entro") or prossimo_limite(self.stato[k].get("da") or adesso))
         return adesso >= entro or (self.sopra_da is not None and adesso - self.sopra_da >= AVANZO_PER)
@@ -659,6 +696,8 @@ class Prenota:
             pass                        # wait for the dishwasher's TERZO_CALDO-th heating
         elif self.scalda(k, adesso):
             pass                        # wait for the other one to stop heating
+        elif self.nome(k) == "Lavastoviglie" and pomeriggio(adesso) and pomeriggio(s.get("da") or 0):
+            perche = "pomeriggio"       # booked in the afternoon while another plug was heating
         elif adesso >= entro and adesso - self.ultimo_avvio >= DISTACCO:
             perche = "ora"
         elif self.sole_ok(adesso):

@@ -491,7 +491,7 @@ header('Cache-Control: no-store');
     // ── Profile of the appliance ──
     const dur = m => { m = Math.round(m); return m < 60 ? m + ' min' : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
     // ── Booked cycle (prenota.py on the Pi) ──
-    const COME = { sole: 'partito col sole', ora: 'partito all\'ora fissata', forzata: 'avviato dalla pagina', manuale: 'presa accesa a mano', lavastoviglie: 'partito dopo il terzo riscaldamento della lavastoviglie' };
+    const COME = { sole: 'partito col sole', ora: 'partito all\'ora fissata', forzata: 'avviato dalla pagina', manuale: 'presa accesa a mano', pomeriggio: 'partito subito, prenotato di pomeriggio', lavastoviglie: 'partito dopo il terzo riscaldamento della lavastoviglie' };
     const giorno = (ts, now) => {
       const d = Math.round((new Date(new Date(ts * 1000).toDateString()) - new Date(new Date(now * 1000).toDateString())) / 864e5);
       return d === 0 ? 'oggi' : d === 1 ? 'domani' : d === -1 ? 'ieri' : new Date(ts * 1000).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric' });
