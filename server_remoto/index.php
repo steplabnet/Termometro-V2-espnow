@@ -543,6 +543,12 @@ th:first-child { text-align: left; }
       <div class="riquadri" id="prossime"></div>
     </div>
 
+    <div class="card larga" id="c-nuvole" hidden>
+      <h2 class="con-sub">Nuvole nelle prossime 12 ore</h2>
+      <p class="sub" id="nv-testo"></p>
+      <div id="g-nuvole"></div>
+    </div>
+
     <div class="card larga" id="c-zero" hidden>
       <h2 class="con-sub">Zero termico</h2>
       <p class="sub" id="z-testo"></p>
@@ -833,6 +839,31 @@ function pioggia() {
   }));
 }
 
+/* ---------- Nuvole: quanto cielo è coperto, ora per ora, nelle prossime 12 ore ---------- */
+var cielo = function (v) { return v < 20 ? 'sereno' : v < 50 ? 'poco nuvoloso' : v < 85 ? 'nuvoloso' : 'coperto'; };
+function nuvole() {
+  var h = prev && prev.hourly, a = ore(12).filter(function (i) { return !manca(h.cloud_cover[i]); });
+  $('c-nuvole').hidden = !a.length;
+  if (!a.length) return;
+  var v0 = h.cloud_cover[a[0]];
+  var su = a.reduce(function (m, i) { return h.cloud_cover[i] > h.cloud_cover[m] ? i : m; });
+  var giu = a.reduce(function (m, i) { return h.cloud_cover[i] < h.cloud_cover[m] ? i : m; });
+  var poi = h.cloud_cover[su] - v0 >= 25 ? ' Le nuvole aumentano: ' + n(h.cloud_cover[su]) + '% verso le ' + ora(h.time[su]) + '.' :
+    v0 - h.cloud_cover[giu] >= 25 ? ' Il cielo si apre: ' + n(h.cloud_cover[giu]) + '% verso le ' + ora(h.time[giu]) + '.' : ' Più o meno così per tutte le 12 ore.';
+  $('nv-testo').textContent = 'Alle ' + ora(h.time[a[0]]) + ' cielo ' + cielo(v0) + ' (' + n(v0) + '%).' + poi;
+  var pc = function (v) { return manca(v) ? '--' : n(v) + '%'; };
+  gNuv.dati({
+    tipo: 'linee', basso: true, unita: '%', min: 0, max: 100, vuoto: 'La previsione non è disponibile.',
+    descr: 'Parte del cielo coperta dalle nuvole, ora per ora, nelle prossime 12 ore.',
+    da: h.time[a[0]], a: h.time[a[a.length - 1]], serie: [{ nome: 'Nuvole', colore: C.ombra }],
+    righe: a.map(function (i) { return { t: h.time[i], v: [h.cloud_cover[i]] }; }),
+    valore: function (v) { return manca(v) ? '--' : n(v) + '% · ' + cielo(v); },
+    titolo: function (k) { return quandoOra(h.time[a[k]]); },
+    extra: function (k) { var i = a[k]; return ['Basse · medie · alte', pc(h.cloud_cover_low[i]) + ' · ' + pc(h.cloud_cover_mid[i]) + ' · ' + pc(h.cloud_cover_high[i])]; },
+    tacche: function (W) { return a.filter(function (i) { return numOra(h.time[i]) % (W < 420 ? 3 : 2) === 0; }).map(function (i) { return [h.time[i], ora(h.time[i])]; }); }
+  });
+}
+
 /* ---------- Prossimi 5 giorni e dettaglio ---------- */
 var scelto = null;
 function cinque() {
@@ -1009,7 +1040,7 @@ function disegna() {
   $('pr-testo').textContent = manca(p.mare) ? 'La pressione non è disponibile in questo momento.' : con(p.mare, 0, 'hPa') + (manca(t3) ? '.' :
     t3 <= -1.5 ? ', in forte calo: il tempo può peggiorare presto.' : t3 <= -.5 ? ', in calo: il tempo tende a peggiorare.' : t3 >= .5 ? ', in salita: il tempo tende a migliorare.' : ', stabile nelle ultime 3 ore.');
 
-  pioggia(); cinque();
+  pioggia(); nuvole(); cinque();
 
   /* prossime ore */
   var i12 = ore(12), a12 = oreAcqua(12), h = prev && prev.hourly, g = prev && prev.daily, oggi = iso(adessoTs()), k0 = g ? g.time.map(iso).indexOf(oggi) : -1;
@@ -1194,7 +1225,7 @@ function Grafico(id) {
   return g;
 }
 var gTemp = Grafico('g-temp'), gUmid = Grafico('g-umid'), gPiave = Grafico('g-piave'), gPres = Grafico('g-pres'), gPT = Grafico('g-ptemp'), gPP = Grafico('g-ppiog'), gPV = Grafico('g-pvento'),
-  gPiog = Grafico('g-pioggia'), gGT = Grafico('g-gt'), gGP = Grafico('g-gp'), gGN = Grafico('g-gn'), gGV = Grafico('g-gv'), gZero = Grafico('g-zero');
+  gPiog = Grafico('g-pioggia'), gGT = Grafico('g-gt'), gGP = Grafico('g-gp'), gGN = Grafico('g-gn'), gGV = Grafico('g-gv'), gZero = Grafico('g-zero'), gNuv = Grafico('g-nuvole');
 var C = { ombra: 'var(--rete)', sole: 'var(--sole)', altro: 'var(--primary)' };
 
 /* ---------- Storico ---------- */
