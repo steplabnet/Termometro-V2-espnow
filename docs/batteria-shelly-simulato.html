@@ -88,7 +88,7 @@
 <div class="wrap">
 
 <h1>Batteria e Shelly simulato: come decide</h1>
-<p class="lead">Marstek Venus E 3.0 con il contatore simulato dal Raspberry (<code>shelly_emulator.py</code>, servizio <code>meteo-shelly-emu</code>). Stato al 22/12/2026.</p>
+<p class="lead">Marstek Venus E 3.0 con il contatore simulato dal Raspberry (<code>shelly_emulator.py</code>, servizio <code>meteo-shelly-emu</code>). Stato al 23/12/2026.</p>
 
 <h2>1. Chi parla con chi</h2>
 <div class="card">
@@ -177,6 +177,12 @@
   </div>
   <div class="no"></div>
   <div class="step">
+    <div class="q"><b>Inverno</b>, da quando il fotovoltaico inizia a produrre (almeno 20 W) fino alle 12, con la carica sotto il <b>30%</b>?<br><small>Si sblocca al 31%. Una nuvola dopo la partenza non la ferma. Senza dati del fotovoltaico non parte</small></div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end stop"><b>Mattina: non scarica</b><small>Come il blocco scarica: il prelievo dalla rete viene nascosto, il surplus del sole la carica</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
     <div class="q">La casa chiede meno di <b>150 W</b> e la carica è sotto il 99%?<br><small>Riparte a 150 W, si ferma sotto 120 W. Estate e inverno</small></div>
     <div class="yes"><span>SÌ</span></div>
     <div class="end stop"><b>Consumo basso: non scarica</b><small>Il consumo lo copre la rete</small></div>
@@ -185,7 +191,7 @@
   <div class="step">
     <div class="q"><b>Inverno</b> ed è notte, dal tramonto all'alba?</div>
     <div class="yes"><span>SÌ</span></div>
-    <div class="end cap"><b>Scarica al massimo 200 W</b><small>Il resto della casa lo copre la rete</small></div>
+    <div class="end cap"><b>Scarica al massimo 150 W</b><small>Il resto della casa lo copre la rete</small></div>
   </div>
   <div class="no"></div>
   <div class="step">
@@ -198,24 +204,26 @@
 </div>
 
 <h3>Come si applica un limite</h3>
-<p>La batteria corregge la sua potenza ogni volta che riceve un valore, quindi un numero fisso la porterebbe al massimo. Per tenerla a un limite (500 W di carica, 200 W di scarica, la potenza del sole) le si manda invece <b>la distanza da quel limite</b>: quando ci arriva, riceve circa zero e resta lì.</p>
+<p>La batteria corregge la sua potenza ogni volta che riceve un valore, quindi un numero fisso la porterebbe al massimo. Per tenerla a un limite (500 W di carica, 150 W di scarica, la potenza del sole) le si manda invece <b>la distanza da quel limite</b>: quando ci arriva, riceve circa zero e resta lì.</p>
 <p>La potenza vera della batteria si misura solo ogni ~7 s. Nel frattempo il Raspberry la stima dalla rete, e tiene il valore anche entro il limite meno l'ultima scarica misurata. Così un carico che si accende tra due misure non la spinge oltre il limite. Al cambio di un carico può comunque superarlo per pochi secondi.</p>
 
 <h2>3. Una giornata d'inverno</h2>
-<p>Il 22 dicembre, con le impostazioni attuali. Alba e tramonto cambiano ogni giorno: lo script li ricalcola.</p>
+<p>Il 23 dicembre, con le impostazioni attuali. Alba e tramonto cambiano ogni giorno: lo script li ricalcola.</p>
 <div class="card">
-  <div class="day" role="img" aria-label="Giornata: notte fino alle 7:52 con scarica al massimo 200 W; mattina senza limiti fino alle 12; pomeriggio fino alle 16:30 con scarica al massimo pari al sole se la carica è sotto il 70%; notte dalle 16:30 con scarica al massimo 200 W">
-    <div style="flex: 7.87; background: var(--night)">Notte<br>max 200 W</div>
-    <div style="flex: 4.13; background: #2563eb">Mattina<br>nessun limite</div>
+  <div class="day" role="img" aria-label="Giornata: notte fino alle 7:52 con scarica al massimo 150 W; dall'alba alla partenza del fotovoltaico nessun limite; dalla partenza del fotovoltaico alle 12 niente scarica se la carica è sotto il 30%; pomeriggio fino alle 16:30 con scarica al massimo pari al sole se la carica è sotto il 70%; notte dalle 16:30 con scarica al massimo 150 W">
+    <div style="flex: 7.87; background: var(--night)">Notte<br>max 150 W</div>
+    <div style="flex: .6; background: #2563eb" title="Dall'alba alla partenza del fotovoltaico: nessun limite"></div>
+    <div style="flex: 3.53; background: #b91c1c">Mattina<br>sotto 30%: non scarica</div>
     <div style="flex: 4.5; background: #b45309">Pomeriggio<br>sotto 70%: max sole</div>
-    <div style="flex: 7.5; background: var(--night)">Notte<br>max 200 W</div>
+    <div style="flex: 7.5; background: var(--night)">Notte<br>max 150 W</div>
   </div>
   <div class="ticks"><span>0:00</span><span>alba 7:52</span><span>12:00</span><span>tramonto 16:30</span><span>24:00</span></div>
+  <p>La mattina inizia quando il fotovoltaico arriva a 20 W, di solito poco dopo l'alba: prima di allora (la striscia blu) non c'è nessun limite. Sopra il 30% anche la mattina non ha limiti.</p>
   <p style="margin-bottom:0">Per tutto il giorno valgono anche la carica dalla rete al 16%, il blocco scarica al 20% e il consumo basso sotto 150 W. Hanno la precedenza sui limiti di orario.</p>
 </div>
 
 <h2>4. Le impostazioni</h2>
-<p>Si cambiano dalla pagina <b>Shelly simulato</b> sul Raspberry (<code>shelly_emu.php</code>), o da <b>Meter</b> su cesana (<code>meter.php</code>). Valori al 22/12/2026:</p>
+<p>Si cambiano dalla pagina <b>Shelly simulato</b> sul Raspberry (<code>shelly_emu.php</code>), o da <b>Meter</b> su cesana (<code>meter.php</code>). Valori al 23/12/2026:</p>
 <table>
   <tr><th>Impostazione</th><th>Valore</th><th>Cosa fa</th></tr>
   <tr><td>Modalità</td><td class="n">Inverno</td><td>In Estate valgono solo le letture reali e il consumo basso</td></tr>
@@ -225,8 +233,9 @@
   <tr><td>Potenza di carica</td><td class="n">500 W</td><td>Potenza della carica dalla rete</td></tr>
   <tr><td>Prelievo massimo</td><td class="n">900 W</td><td>Oltre questo prelievo la carica dalla rete si riduce</td></tr>
   <tr><td>Consumo minimo</td><td class="n">150 W</td><td>Sotto questa richiesta non scarica, salvo dal 99% in su. 0: scarica sempre</td></tr>
-  <tr><td>Scarica massima di notte</td><td class="n">200 W</td><td>Inverno, dal tramonto all'alba. 0: nessun limite</td></tr>
+  <tr><td>Scarica massima di notte</td><td class="n">150 W</td><td>Inverno, dal tramonto all'alba. 0: nessun limite</td></tr>
   <tr><td>Pomeriggio: limite al sole sotto</td><td class="n">70%</td><td>Inverno, dalle 12 al tramonto: scarica al massimo quanto produce il sole; con il sole sotto il consumo minimo non scarica. 0: mai</td></tr>
+  <tr><td>Mattina: niente scarica sotto</td><td class="n">30%</td><td>Inverno, da quando il fotovoltaico produce almeno 20 W fino alle 12: non scarica, si carica solo con il surplus del sole; riprende al 31%. 0: mai</td></tr>
   <tr><td>Correzione letture</td><td class="n">0 W</td><td>Aggiunta alle letture reali: positiva scarica di più, negativa carica di più</td></tr>
 </table>
 

@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Elettrodomestici prenotati: quando partono</title>
+<style>
+  /* Stesso aspetto di batteria-shelly-simulato.html. Nessun font esterno: si apre anche senza internet. */
+  :root {
+    --bg: #f4f6f8; --surface: #fff; --fg: #1d2530; --muted: #5b6676; --line: #d5dbe2;
+    --q: #e8eefc; --q-line: #2563eb; --ok: #e7f6ec; --ok-line: #16a34a;
+    --stop: #fdecea; --stop-line: #dc2626; --chg: #fff4e0; --chg-line: #d97706;
+    --cap: #f1eafd; --cap-line: #7c3aed;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12161c; --surface: #1a2028; --fg: #e4e8ee; --muted: #9aa5b4; --line: #2c3540;
+      --q: #18243d; --q-line: #7aa7ff; --ok: #12291b; --ok-line: #4ade80;
+      --stop: #33171a; --stop-line: #f87171; --chg: #33260f; --chg-line: #fbbf24;
+      --cap: #241a3a; --cap-line: #a78bfa;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--fg); }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 32px 20px 80px; }
+  h1 { font-size: 1.75rem; line-height: 1.2; margin: 0 0 .4rem; }
+  h2 { font-size: 1.25rem; margin: 2.5rem 0 .75rem; }
+  p, li { max-width: 68ch; }
+  .lead { color: var(--muted); margin: 0 0 1rem; }
+  code { font: .875em ui-monospace, Consolas, monospace; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 .3em; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 1.25rem; }
+  a { color: var(--q-line); }
+  .card p:last-child { margin-bottom: 0; }
+  .card ul { margin: .5rem 0 0; padding-left: 1.25rem; }
+
+  table { width: 100%; border-collapse: collapse; font-size: .9rem; background: var(--surface); border-radius: 12px; overflow: hidden; }
+  th, td { text-align: left; padding: .55rem .75rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; background: var(--q); }
+  td.n { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+  .tag { display: inline-block; border: 2px solid; border-radius: 999px; padding: 0 .55em; font-size: .8rem; font-weight: 600; white-space: nowrap; }
+  .ok { background: var(--ok); border-color: var(--ok-line); }
+  .stop { background: var(--stop); border-color: var(--stop-line); }
+  .chg { background: var(--chg); border-color: var(--chg-line); }
+  .cap { background: var(--cap); border-color: var(--cap-line); }
+  .wait td { color: var(--muted); }
+  .wait td:first-child { color: var(--fg); }
+
+  @media (max-width: 640px) {
+    table { font-size: .85rem; }
+    th, td { padding: .45rem .5rem; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Elettrodomestici prenotati: quando partono</h1>
+<p class="lead">Lavatrice e lavastoviglie sulle prese Shelly (<code>prese.json</code>), gestite dal Raspberry con <code>prenota.py</code> (servizio <code>meteo-prenota</code>). Stato al 23/12/2026.</p>
+
+<h2>1. Come si prenota</h2>
+<div class="card">
+  <p>Imposta il programma e avvia l'elettrodomestico come al solito. La presa lo vede partire. Se in quel momento il sole non basta, dopo <b>10 secondi</b> la presa si spegne: il ciclo è <b>prenotato</b>. Quando la presa si riaccende, l'elettrodomestico riprende il suo programma.</p>
+  <p id="sole"><b>Sole sufficiente</b> vuol dire tre cose insieme:</p>
+  <ul>
+    <li>il fotovoltaico dà almeno <b>1 kW più di quanto consuma la casa</b>, da almeno <b>5 minuti di fila</b> (quello che va in carica alla batteria non conta come consumo);</li>
+    <li>la batteria è almeno al <b>25%</b>;</li>
+    <li>sono passati almeno <b>30 minuti dall'ultima partenza automatica</b>.</li>
+  </ul>
+</div>
+
+<h2>2. Al momento dell'accensione</h2>
+<table>
+  <tr><th>Situazione quando lo accendi</th><th>Cosa succede</th></tr>
+  <tr><td><a href="#sole">Sole sufficiente</a> e nessun'altra presa sta scaldando l'acqua</td><td><span class="tag ok">Parte subito</span> Non viene prenotato: la presa non si spegne</td></tr>
+  <tr><td>In tutti gli altri casi</td><td><span class="tag chg">Prenotato</span> Dopo 10 s la presa si spegne e aspetta</td></tr>
+</table>
+
+<h2>3. Quando parte un ciclo prenotato</h2>
+<p>I motivi sono in ordine di priorità: vince il primo che vale.</p>
+<table>
+  <tr><th>Priorità</th><th>Motivo</th><th>Condizioni</th><th>Orario</th></tr>
+  <tr><td class="n">1</td><td><span class="tag ok">Avvia adesso</span></td><td>Il pulsante nella pagina della presa. Nessuna condizione: ignora i 30 minuti e le altre prese</td><td>Subito, a qualsiasi ora</td></tr>
+  <tr><td class="n">2</td><td><span class="tag ok">Accesa a mano</span></td><td>Hai riacceso tu la presa</td><td>Subito, a qualsiasi ora</td></tr>
+  <tr class="wait"><td class="n">–</td><td><span class="tag stop">Attesa</span></td><td>Un'altra presa assorbe più di 100 W, cioè il suo elettrodomestico sta scaldando l'acqua. Finché dura, non parte né per l'ora né per il sole</td><td>Finché quella presa resta sotto i 100 W per 2 minuti</td></tr>
+  <tr><td class="n">3</td><td><span class="tag cap">Ora limite</span></td><td>Sono passati 30 minuti dall'ultima partenza automatica</td><td>Alle <b>11:00</b>, la prima che arriva dopo la prenotazione</td></tr>
+  <tr><td class="n">4</td><td><span class="tag cap">Sole</span></td><td><a href="#sole">Sole sufficiente</a></td><td>A qualsiasi ora, anche prima delle 11</td></tr>
+  <tr class="wait"><td class="n">–</td><td><span class="tag stop">Raspberry spento</span></td><td>Le 11:00 sono state mancate da più di 8 ore</td><td>Spostata alle 11:00 del giorno dopo</td></tr>
+</table>
+
+<h2>4. Esempi in base all'ora della prenotazione</h2>
+<table>
+  <tr><th>Prenotata alle</th><th>Se arriva il sole sufficiente</th><th>Se il sole non basta</th></tr>
+  <tr><td class="n">22:00 (sera)</td><td>Il mattino dopo, appena ci sono le condizioni, anche prima delle 11</td><td>Domani alle 11:00</td></tr>
+  <tr><td class="n">08:00</td><td>Appena ci sono le condizioni</td><td>Oggi alle 11:00</td></tr>
+  <tr><td class="n">10:59</td><td>Appena ci sono le condizioni</td><td>Oggi alle 11:00</td></tr>
+  <tr><td class="n">11:30</td><td>Oggi pomeriggio, se ci sono le condizioni</td><td><b>Domani</b> alle 11:00</td></tr>
+  <tr><td class="n">15:00</td><td>Oggi, se c'è ancora abbastanza sole</td><td>Domani alle 11:00</td></tr>
+</table>
+
+<h2>5. Due cicli prenotati insieme</h2>
+<div class="card">
+  <ul>
+    <li>Parte prima quello prenotato prima.</li>
+    <li>Il secondo aspetta almeno <b>30 minuti</b> dopo la partenza automatica del primo. Se sono entrambi per le 11:00, uno parte alle 11:00 e l'altro alle 11:30.</li>
+    <li>Se il primo sta ancora scaldando l'acqua, il secondo aspetta anche oltre.</li>
+    <li>"Avvia adesso" non conta come partenza automatica: non fa aspettare l'altro.</li>
+  </ul>
+</div>
+
+<h2>6. Dopo la partenza</h2>
+<div class="card">
+  <ul>
+    <li>La presa non viene più spenta.</li>
+    <li>Dopo <b>4 ore</b> il ciclo conta come finito e la presa torna libera: una nuova accensione prenota di nuovo.</li>
+    <li>Telegram avvisa quando il ciclo viene prenotato, quando parte e quando finisce.</li>
+    <li>Se il Raspberry è spento, non si prenota niente e gli elettrodomestici partono normalmente. Le prenotazioni restano salvate anche dopo un riavvio.</li>
+  </ul>
+</div>
+
+<h2>7. I valori</h2>
+<p>Sono fissi in <code>prenota.py</code>: per cambiarli va modificato lo script.</p>
+<table>
+  <tr><th>Valore</th><th>Quanto</th><th>Cosa fa</th></tr>
+  <tr><td>Sole in più dei consumi</td><td class="n">1 kW</td><td>Potenza del fotovoltaico oltre i consumi della casa per partire con il sole</td></tr>
+  <tr><td>Per quanto tempo</td><td class="n">5 min</td><td>Il sole in più deve durare tanto, di fila</td></tr>
+  <tr><td>Batteria minima</td><td class="n">25%</td><td>Sotto questa carica il sole non basta</td></tr>
+  <tr><td>Ora limite</td><td class="n">11:00</td><td>Il ciclo parte comunque</td></tr>
+  <tr><td>Distacco tra due partenze</td><td class="n">30 min</td><td>Tra due partenze automatiche</td></tr>
+  <tr><td>Un'altra presa scalda</td><td class="n">100 W</td><td>Sopra questa potenza un ciclo prenotato aspetta; finisce dopo 2 min sotto</td></tr>
+  <tr><td>Partenza vista</td><td class="n">5 W</td><td>Sopra questa potenza l'elettrodomestico è partito</td></tr>
+  <tr><td>Attesa prima di spegnere</td><td class="n">10 s</td><td>Dalla partenza vista al taglio della presa</td></tr>
+  <tr><td>Durata di un ciclo</td><td class="n">4 h</td><td>Poi la presa torna libera</td></tr>
+  <tr><td>Partenza mancata</td><td class="n">8 h</td><td>Oltre questo ritardo (Raspberry spento) si passa alle 11:00 dopo</td></tr>
+</table>
+
+</div>
+</body>
+</html>
