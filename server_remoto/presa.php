@@ -288,7 +288,7 @@ header('Cache-Control: no-store');
     </div>
     <p class="info" id="pr-msg" role="status"></p>
     <p class="note">Quando avvii l&#39;elettrodomestico la presa si spegne dopo 10 secondi: il ciclo resta prenotato. Parte quando il sole dà almeno 1 kW
-      più di quanto consuma la casa, per 5 minuti, con la batteria almeno al 25%; se no alle 11:00, quelle del giorno dopo se prenoti la sera.
+      più di quanto consuma la casa, per 5 minuti, con la batteria almeno al 25%. Se il sole previsto per il resto della giornata non basta a riempire la batteria, tra alba e tramonto bastano 5 minuti di surplus, anche piccolo. Se no parte alle 11:00, quelle del giorno dopo se prenoti la sera.
       Da lì la presa resta accesa: dopo 4 ore un nuovo avvio si prenota di nuovo. &quot;Annulla prenotazione&quot; riaccende la presa, pronta per un nuovo avvio. Due cicli partono da soli ad almeno 30 minuti l&#39;uno dall&#39;altro, e mai mentre l&#39;altra presa assorbe più di 100 W (sta scaldando l&#39;acqua).</p>
   </div>
 
@@ -491,7 +491,7 @@ header('Cache-Control: no-store');
     // ── Profile of the appliance ──
     const dur = m => { m = Math.round(m); return m < 60 ? m + ' min' : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
     // ── Booked cycle (prenota.py on the Pi) ──
-    const COME = { sole: 'partito col sole', ora: 'partito all\'ora fissata', forzata: 'avviato dalla pagina', manuale: 'presa accesa a mano', pomeriggio: 'partito subito, prenotato di pomeriggio', lavastoviglie: 'partito dopo il terzo riscaldamento della lavastoviglie' };
+    const COME = { sole: 'partito col sole', surplus: 'partito col surplus, in un giorno di poco sole', ora: 'partito all\'ora fissata', forzata: 'avviato dalla pagina', manuale: 'presa accesa a mano', pomeriggio: 'partito subito, prenotato di pomeriggio', lavastoviglie: 'partito dopo il terzo riscaldamento della lavastoviglie' };
     const giorno = (ts, now) => {
       const d = Math.round((new Date(new Date(ts * 1000).toDateString()) - new Date(new Date(now * 1000).toDateString())) / 864e5);
       return d === 0 ? 'oggi' : d === 1 ? 'domani' : d === -1 ? 'ieri' : new Date(ts * 1000).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric' });
@@ -509,7 +509,7 @@ header('Cache-Control: no-store');
         if (s.dopoCaldo && !s.avvio) t = `Prenotato ${giorno(s.da, s.now)} alle ${hm(s.da)}. Parte 10 secondi dopo il ${s.dopoCaldo.n}° riscaldamento di ${s.dopoCaldo.nome} (finiti ${s.dopoCaldo.fatti}), verso le ${hm(s.dopoCaldo.stima)}.`;
         else if (s.aspetta && !s.avvio) t += ` Adesso aspetta: ${s.aspetta} sta scaldando l'acqua.`;
         sole = s.avanzo == null ? 'Dati del sole non disponibili.' : `Adesso il sole dà ${watt(Math.max(0, s.avanzo))} oltre i consumi della casa` +
-          (s.soc == null ? '.' : `, batteria al ${num(s.soc, 0)}%.`) + (s.sopraDa ? ` Condizioni buone da ${dur((s.now - s.sopraDa) / 60)}.` : '');
+          (s.soc == null ? '.' : `, batteria al ${num(s.soc, 0)}%.`) + (s.sopraDa ? ` Condizioni buone da ${dur((s.now - s.sopraDa) / 60)}.` : s.surplusDa ? ` Surplus in un giorno di poco sole da ${dur((s.now - s.surplusDa) / 60)}.` : '');
         b.push('forza', 'annulla');
       } else if (s.stato === 'attiva') {
         t = `In funzione dalle ${hm(s.partita)}, ${COME[s.come] || s.come}. La presa resta accesa fino alle ${hm(s.fine)}.`;

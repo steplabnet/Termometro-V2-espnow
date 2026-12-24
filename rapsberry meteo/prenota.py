@@ -9,6 +9,10 @@ picks up its programme, when
 
   - the sun gives AVANZO_W more than the house uses, for AVANZO_PER seconds,
     and the battery holds at least BATT_MIN;
+  - or, on a day of little sun (poco_sole(): the PV forecast for the rest of
+    the day is less than the battery lacks to be full), between sunrise and
+    sunset, when there has been any surplus for AVANZO_PER seconds, whatever
+    the battery holds;
   - or at ORA_LIMITE (11:00) local time, the next one after the booking, so a
     cycle booked in the evening runs the next morning;
   - or when the page asks for it ("Avvia adesso"), or the plug is switched on
@@ -73,6 +77,7 @@ COMANDI = os.environ.get("PRENOTA_CMD", "/var/www/html/prenota_cmd.json")
 CICLI_DB = os.environ.get("CONSIGLI_DB", "/home/admin/Desktop/meteo/consigli.db")   # presa_profilo.py's uses
 ENERGY_LATEST = "/dev/shm/energy_latest.json"
 BATTERY_LATEST = "/dev/shm/battery_latest.json"
+PREVISTO = "/dev/shm/pv_previsto.json"   # consigli.py: today's PV forecast
 
 MQTT_HOST = "stazionemeteo.local"       # local broker, as mqtt_receiver.py
 MQTT_PORT = 1883
@@ -85,6 +90,8 @@ ATTESA = 10             # s from the rise to the cut
 AVANZO_W = 1000.0       # W of sun over what the house uses...
 AVANZO_PER = 300        # ...for this many seconds in a row
 BATT_MIN = 25.0         # % of battery needed too
+BATTERIA_WH = 5120      # Venus E 3.0, as BATTERY_WH in shelly_emulator.py
+PREVISTO_MAX_ETA = 6 * 3600     # s; an older weather download is not used
 POMERIGGIO = 12         # local hour from which a dishwasher booked starts at once, until sunset
 LAT, LON = 46.0186, 11.9931     # house, as in shelly_emulator.py: the sunset
 TRAMONTO = -0.833       # degrees of sun elevation at sunset
@@ -360,6 +367,20 @@ def adesso_casa(adesso):
     return pv - max(0.0, pv + rete + ac), soc
 
 
+def poco_sole(adesso, soc):
+    """Sun up, and the PV forecast for the rest of the day is less than what
+    the battery lacks to be full; False without a fresh forecast or SoC."""
+    if soc is None or sun_elevation(adesso) <= TRAMONTO:
+        return False
+    f = leggi_json(PREVISTO)
+    resto, meteo = f.get("resto_wh"), f.get("meteo")
+    if (f.get("giorno") != f"{datetime.fromtimestamp(adesso, TZ):%Y-%m-%d}"
+            or not isinstance(resto, (int, float)) or not isinstance(meteo, (int, float))
+            or adesso - meteo > PREVISTO_MAX_ETA):
+        return False
+    return resto < (100 - soc) / 100 * BATTERIA_WH
+
+
 class Presa:
     """What the plug says (MQTT) plus what this service is doing with it."""
 
@@ -391,6 +412,7 @@ class Prenota:
         self.cmd_fatti = dict(s.get("cmdFatti") or {})
         self.disattivate = set(s.get("disattivate") or [])
         self.avanzo, self.soc, self.sopra_da = None, None, None
+        self.surplus_da = None  # since when there is any surplus, on a day of little sun
         self.cmd_mtime = None
         self.cambiato = False
         self.fasi = {}          # plug -> phase of the dishwasher on it
@@ -492,6 +514,8 @@ class Prenota:
             return
         s, n = self.stato[k], self.nome(k)
         sole = f"il sole dà {AVANZO_W / 1000:g} kW più dei consumi per {AVANZO_PER // 60} min con la batteria almeno al {BATT_MIN:g}%"
+        if poco_sole(adesso, self.soc):
+            sole = f"c'è surplus da {AVANZO_PER // 60} min (oggi il sole previsto non basta a riempire la batteria)"
         if prima == "libera" and stato == "prenotata":
             t = self.partenze(adesso).get(k) or s.get("entro") or adesso
             lv = self.dopo_lavastoviglie(k)
@@ -506,8 +530,12 @@ class Prenota:
             testo = f"▶️ {n} partita subito, senza prenotazione: c'è abbastanza sole{self.energia()}."
         elif stato == "attiva" and prima == "libera" and s.get("come") == "pomeriggio":
             testo = f"▶️ {n} partita subito, senza prenotazione: è pomeriggio, prima del tramonto."
+        elif stato == "attiva" and prima == "libera" and s.get("come") == "surplus":
+            testo = f"▶️ {n} partita subito, senza prenotazione: c'è surplus e il sole previsto non basta a riempire la batteria."
         elif stato == "attiva" and prima == "prenotata":
-            perche = {"sole": f"c'è abbastanza sole{self.energia()}", "ora": f"è arrivata l'ora limite delle {ORA_LIMITE}:00",
+            perche = {"sole": f"c'è abbastanza sole{self.energia()}",
+                      "surplus": "c'è surplus e il sole previsto non basta a riempire la batteria",
+                      "ora": f"è arrivata l'ora limite delle {ORA_LIMITE}:00",
                       "forzata": "avviata dalla pagina", "manuale": "presa accesa a mano",
                       "pomeriggio": "prenotata nel pomeriggio, prima del tramonto",
                       "lavastoviglie": f"la lavastoviglie ha finito il {TERZO_CALDO}° riscaldamento"}.get(s.get("come"), s.get("come"))
@@ -571,6 +599,10 @@ class Prenota:
                 self.sopra_da = None
             elif self.sopra_da is None:
                 self.sopra_da = adesso
+            if a is None or a <= 0 or not poco_sole(adesso, self.soc):
+                self.surplus_da = None
+            elif self.surplus_da is None:
+                self.surplus_da = adesso
             for p in self.prese.values():
                 if p.online and p.output and p.power is not None and p.power > CARICO_W:
                     p.carico = adesso
@@ -612,10 +644,11 @@ class Prenota:
             p.salita = adesso
             log(f"[{k}] start seen ({p.power:.1f} W): off in {ATTESA} s")
         if adesso - p.salita >= ATTESA:
-            if self.sole_ok(adesso) and not self.scalda(k, adesso) and not self.dopo_lavastoviglie(k):
+            sole = "sole" if self.sole_ok(adesso) else "surplus" if self.surplus_ok(adesso) else None
+            if sole and not self.scalda(k, adesso) and not self.dopo_lavastoviglie(k):
                 # Nothing to wait for: no off and on again.
                 self.ultimo_avvio = int(adesso)
-                self.passa(k, "attiva", adesso, da=int(adesso), partita=int(p.salita), come="sole")
+                self.passa(k, "attiva", adesso, da=int(adesso), partita=int(p.salita), come=sole)
                 return
             if self.nome(k) == "Lavastoviglie" and pomeriggio(adesso) and not self.scalda(k, adesso):
                 self.ultimo_avvio = int(adesso)
@@ -651,13 +684,19 @@ class Prenota:
         """The washing machine on k may go with the dishwasher on j: its cycle
         started for the sun, the hour or the afternoon, or k's own sun or hour has come."""
         s = self.stato[j]
-        if s["stato"] == "attiva" and s.get("come") in ("sole", "ora", "pomeriggio"):
+        if s["stato"] == "attiva" and s.get("come") in ("sole", "surplus", "ora", "pomeriggio"):
             return True
         entro = int(self.stato[k].get("entro") or prossimo_limite(self.stato[k].get("da") or adesso))
-        return adesso >= entro or (self.sopra_da is not None and adesso - self.sopra_da >= AVANZO_PER)
+        return adesso >= entro or any(da is not None and adesso - da >= AVANZO_PER
+                                      for da in (self.sopra_da, self.surplus_da))
 
     def sole_ok(self, adesso):
         return (self.sopra_da is not None and adesso - self.sopra_da >= AVANZO_PER
+                and adesso - self.ultimo_avvio >= DISTACCO)
+
+    def surplus_ok(self, adesso):
+        """As sole_ok(), on a day of little sun: any surplus will do."""
+        return (self.surplus_da is not None and adesso - self.surplus_da >= AVANZO_PER
                 and adesso - self.ultimo_avvio >= DISTACCO)
 
     def g_prenotata(self, k, p, adesso):
@@ -702,6 +741,8 @@ class Prenota:
             perche = "ora"
         elif self.sole_ok(adesso):
             perche = "sole"
+        elif self.surplus_ok(adesso):
+            perche = "surplus"
         if perche and p.online:
             if perche != "forzata":
                 self.ultimo_avvio = int(adesso)     # the next one waits even if this fails
@@ -803,7 +844,8 @@ class Prenota:
             prese[k] = v
         return {"ts": int(adesso), "avanzo": None if self.avanzo is None else round(self.avanzo),
                 "soc": self.soc, "battMin": BATT_MIN,
-                "sopraDa": self.sopra_da and int(self.sopra_da), "soglia": AVANZO_W, "per": AVANZO_PER,
+                "sopraDa": self.sopra_da and int(self.sopra_da),
+                "surplusDa": self.surplus_da and int(self.surplus_da), "soglia": AVANZO_W, "per": AVANZO_PER,
                 "ora": ORA_LIMITE, "durata": DURATA, "salita": SALITA_W, "attesa": ATTESA, "prese": prese}
 
 

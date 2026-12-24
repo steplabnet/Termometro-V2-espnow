@@ -7,18 +7,11 @@
 <style>
   /* Stesso aspetto di batteria-shelly-simulato.html. Nessun font esterno: si apre anche senza internet. */
   :root {
+    color-scheme: light;   /* sempre chiaro, anche con il sistema in scuro */
     --bg: #f4f6f8; --surface: #fff; --fg: #1d2530; --muted: #5b6676; --line: #d5dbe2;
     --q: #e8eefc; --q-line: #2563eb; --ok: #e7f6ec; --ok-line: #16a34a;
     --stop: #fdecea; --stop-line: #dc2626; --chg: #fff4e0; --chg-line: #d97706;
     --cap: #f1eafd; --cap-line: #7c3aed;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #12161c; --surface: #1a2028; --fg: #e4e8ee; --muted: #9aa5b4; --line: #2c3540;
-      --q: #18243d; --q-line: #7aa7ff; --ok: #12291b; --ok-line: #4ade80;
-      --stop: #33171a; --stop-line: #f87171; --chg: #33260f; --chg-line: #fbbf24;
-      --cap: #241a3a; --cap-line: #a78bfa;
-    }
   }
   * { box-sizing: border-box; }
   body { margin: 0; font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--fg); }
@@ -46,7 +39,33 @@
   .wait td { color: var(--muted); }
   .wait td:first-child { color: var(--fg); }
 
+  /* Diagramma di flusso a scala, come in batteria-shelly-simulato.html:
+     ogni domanda scende con il NO, il SÌ porta a destra all'esito. */
+  h3 { font-size: 1rem; margin: 1.75rem 0 .5rem; }
+  .flow { display: grid; gap: 0; }
+  .step { display: grid; grid-template-columns: minmax(0, 1fr) 70px minmax(0, 1fr); align-items: center; }
+  .q, .end { border: 2px solid; border-radius: 10px; padding: .6rem .8rem; font-size: .925rem; }
+  .q { background: var(--q); border-color: var(--q-line); position: relative; }
+  .q::before { content: "?"; position: absolute; left: -11px; top: 50%; transform: translateY(-50%); width: 20px; height: 20px; border-radius: 50%; background: var(--q-line); color: var(--bg); font: 700 13px/20px system-ui; text-align: center; }
+  .yes { text-align: center; font-size: .75rem; font-weight: 700; color: var(--muted); }
+  .yes::after { content: ""; display: block; height: 2px; background: var(--fg); margin: 2px 4px 0; }
+  .yes span::after { content: " →"; }
+  .end > b { display: block; }
+  .q small, .end small { display: block; color: var(--muted); font-size: .8rem; line-height: 1.35; margin-top: .15rem; }
+  .end.ok { background: var(--ok); border-color: var(--ok-line); }
+  .end.stop { background: var(--stop); border-color: var(--stop-line); }
+  .end.chg { background: var(--chg); border-color: var(--chg-line); }
+  .no { width: calc((100% - 70px) / 2); text-align: center; font-size: .75rem; font-weight: 700; color: var(--muted); padding: 2px 0; }
+  .no::before { content: ""; display: block; width: 2px; height: 14px; background: var(--fg); margin: 0 auto 1px; }
+  .no::after { content: "↓ NO"; }
+  .no.go::after { content: "↓"; }
+  .start, .finish { width: calc((100% - 70px) / 2); text-align: center; border-radius: 1.25rem; padding: .4rem .75rem; font-weight: 600; font-size: .9rem; background: var(--fg); color: var(--bg); }
+  .finish { background: var(--chg); color: var(--fg); border: 2px solid var(--chg-line); }
+
   @media (max-width: 640px) {
+    .step { grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr); }
+    .no, .start, .finish { width: calc((100% - 44px) / 2); }
+    .q, .end { font-size: .85rem; padding: .5rem .6rem; }
     table { font-size: .85rem; }
     th, td { padding: .45rem .5rem; }
   }
@@ -56,7 +75,7 @@
 <div class="wrap">
 
 <h1>Elettrodomestici prenotati: quando partono</h1>
-<p class="lead">Lavatrice e lavastoviglie sulle prese Shelly (<code>prese.json</code>), gestite dal Raspberry con <code>prenota.py</code> (servizio <code>meteo-prenota</code>). Stato al 23/12/2026.</p>
+<p class="lead">Lavatrice e lavastoviglie sulle prese Shelly (<code>prese.json</code>), gestite dal Raspberry con <code>prenota.py</code> (servizio <code>meteo-prenota</code>). Stato al 24/12/2026.</p>
 
 <h2>1. Come si prenota</h2>
 <div class="card">
@@ -67,28 +86,133 @@
     <li>la batteria è almeno al <b>25%</b>;</li>
     <li>sono passati almeno <b>30 minuti dall'ultima partenza automatica</b>.</li>
   </ul>
+  <p id="surplus"><b>Surplus in un giorno di poco sole</b> vuol dire, tutto insieme:</p>
+  <ul>
+    <li>siamo <b>tra l'alba e il tramonto</b>;</li>
+    <li>il fotovoltaico previsto per il resto della giornata è <b>meno di quanto manca alla batteria</b> per arrivare al 100% (al 21% mancano circa 4 kWh);</li>
+    <li>il fotovoltaico dà <b>più di quanto consuma la casa</b>, anche di poco, da almeno <b>5 minuti di fila</b>. La carica della batteria non conta: non serve il 25%;</li>
+    <li>sono passati almeno <b>30 minuti dall'ultima partenza automatica</b>.</li>
+  </ul>
 </div>
 
-<h2>2. Al momento dell'accensione</h2>
+<h2>2. Il diagramma di flusso</h2>
+<p>Le domande si leggono dall'alto: il primo SÌ decide.</p>
+
+<h3>Passo A: lo accendi. Parte o viene prenotato?</h3>
+<div class="card flow">
+  <div class="start">Accendi l'elettrodomestico: la presa supera i 5 W</div>
+  <div class="no go"></div>
+  <div class="step">
+    <div class="q">Prenotazione automatica disattivata, Raspberry spento, oppure ciclo già partito da meno di 4 ore?</div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end ok"><b>Funziona normalmente</b><small>La presa non viene spenta</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q"><a href="#sole">Sole sufficiente</a>, o <a href="#surplus">surplus in un giorno di poco sole</a>?<small>E nessun'altra presa sta scaldando l'acqua. Per la lavatrice: e la lavastoviglie non è in funzione</small></div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end ok"><b>Parte subito</b><small>Non viene prenotato: la presa non si spegne</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">È la <b>lavastoviglie</b>, tra le <b>12:00 e il tramonto</b>?<small>E nessun'altra presa sta scaldando l'acqua</small></div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end ok"><b>Parte subito</b><small>Senza guardare sole e batteria</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="finish">Prenotato: dopo 10 s la presa si spegne</div>
+</div>
+
+<h3>Passo B: è prenotato. Quando parte?</h3>
+<div class="card flow">
+  <div class="start">Ciclo prenotato: controllo ogni secondo</div>
+  <div class="no go"></div>
+  <div class="step">
+    <div class="q">Hai premuto <b>Avvia adesso</b> o riacceso la presa a mano?</div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end ok"><b>Parte subito</b><small>Ignora tutte le regole qui sotto</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">Le 11:00 sono passate da <b>più di 8 ore</b>?<small>Succede se il Raspberry è rimasto spento</small></div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end chg"><b>Spostato alle 11:00 successive</b><small>Resta prenotato</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">È la <b>lavatrice</b> e la <b>lavastoviglie</b> ha finito il <b>terzo riscaldamento</b> da 10 s?<small>E la lavastoviglie è partita col sole, col surplus, all'ora limite o di pomeriggio, oppure per la lavatrice c'è già il sole, il surplus o l'ora</small></div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end ok"><b>Parte</b><small>Senza i 30 minuti di distacco</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">È la <b>lavatrice</b> e la <b>lavastoviglie</b> in funzione non ha ancora finito il terzo riscaldamento?</div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end stop"><b>Aspetta</b><small>Resta prenotata</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">Un'altra presa sta <b>scaldando l'acqua</b>?<small>Più di 100 W adesso o negli ultimi 2 minuti</small></div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end stop"><b>Aspetta</b><small>Vale anche alle 11:00</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">È la <b>lavastoviglie</b>, prenotata <b>di pomeriggio</b>, e siamo tra le 12:00 e il tramonto?</div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end ok"><b>Parte</b><small>Aspettava solo che l'altra presa finisse di scaldare</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">Meno di <b>30 minuti</b> dall'ultima partenza automatica?</div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end stop"><b>Aspetta</b><small>Due cicli non partono insieme</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">È arrivata l'<b>ora limite</b>?<small>Le prime 11:00 dopo la prenotazione</small></div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end ok"><b>Parte</b><small>Anche senza sole</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q"><a href="#sole">Sole sufficiente</a>?<small>1 kW oltre i consumi da 5 minuti e batteria almeno al 25%</small></div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end ok"><b>Parte col sole</b><small>A qualsiasi ora</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q"><a href="#surplus">Surplus in un giorno di poco sole</a>?<small>Tra l'alba e il tramonto, sole previsto minore di quanto manca alla batteria, surplus da 5 minuti</small></div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end ok"><b>Parte col surplus</b><small>Anche prima delle 11:00 e con la batteria sotto il 25%</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="finish">Resta prenotato: si ricontrolla dopo 1 s</div>
+</div>
+<p>Quando parte, la presa si riaccende e non viene più spenta. Dopo 4 ore torna libera e una nuova accensione ricomincia dal passo A.</p>
+
+<h2>3. Al momento dell'accensione</h2>
 <table>
   <tr><th>Situazione quando lo accendi</th><th>Cosa succede</th></tr>
-  <tr><td><a href="#sole">Sole sufficiente</a> e nessun'altra presa sta scaldando l'acqua</td><td><span class="tag ok">Parte subito</span> Non viene prenotato: la presa non si spegne</td></tr>
+  <tr><td><a href="#sole">Sole sufficiente</a>, o <a href="#surplus">surplus in un giorno di poco sole</a>, e nessun'altra presa sta scaldando l'acqua</td><td><span class="tag ok">Parte subito</span> Non viene prenotato: la presa non si spegne</td></tr>
   <tr><td>In tutti gli altri casi</td><td><span class="tag chg">Prenotato</span> Dopo 10 s la presa si spegne e aspetta</td></tr>
 </table>
 
-<h2>3. Quando parte un ciclo prenotato</h2>
+<h2>4. Quando parte un ciclo prenotato</h2>
 <p>I motivi sono in ordine di priorità: vince il primo che vale.</p>
 <table>
   <tr><th>Priorità</th><th>Motivo</th><th>Condizioni</th><th>Orario</th></tr>
   <tr><td class="n">1</td><td><span class="tag ok">Avvia adesso</span></td><td>Il pulsante nella pagina della presa. Nessuna condizione: ignora i 30 minuti e le altre prese</td><td>Subito, a qualsiasi ora</td></tr>
   <tr><td class="n">2</td><td><span class="tag ok">Accesa a mano</span></td><td>Hai riacceso tu la presa</td><td>Subito, a qualsiasi ora</td></tr>
-  <tr class="wait"><td class="n">–</td><td><span class="tag stop">Attesa</span></td><td>Un'altra presa assorbe più di 100 W, cioè il suo elettrodomestico sta scaldando l'acqua. Finché dura, non parte né per l'ora né per il sole</td><td>Finché quella presa resta sotto i 100 W per 2 minuti</td></tr>
+  <tr class="wait"><td class="n">–</td><td><span class="tag stop">Attesa</span></td><td>Un'altra presa assorbe più di 100 W, cioè il suo elettrodomestico sta scaldando l'acqua. Finché dura, non parte né per l'ora, né per il sole, né per il surplus</td><td>Finché quella presa resta sotto i 100 W per 2 minuti</td></tr>
   <tr><td class="n">3</td><td><span class="tag cap">Ora limite</span></td><td>Sono passati 30 minuti dall'ultima partenza automatica</td><td>Alle <b>11:00</b>, la prima che arriva dopo la prenotazione</td></tr>
   <tr><td class="n">4</td><td><span class="tag cap">Sole</span></td><td><a href="#sole">Sole sufficiente</a></td><td>A qualsiasi ora, anche prima delle 11</td></tr>
+  <tr><td class="n">5</td><td><span class="tag cap">Surplus</span></td><td><a href="#surplus">Surplus in un giorno di poco sole</a></td><td>Tra l'alba e il tramonto, anche prima delle 11</td></tr>
   <tr class="wait"><td class="n">–</td><td><span class="tag stop">Raspberry spento</span></td><td>Le 11:00 sono state mancate da più di 8 ore</td><td>Spostata alle 11:00 del giorno dopo</td></tr>
 </table>
 
-<h2>4. Esempi in base all'ora della prenotazione</h2>
+<h2>5. Esempi in base all'ora della prenotazione</h2>
+<p>Nei giorni di poco sole basta il <a href="#surplus">surplus</a> al posto del sole sufficiente.</p>
 <table>
   <tr><th>Prenotata alle</th><th>Se arriva il sole sufficiente</th><th>Se il sole non basta</th></tr>
   <tr><td class="n">22:00 (sera)</td><td>Il mattino dopo, appena ci sono le condizioni, anche prima delle 11</td><td>Domani alle 11:00</td></tr>
@@ -98,7 +222,7 @@
   <tr><td class="n">15:00</td><td>Oggi, se c'è ancora abbastanza sole</td><td>Domani alle 11:00</td></tr>
 </table>
 
-<h2>5. Due cicli prenotati insieme</h2>
+<h2>6. Due cicli prenotati insieme</h2>
 <div class="card">
   <ul>
     <li>Parte prima quello prenotato prima.</li>
@@ -115,12 +239,12 @@
   <ul>
     <li>la lavatrice aspetta la fine del <b>terzo riscaldamento</b> della lavastoviglie e parte <b>10 secondi</b> dopo, senza i 30 minuti di distacco;</li>
     <li>nel profilo acquisito la lavastoviglie scalda 4 volte a circa 2 kW: il terzo riscaldamento finisce circa <b>47 minuti</b> dopo la partenza, poi per circa 55 minuti assorbe 50 W, e infine scalda la quarta volta;</li>
-    <li>vale se la lavastoviglie è partita col sole, all'ora limite o di pomeriggio, oppure se per la lavatrice c'è già sole a sufficienza o è arrivata la sua ora limite. Con la lavastoviglie accesa a mano di sera, la lavatrice resta prenotata e parte con le regole normali;</li>
-    <li>con un programma che scalda meno di 3 volte, la lavatrice aspetta che la lavastoviglie abbia finito di scaldare, poi valgono le regole normali.</li>
+    <li>vale se la lavastoviglie è partita col sole, col surplus, all'ora limite o di pomeriggio, oppure se per la lavatrice c'è già sole a sufficienza (o surplus in un giorno di poco sole) o è arrivata la sua ora limite. Con la lavastoviglie accesa a mano di sera, la lavatrice resta prenotata e parte con le regole normali;</li>
+    <li>con un programma che scalda meno di 3 volte, la lavatrice aspetta la fine di <b>tutto il ciclo</b> della lavastoviglie, poi valgono le regole normali.</li>
   </ul>
 </div>
 
-<h2>6. Dopo la partenza</h2>
+<h2>7. Dopo la partenza</h2>
 <div class="card">
   <ul>
     <li>La presa non viene più spenta.</li>
@@ -130,13 +254,14 @@
   </ul>
 </div>
 
-<h2>7. I valori</h2>
+<h2>8. I valori</h2>
 <p>Sono fissi in <code>prenota.py</code>: per cambiarli va modificato lo script.</p>
 <table>
   <tr><th>Valore</th><th>Quanto</th><th>Cosa fa</th></tr>
   <tr><td>Sole in più dei consumi</td><td class="n">1 kW</td><td>Potenza del fotovoltaico oltre i consumi della casa per partire con il sole</td></tr>
   <tr><td>Per quanto tempo</td><td class="n">5 min</td><td>Il sole in più deve durare tanto, di fila</td></tr>
-  <tr><td>Batteria minima</td><td class="n">25%</td><td>Sotto questa carica il sole non basta</td></tr>
+  <tr><td>Batteria minima</td><td class="n">25%</td><td>Sotto questa carica il sole non basta. Non vale per il surplus in un giorno di poco sole</td></tr>
+  <tr><td>Capacità della batteria</td><td class="n">5,12 kWh</td><td>Per sapere quanto manca al 100% e confrontarlo con il sole previsto</td></tr>
   <tr><td>Ora limite</td><td class="n">11:00</td><td>Il ciclo parte comunque</td></tr>
   <tr><td>Distacco tra due partenze</td><td class="n">30 min</td><td>Tra due partenze automatiche</td></tr>
   <tr><td>Un'altra presa scalda</td><td class="n">100 W</td><td>Sopra questa potenza un ciclo prenotato aspetta; finisce dopo 2 min sotto</td></tr>
