@@ -41,10 +41,11 @@ const EMU_PARAMS = [
     'morning_soc' => [30, 0, 100],
     'solo_free_soc' => [80, 0, 100],
     'calib_days' => [3, 0, 30],
+    'recal_w' => [500, 100, 1000],
 ];
 const EMU_NAMES = [
     'soc_hold' => 'Stop scarica', 'soc_start' => 'Inizio carica', 'soc_stop' => 'Fine carica', 'charge_w' => 'Potenza di carica',
-    'max_grid_w' => 'Prelievo massimo', 'offset_w' => 'Correzione letture', 'min_discharge_w' => 'Consumo minimo', 'night_max_w' => 'Scarica massima di notte', 'afternoon_soc' => 'Pomeriggio: limite al sole sotto', 'morning_soc' => 'Mattina: niente scarica sotto', 'solo_free_soc' => 'Solo carica: sblocco al', 'calib_days' => 'Calibrazione dopo',
+    'max_grid_w' => 'Prelievo massimo', 'offset_w' => 'Correzione letture', 'min_discharge_w' => 'Consumo minimo', 'night_max_w' => 'Scarica massima di notte', 'afternoon_soc' => 'Pomeriggio: limite al sole sotto', 'morning_soc' => 'Mattina: niente scarica sotto', 'solo_free_soc' => 'Solo carica: sblocco al', 'calib_days' => 'Calibrazione dopo', 'recal_w' => 'Potenza di ricalibrazione',
 ];
 
 function auth_ok(): bool {
@@ -158,7 +159,7 @@ function emu_input(string $k, string $unit, string $help): void
     [, $min, $max] = EMU_PARAMS[$k];
     // No numeric keypad where a minus sign may be needed: iPhones lack it there.
     $pad = $min < 0 ? '' : ' inputmode="numeric"';
-    echo '<label class="field"><div class="box"><span>' . EMU_NAMES[$k] . "</span><input type=\"number\"$pad name=\"$k\" min=\"$min\" max=\"$max\" step=\"1\" value=\"{$cfg[$k]}\" required><em>$unit</em></div><small>$help</small></label>\n";
+    echo '<label class="field"><div class="box"><span>' . EMU_NAMES[$k] . "</span><input type=\"number\"$pad form=\"form\" name=\"$k\" min=\"$min\" max=\"$max\" step=\"1\" value=\"{$cfg[$k]}\" required><em>$unit</em></div><small>$help</small></label>\n";
 }
 ?>
 <!DOCTYPE html>
@@ -268,6 +269,7 @@ function emu_input(string $k, string $unit, string $help): void
     .text { background: none; color: var(--primary); padding: 0 .75rem; }
     .recal { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; }
     .recal > div { flex: 1 1 260px; }
+    .recal .field { flex: 0 1 230px; }
     .outlined { background: none; color: var(--primary); border: 1px solid var(--outline); }
     button:disabled { opacity: .4; cursor: default; }
 
@@ -313,7 +315,8 @@ function emu_input(string $k, string $unit, string $help): void
 
     <section class="card recal">
       <div><h2>Ricalibrazione</h2>
-        <p class="body" id="rc-text">Carica la batteria dalla rete a 500 W fino al 100% senza mai scaricarla, poi torna alle regole normali. Sopra 2000 W di prelievo si sospende, riprende sotto 1000 W.</p></div>
+        <p class="body" id="rc-text">Carica la batteria dalla rete a <?= $cfg['recal_w'] ?> W fino al 100% senza mai scaricarla, poi torna alle regole normali. Sopra 2000 W di prelievo si sospende, riprende sotto 1000 W.</p></div>
+      <?php emu_input('recal_w', 'W', 'Da 100 a 1000. Vale anche a ricalibrazione in corso. Sopra 900, dopo una sospensione riprende un po\' più in basso: a 1000 W, sotto 900 W di prelievo'); ?>
       <button type="button" class="outlined" id="rc" disabled>Avvia ricalibrazione</button>
     </section>
 
@@ -452,7 +455,7 @@ function emu_input(string $k, string $unit, string $help): void
       standbyNote = s.standby ? `Prende ${W(s.charge)} dalla rete a vuoto: le si mandano, così passa in Standby` : '';
       if (age === null || age > 30) status('bad', 'Batteria non collegata', 'Non sta interrogando lo Shelly simulato: controlla il contatore scelto nell\'app Marstek.');
       else if (s.sent_ts === null || now - s.sent_ts > 15) status('bad', 'Shelly vero non raggiungibile', 'Alla batteria non viene inviato nulla.');
-      else if (s.forced) status('charge', 'Ricalibrazione', `Carica dalla rete a 500 W fino al 100%, avviata ${new Date(s.forced * 1000).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })} alle ${hhmm(s.forced)}` + (s.paused ? '; adesso sospesa: il prelievo ha superato 2000 W, riprende sotto 1000 W' : ''));
+      else if (s.forced) status('charge', 'Ricalibrazione', `Carica dalla rete a ${c.recal_w} W fino al 100%, avviata ${new Date(s.forced * 1000).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })} alle ${hhmm(s.forced)}` + (s.paused ? '; adesso sospesa: il prelievo ha superato 2000 W, riprende sotto 1000 W' : ''));
       else if (active) status('charge', `Carica dalla rete fino al ${c.soc_stop}%`, `Iniziata alle ${hhmm(s.since)}` + (s.limited ? ', ridotta per il prelievo massimo' : ''));
       else if (hold) status('hold', 'Scarica bloccata', `La carica dalla rete parte al ${c.soc_start}%`);
       else if (s.mode === 'inverno' && s.note !== 'letture reali') status(battOk ? 'ok' : 'bad', 'Inverno', s.note);
@@ -474,8 +477,8 @@ function emu_input(string $k, string $unit, string $help): void
       recalOn = !!s.forced;
       $('rc').textContent = recalOn ? 'Interrompi ricalibrazione' : 'Avvia ricalibrazione';
       $('rc').disabled = recalBusy || (!recalOn && (left === null || left <= 0));
-      $('rc-text').textContent = 'Carica la batteria dalla rete a 500 W fino al 100% senza mai scaricarla, poi torna alle regole normali. Sopra 2000 W di prelievo si sospende, riprende sotto 1000 W.' +
-        (left > 0 ? ` Mancano ${kWh(left)}: almeno ${Math.max(1, Math.round(left / 500))} h.` : left === null ? '' : ' È già al 100%.') +
+      $('rc-text').textContent = `Carica la batteria dalla rete a ${c.recal_w} W fino al 100% senza mai scaricarla, poi torna alle regole normali. Sopra 2000 W di prelievo si sospende, riprende sotto 1000 W.` +
+        (left > 0 ? ` Mancano ${kWh(left)}: almeno ${Math.max(1, Math.round(left / c.recal_w))} h.` : left === null ? '' : ' È già al 100%.') +
         (s.full_ts ? ` Ultimo 100%: ${new Date(s.full_ts * 1000).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })} alle ${hhmm(s.full_ts)}.` : '');
       const winter = s.mode === 'inverno';
       for (const k of ['start', 'hold', 'stop']) { $('t-' + k).hidden = !winter; $('t-' + k).style.left = c['soc_' + k] + '%'; }
@@ -523,7 +526,8 @@ function emu_input(string $k, string $unit, string $help): void
       } catch (e) { snack(e instanceof TypeError ? 'Non riuscito: server non raggiungibile' : e.message); }
       setTimeout(() => { recalBusy = false; load(); }, 2500);
     });
-    form.addEventListener('input', () => document.body.classList.add('dirty'));
+    // On the page, not the form: the recalibration power sits outside it.
+    document.addEventListener('input', () => document.body.classList.add('dirty'));
     $('undo').addEventListener('click', () => { form.reset(); document.body.classList.remove('dirty'); });
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => draw(lastHist));
     document.addEventListener('visibilitychange', load);

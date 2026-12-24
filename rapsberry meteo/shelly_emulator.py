@@ -64,12 +64,12 @@ DEVICES = {
 CFG_PATH = "/var/www/html/shelly_emu.json"       # written by shelly_emu.php
 STATE_PATH = "/dev/shm/shelly_emu_state.json"    # read by shelly_emu.php
 RECAL_PATH = "/var/www/html/shelly_emu_calib.json"   # shelly_emu.php: recalibration asked by hand
-RECAL_W = 500                     # W, its charge from the grid
 RECAL_NEAR_W = 30                 # W from it at which the battery is there: sent 0 from then on (it ignores ~10 W)
 RECAL_FAR_W = 60                  # ...until it is this far off
 RECAL_GAIN = 0.4                  # part of the distance sent at each poll: the battery may answer late
 RECAL_PAUSE_W = 2000              # W from the grid (its charge included) that suspend it...
 RECAL_RESUME_W = 1000             # ...until the grid is back below this
+RECAL_ROOM_W = 100                # W kept free below RECAL_PAUSE_W when it resumes
 BATTERY_PATH = "/dev/shm/battery_latest.json"    # mqtt_receiver.py, every ~7 s
 ENERGY_PATH = "/dev/shm/energy_latest.json"      # mqtt_receiver.py, PV power every 4-7 s
 RS485_PATH = "/dev/shm/battery_control.json"     # battery_bridge.py
@@ -110,6 +110,7 @@ PARAMS = {
     "afternoon_soc": (70, 0, 100),    # %, winter afternoon below this: discharge <= PV; 0 = off
     "morning_soc": (30, 0, 100),      # %, winter PV start to noon below this: no discharge; 0 = off
     "calib_days": (3, 0, 30),         # days without 100 % before the calibration; 0 = off
+    "recal_w": (500, 100, 1000),      # W, charge of the recalibration asked by hand
     "solo_free_soc": (80, 0, 100),    # %, "solo carica" ends here for the rest of the day; 0 = no solo carica
 }
 
@@ -271,7 +272,7 @@ class Control:
     rule on real readings; the winter grid charge and soc_hold go on as before.
 
     Recalibration by hand (the button of shelly_emu.php, RECAL_PATH), in both
-    modes: the battery charges from the grid at RECAL_W, like the winter
+    modes: the battery charges from the grid at recal_w, like the winter
     charge, until it reaches 100 %; then the usual rules are back. It comes
     before everything else. It runs while the request is newer than the last
     100 % (FULL_PATH), both on the SD card, so it goes on after a reboot.
@@ -340,7 +341,7 @@ class Control:
         self.recal_moves = deque()    # recalibration: (time, W) the charge moved since the last measurement
         self.recal_sent = deque(maxlen=3)     # ...the last values sent
         self.recal_grid = None        # ...and the last grid reading
-        self.steady = False           # ...it charges at RECAL_W: sent a plain 0
+        self.steady = False           # ...it charges at recal_w: sent a plain 0
         self.note = ""
         self.real = self.sent = None
         self.sent_ts = None
@@ -398,6 +399,8 @@ class Control:
         cfg = clean_cfg(load_json(CFG_PATH))
         if cfg != self.cfg:
             log(f"settings: {cfg}")
+            if cfg["recal_w"] != self.cfg["recal_w"]:
+                self.steady = False       # go to the new power, however near
             self.cfg = cfg
         ask = load_json(RECAL_PATH)
         ts = ask.get("ts")
@@ -585,11 +588,6 @@ class Control:
         is repeated until the battery really moves (it ignores a single one,
         seen 2026-12-24), and a load is not taken for charge. PV surplus is
         not followed."""
-        paused = grid >= RECAL_RESUME_W if self.paused else grid > RECAL_PAUSE_W
-        if paused != self.paused:
-            log(f"recalibration: {'suspended' if paused else 'resumed'}, grid {grid:.0f} W")
-            self.paused = paused
-        self.limited = paused
         if self.charge is None:
             return 0                      # just started: carry on until it is measured
         if self.recal_grid is not None and self.recal_sent:
@@ -599,8 +597,23 @@ class Control:
         while self.recal_moves and self.recal_moves[0][0] <= self.battery_ts - 1:
             self.recal_moves.popleft()
         charge = self.charge + sum(v for _, v in self.recal_moves)
+        # The battery's own swings are left out, or near 1000 W it would suspend
+        # itself, find the grid free and start again, over and over: what it
+        # charges beyond its power, and what it gives while it is being stopped.
+        # For the same reason it resumes only if its charge then fits, which
+        # is stricter than RECAL_RESUME_W above 900 W only.
+        power = self.cfg["recal_w"]
+        if self.paused:
+            paused = (grid - min(0, charge) >= RECAL_RESUME_W
+                      or grid - charge + power > RECAL_PAUSE_W - RECAL_ROOM_W)
+        else:
+            paused = grid - max(0, charge - power) > RECAL_PAUSE_W
+        if paused != self.paused:
+            log(f"recalibration: {'suspended' if paused else 'resumed'}, grid {grid:.0f} W")
+            self.paused = paused
+        self.limited = paused
         # Judged on the measured charge: the one worked out can be a little off.
-        self.steady = not paused and abs(self.charge - RECAL_W) <= (
+        self.steady = not paused and abs(self.charge - self.cfg["recal_w"]) <= (
             RECAL_FAR_W if self.steady else RECAL_NEAR_W)
         if self.steady:
             value = 0
@@ -608,7 +621,7 @@ class Control:
             # To 0 from either side: a discharge is stopped as well.
             value = charge * (RECAL_GAIN if abs(charge) > IDLE_W else 1)
         else:
-            value = RECAL_GAIN * (charge - RECAL_W)
+            value = RECAL_GAIN * (charge - self.cfg["recal_w"])
         self.recal_sent.append(value)
         return value
 

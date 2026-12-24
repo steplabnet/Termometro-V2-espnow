@@ -124,7 +124,7 @@
   <div class="step">
     <div class="q"><b>Ricalibrazione</b> avviata con il pulsante, e la batteria non è ancora al 100%?<br><small>Vale in Estate e in Inverno, giorno e notte, anche dopo un riavvio. Si può interrompere dalla pagina</small></div>
     <div class="yes"><span>SÌ</span></div>
-    <div class="end chg"><b>Carica dalla rete a 500 W</b><small>Arrivata a 500 W riceve 0 fisso, cioè "resta come sei". Fino al 100% non scarica mai, poi tornano le regole normali. Se il prelievo dalla rete supera 2000 W si sospende, e riprende appena scende sotto 1000 W: in pausa la batteria resta ferma, senza scaricare. Il Prelievo massimo qui non vale. Vale anche se mancano i dati della batteria</small></div>
+    <div class="end chg"><b>Carica dalla rete alla Potenza di ricalibrazione (500 W)</b><small>Arrivata a quella potenza riceve 0 fisso, cioè "resta come sei". Fino al 100% non scarica mai, poi tornano le regole normali. Se il prelievo dalla rete supera 2000 W si sospende, e riprende appena scende sotto 1000 W: in pausa la batteria resta ferma, senza scaricare. Il Prelievo massimo qui non vale. Vale anche se mancano i dati della batteria</small></div>
   </div>
   <div class="no"></div>
   <div class="step">
@@ -283,7 +283,8 @@
   <tr><td>Pomeriggio: limite al sole sotto</td><td class="n">70%</td><td>Inverno, dalle 12 al tramonto: scarica al massimo quanto produce il sole; con il sole sotto il consumo minimo non scarica. 0: mai</td></tr>
   <tr><td>Mattina: niente scarica sotto</td><td class="n">30%</td><td>Inverno, da quando il fotovoltaico produce almeno 20 W fino alle 12: non scarica, si carica solo con il surplus del sole; riprende al 31%. 0: mai</td></tr>
   <tr><td>Calibrazione dopo</td><td class="n">3 giorni</td><td>Estate e inverno: se non arriva al 100% da più di questi giorni non scarica, giorno e notte, finché il sole non la riempie. 0: mai</td></tr>
-  <tr><td>Avvia ricalibrazione</td><td class="n">pulsante</td><td>Carica dalla rete a 500 W fino al 100%, poi tornano le regole normali. Sospesa sopra 2000 W di prelievo, riprende sotto 1000 W. Lo stesso pulsante la interrompe</td></tr>
+  <tr><td>Avvia ricalibrazione</td><td class="n">pulsante</td><td>Carica dalla rete alla Potenza di ricalibrazione fino al 100%, poi tornano le regole normali. Sospesa sopra 2000 W di prelievo, riprende sotto 1000 W. Lo stesso pulsante la interrompe</td></tr>
+  <tr><td>Potenza di ricalibrazione</td><td class="n">500 W</td><td>Da 100 a 1000 W, si può cambiare anche a ricalibrazione in corso. Sopra 900 W, dopo una sospensione riprende solo se la carica ci sta con 100 W di margine sotto i 2000: a 1000 W, con il prelievo sotto 900 W</td></tr>
   <tr><td>Solo carica: sblocco al</td><td class="n">80%</td><td>Estate e inverno: se all'alba il sole previsto non basta a riempire la batteria, fino al tramonto non scarica; a questa carica si sblocca per il resto del giorno. 0: regola spenta</td></tr>
   <tr><td>Correzione letture</td><td class="n">0 W</td><td>Aggiunta alle letture reali: positiva scarica di più, negativa carica di più</td></tr>
 </table>

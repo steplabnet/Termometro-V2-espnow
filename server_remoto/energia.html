@@ -1171,7 +1171,7 @@ function statoBatteria(d) {
   var eta = Object.keys(s.clients || {}).filter(function (ip) { return ip !== '127.0.0.1'; }).map(function (ip) { return s.clients[ip]; });
   if (!eta.length || Math.min.apply(null, eta) > 30 || s.sent_ts === null || d.now - s.sent_ts > 15) return null;
   var kwh = function (v) { return manca(v) ? '--' : n(v / 1000, 1) + ' kWh'; };
-  if (s.forced) return ['calib', s.paused ? 'Ricalibrazione sospesa: il prelievo ha superato 2000 W, riprende sotto 1000 W' : 'Ricalibrazione: si carica dalla rete a 500 W fino al 100%, poi torna alle regole normali', 'Ricalibrazione'];
+  if (s.forced) return ['calib', s.paused ? 'Ricalibrazione sospesa: il prelievo ha superato 2000 W, riprende sotto 1000 W' : 'Ricalibrazione: si carica dalla rete a ' + (c.recal_w || 500) + ' W fino al 100%, poi torna alle regole normali', 'Ricalibrazione'];
   if (s.charging && s.note === 'carica') return ['rete', 'Carica dalla rete fino al ' + c.soc_stop + '%', 'Carica dalla rete'];
   if (s.note === 'blocco scarica') return ['blocco', 'Scarica bloccata: al ' + c.soc_hold + '% o sotto non cede energia', 'Scarica bloccata'];
   if (s.note !== 'letture reali') return null;
