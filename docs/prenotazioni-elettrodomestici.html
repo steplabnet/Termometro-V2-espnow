@@ -223,10 +223,75 @@
 </table>
 
 <h2>6. Due cicli prenotati insieme</h2>
+<h3>Quale parte per prima?</h3>
+<div class="card flow">
+  <div class="start">Lavatrice e lavastoviglie prenotate</div>
+  <div class="no go"></div>
+  <div class="step">
+    <div class="q">Hai premuto <b>Avvia adesso</b> su una delle due, o riacceso la sua presa a mano?</div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end ok"><b>Parte subito quella</b><small>Anche se è stata prenotata per seconda</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">È arrivata l'<b>ora limite</b>, o c'è <a href="#sole">sole sufficiente</a> o <a href="#surplus">surplus in un giorno di poco sole</a>?<small>E sono passati 30 minuti dall'ultima partenza automatica</small></div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end ok"><b>Parte quella prenotata per prima</b><small>L'altra passa al secondo diagramma</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="finish">Restano prenotate tutte e due</div>
+</div>
+
+<h3>Quando parte la seconda?</h3>
+<div class="card flow">
+  <div class="start">La prima è partita, l'altra è prenotata</div>
+  <div class="no go"></div>
+  <div class="step">
+    <div class="q">Hai premuto <b>Avvia adesso</b> sulla seconda, o riacceso la sua presa a mano?</div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end ok"><b>Parte subito</b><small>Anche se la prima sta scaldando</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">La prima è la <b>lavastoviglie</b>, quindi aspetta la <b>lavatrice</b>?</div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end chg"><b>Parte 10 s dopo il terzo riscaldamento</b><small>Circa 47 minuti dopo la lavastoviglie, senza guardare i 30 minuti. Eccezioni qui sotto</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">La lavatrice, partita per prima, assorbe più di <b>100 W</b>?<small>Adesso o negli ultimi 2 minuti</small></div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end stop"><b>La lavastoviglie aspetta</b><small>Vale anche alle 11:00</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">Meno di <b>30 minuti</b> dalla partenza automatica della lavatrice?<small>Se è partita con Avvia adesso o a mano, i 30 minuti non contano</small></div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end stop"><b>La lavastoviglie aspetta</b><small>Le due partenze restano distanziate</small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
+    <div class="q">È arrivata l'<b>ora limite</b>, o c'è <a href="#sole">sole sufficiente</a> o <a href="#surplus">surplus in un giorno di poco sole</a>?<small>Dopo le 11:00 l'ora limite resta valida</small></div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end ok"><b>Parte la lavastoviglie</b></div>
+  </div>
+  <div class="no"></div>
+  <div class="finish">Resta prenotata: si ricontrolla dopo 1 s</div>
+</div>
+<p><b>Eccezioni per la lavatrice.</b> Se la lavastoviglie è stata avviata dalla pagina o a mano, dopo il terzo riscaldamento servono anche il sole, il surplus o l'ora limite. Se il suo programma scalda meno di 3 volte, la lavatrice aspetta la fine di tutto il ciclo.</p>
+
+<h3>Esempio: prenotate di sera, il mattino dopo il sole non basta</h3>
+<table>
+  <tr><th>Prenotata per prima</th><th>Prima partenza</th><th>Seconda partenza</th></tr>
+  <tr><td>Lavastoviglie</td><td>Lavastoviglie alle 11:00</td><td>Lavatrice verso le <b>11:47</b>, dopo il terzo riscaldamento</td></tr>
+  <tr><td>Lavatrice</td><td>Lavatrice alle 11:00</td><td>Lavastoviglie alle <b>11:30</b>, o più tardi se la lavatrice assorbe ancora più di 100 W</td></tr>
+</table>
+
+<h3>Le regole in dettaglio</h3>
 <div class="card">
   <ul>
     <li>Parte prima quello prenotato prima.</li>
-    <li>Il secondo aspetta almeno <b>30 minuti</b> dopo la partenza automatica del primo. Se sono entrambi per le 11:00, uno parte alle 11:00 e l'altro alle 11:30.</li>
+    <li>Il secondo aspetta almeno <b>30 minuti</b> dopo la partenza automatica del primo. Se sono entrambi per le 11:00, uno parte alle 11:00 e l'altro alle 11:30. Fa eccezione la lavatrice dopo la lavastoviglie, spiegata sotto.</li>
     <li>Se il primo sta ancora scaldando l'acqua, il secondo aspetta anche oltre.</li>
     <li>"Avvia adesso" non conta come partenza automatica: non fa aspettare l'altro.</li>
   </ul>
