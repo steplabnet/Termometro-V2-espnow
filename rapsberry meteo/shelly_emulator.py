@@ -63,6 +63,10 @@ DEVICES = {
 # -------- Modes --------
 CFG_PATH = "/var/www/html/shelly_emu.json"       # written by shelly_emu.php
 STATE_PATH = "/dev/shm/shelly_emu_state.json"    # read by shelly_emu.php
+RECAL_PATH = "/var/www/html/shelly_emu_calib.json"   # shelly_emu.php: recalibration asked by hand
+RECAL_W = 500                     # W, its charge from the grid
+RECAL_PAUSE_W = 2000              # W from the grid (its charge included) that suspend it...
+RECAL_RESUME_W = 1000             # ...until the grid is back below this
 BATTERY_PATH = "/dev/shm/battery_latest.json"    # mqtt_receiver.py, every ~7 s
 ENERGY_PATH = "/dev/shm/energy_latest.json"      # mqtt_receiver.py, PV power every 4-7 s
 RS485_PATH = "/dev/shm/battery_control.json"     # battery_bridge.py
@@ -263,6 +267,15 @@ class Control:
     full charge now and then. It comes before "solo carica" and every other
     rule on real readings; the winter grid charge and soc_hold go on as before.
 
+    Recalibration by hand (the button of shelly_emu.php, RECAL_PATH), in both
+    modes: the battery charges from the grid at RECAL_W, like the winter
+    charge, until it reaches 100 %; then the usual rules are back. It comes
+    before everything else. It runs while the request is newer than the last
+    100 % (FULL_PATH), both on the SD card, so it goes on after a reboot.
+    max_grid_w does not apply: above RECAL_PAUSE_W from the grid the charge is
+    suspended, and it goes on as soon as the grid is below RECAL_RESUME_W. The
+    battery never discharges meanwhile, suspended or not.
+
     "Solo carica", in both modes: from sunrise to sunset, when the PV forecast
     for the rest of the day (consigli.py, FORECAST_PATH) is less than what the
     battery lacks to be full ((100 - SoC) % of BATTERY_WH), the battery gives
@@ -287,7 +300,7 @@ class Control:
     as the battery comes down. See no_grid_charge().
 
     With no fresh battery data, or while battery_bridge.py is charging it over
-    Modbus, the readings go out unaltered.
+    Modbus, the readings go out unaltered, except in a recalibration.
     """
 
     def __init__(self):
@@ -311,6 +324,9 @@ class Control:
         self.pv_day = None            # local date the PV started producing
         self.full_ts = self.load_full()   # last time the SoC was at 100 %
         self.calib = False            # calibration running
+        self.request = None           # when a recalibration was asked, None if cancelled
+        self.forced = None            # the same, while that recalibration runs
+        self.paused = False           # ...and it is suspended, too much from the grid
         self.solo = None              # {"giorno", "on", "previsto_wh", "manca_wh", "soc"}: today's "solo carica"
         self.guard = False            # the last value was raised by no_grid_charge()
         self.standby = False          # a still battery is sent its few W of grid charge
@@ -318,6 +334,7 @@ class Control:
         self.pv = None                # W, from ENERGY_PATH
         self.pv_ts = 0
         self.grid_log = deque(maxlen=40)
+        self.sent_log = deque()       # recalibration: (time, W) sent since the last measurement
         self.note = ""
         self.real = self.sent = None
         self.sent_ts = None
@@ -376,6 +393,10 @@ class Control:
         if cfg != self.cfg:
             log(f"settings: {cfg}")
             self.cfg = cfg
+        ask = load_json(RECAL_PATH)
+        ts = ask.get("ts")
+        self.request = (ts if ask.get("on") is True and isinstance(ts, (int, float))
+                        and not isinstance(ts, bool) else None)
         try:
             ts = os.stat(BATTERY_PATH).st_mtime
         except OSError:
@@ -402,10 +423,15 @@ class Control:
             self.soc = soc
             self.charge = -ac         # ac_power is negative while charging
             self.measured()
-            if soc >= 100 and now - self.full_ts >= FULL_SAVE_EVERY:
+            if soc >= 100 and (now - self.full_ts >= FULL_SAVE_EVERY or self.forced
+                               or (self.request or 0) > self.full_ts):
                 self.full_ts = now
                 self.save_full(now)
-        if self.cfg["mode"] != "inverno":
+        if self.recalibrate(now):
+            # Also without fresh battery data (its Modbus drops for ~35 min now
+            # and then): the real readings would let it discharge.
+            self.note = "carica"
+        elif self.cfg["mode"] != "inverno":
             self.stop("letture reali")
             self.holding = False
         elif self.holding and now - self.battery_ts > BATTERY_MAX_AGE:
@@ -427,6 +453,28 @@ class Control:
             self.note = "carica"
         else:
             self.hold()
+
+    def recalibrate(self, now):
+        """Whether a recalibration asked by hand runs: see the class notes."""
+        forced = self.request if (self.request or 0) > self.full_ts else None
+        if forced and not self.forced:
+            log(f"recalibration: start, SoC {self.soc} %")
+            if not self.charging:
+                self.charging, self.since = True, int(now)
+            self.holding = False
+            self.trim = 0.0
+            self.sent_log.clear()
+        elif self.forced and not forced:
+            log(f"recalibration: {'cancelled' if self.request is None else 'done'}, SoC {self.soc} %")
+            self.charging = False
+            self.stop("letture reali")
+        if not forced:
+            self.paused = False
+        self.forced = forced
+        return forced is not None
+
+    def charge_w(self):
+        return RECAL_W if self.forced else self.cfg["charge_w"]
 
     def hold(self):
         """Whether discharging is blocked, when no charge is running."""
@@ -462,7 +510,7 @@ class Control:
                 self.small = 0 < demand < limit
         if self.charging and not self.limited:
             # Takes out a constant error: the battery does not hold exactly 0.
-            self.trim += TRIM_GAIN * (self.cfg["charge_w"] - self.charge)
+            self.trim += TRIM_GAIN * (self.charge_w() - self.charge)
             self.trim = min(TRIM_MAX, max(-TRIM_MAX, self.trim))
 
     def reading(self, grid, now):
@@ -501,6 +549,9 @@ class Control:
                 cap, why = self.winter_cap(now)
                 if cap is not None:
                     value = self.cap_reading(grid, value, cap, why)
+        elif self.forced:
+            value = self.recal_reading(grid, now)
+            self.sent_log.append((now, value))
         else:
             if self.rest is None:
                 self.rest = grid - (self.charge or 0)
@@ -517,6 +568,33 @@ class Control:
             value = self.no_grid_charge(grid, value, now)
         self.real, self.sent, self.sent_ts = grid, value, int(now)
         return value
+
+    def recal_reading(self, grid, now):
+        """What holds the battery at the recalibration's charge, or stops it
+        while suspended; never a value that makes it discharge.
+
+        Between two battery measurements its charge is worked out from what it
+        was sent since, not from the grid as for the winter charge: a load
+        switching on or off would look like charge and be answered again at
+        every poll. Without fresh data that goes on for as long as it takes,
+        and PV surplus is left out: an estimate built on it would drift."""
+        paused = grid >= RECAL_RESUME_W if self.paused else grid > RECAL_PAUSE_W
+        if paused != self.paused:
+            log(f"recalibration: {'suspended' if paused else 'resumed'}, grid {grid:.0f} W")
+            self.paused = paused
+        self.limited = paused             # no trim meanwhile
+        if self.charge is None:
+            return 0                      # just started: carry on until it is measured
+        while self.sent_log and self.sent_log[0][0] <= self.battery_ts - 2:
+            self.sent_log.popleft()
+        charge = self.charge - sum(v for _, v in self.sent_log)
+        if now - self.battery_ts > BATTERY_MAX_AGE:
+            grid = max(0, grid)
+        if paused:
+            # To 0 from either side: a discharge is stopped as well.
+            return charge if abs(charge) > 1 else 0
+        # More PV surplus than the charge: take it.
+        return min(charge - self.charge_w() - self.trim, grid, max(0, charge))
 
     def no_grid_charge(self, grid, value, now):
         """`value`, raised so a battery that is not discharging does not
@@ -660,6 +738,7 @@ class Control:
                  "small": self.small_on, "night": self.night, "guard": self.guard, "standby": self.standby,
                  "capped": self.capped, "cap_why": self.cap_why, "cap_w": self.cap_w,
                  "solo": self.solo, "full_ts": int(self.full_ts), "calib": self.calib,
+                 "forced": self.forced, "paused": self.paused,
                  "since": self.since,
                  "limited": self.limited, "soc": self.soc, "charge": self.charge,
                  "battery_ts": int(self.battery_ts), "real": self.real,

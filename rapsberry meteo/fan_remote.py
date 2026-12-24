@@ -28,7 +28,8 @@ meter.php) likewise, in a thread of its own:
 
   casa/meter/req        {"id", "ts"}
   casa/meter/resp/<id>  what shelly_emu.php?data=1 answers
-  casa/meter/cmd        {"id", "ts", "cfg": {"mode", "soc_start", ...}}
+  casa/meter/cmd        {"id", "ts", "cfg": {"mode", "soc_start", ...}}, or
+                        {"id", "ts", "calib": 1 | 0} (recalibration: start, stop)
   casa/meter/ack/<id>   {"ok", "msg", "cfg"}
 
 Nothing is retained and nothing is stored off the Pi: the remote page asks
@@ -417,7 +418,20 @@ def plug_loop(client):
 
 
 def meter_command(cmd):
-    """Replay a remote settings change as the local page's "Salva"."""
+    """Replay a remote settings change as the local page's "Salva", or its
+    recalibration button."""
+    if "calib" in cmd:
+        if cmd["calib"] not in (0, 1):
+            return {"ok": False, "msg": "Comando non valido"}
+        try:
+            res = requests.post(METER_PAGE, params={"calib": 1},
+                                data={"on": int(cmd["calib"])}, timeout=8).json()
+        except Exception as e:
+            return {"ok": False, "msg": f"Errore sul Pi: {e}"}
+        ok = res.get("ok") is True
+        msg = str(res.get("msg" if ok else "error") or "Risposta non valida")
+        log(f"[meter] {cmd['id']} calib {cmd['calib']} -> {'ok' if ok else 'FAIL'}: {msg}")
+        return {"ok": ok, "msg": msg}
     cfg = cmd.get("cfg")
     if not isinstance(cfg, dict):
         return {"ok": False, "msg": "Comando non valido"}

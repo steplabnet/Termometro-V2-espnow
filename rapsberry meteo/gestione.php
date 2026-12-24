@@ -247,7 +247,8 @@ $h = fn($s) => htmlspecialchars((string)$s, ENT_QUOTES);
       const winter = s.mode === 'inverno';
       chip($('e-chip'), winter ? 'Inverno' : 'Estate', winter ? 'on' : '');
       let v, t;
-      if (s.charging && s.note === 'carica') { v = 'Carica dalla rete'; t = `Fino al ${c.soc_stop}%` + (s.limited ? ', ridotta per il prelievo massimo' : ''); }
+      if (s.forced) { v = 'Ricalibrazione'; t = s.paused ? 'Sospesa: riprende con il prelievo sotto 1000 W' : 'Carica dalla rete a 500 W fino al 100%'; }
+      else if (s.charging && s.note === 'carica') { v = 'Carica dalla rete'; t = `Fino al ${c.soc_stop}%` + (s.limited ? ', ridotta per il prelievo massimo' : ''); }
       else if (s.note === 'blocco scarica') { v = 'Scarica bloccata'; t = `La carica dalla rete parte al ${c.soc_start}%`; }
       else if (s.small) { v = 'Consumo basso'; t = `Sotto ${c.min_discharge_w} W la batteria non scarica`; }
       else if (s.capped) { v = 'Scarica limitata'; t = s.cap_why === 'pomeriggio' ? s.cap_w ? `Pomeriggio sotto il ${c.afternoon_soc}%: al massimo quanto il sole (${W(s.cap_w)})` : `Pomeriggio sotto il ${c.afternoon_soc}%, poco sole: non cede nulla` : `Di notte al massimo ${c.night_max_w} W`; }

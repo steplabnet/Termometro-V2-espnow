@@ -6,6 +6,7 @@
 // 2 s, no restart) and shows the state it writes to RAM.
 define('EMU_CFG', '/var/www/html/shelly_emu.json');
 define('EMU_STATE', '/dev/shm/shelly_emu_state.json');
+define('EMU_CALIB', '/var/www/html/shelly_emu_calib.json');   // recalibration asked by hand
 // key => [default, min, max]: same as PARAMS in shelly_emulator.py
 const EMU_PARAMS = [
     'soc_start' => [16, 12, 90],
@@ -45,6 +46,22 @@ function emu_fail(string $msg, int $code = 400): void
     exit;
 }
 
+// POST from this page only, so a link or another site can't change it.
+function emu_post_only(): void
+{
+    header('Content-Type: application/json');
+    header('Cache-Control: no-store');
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') emu_fail('Solo POST', 405);
+    $origin = (string)($_SERVER['HTTP_ORIGIN'] ?? '');
+    if ($origin !== '' && parse_url($origin, PHP_URL_HOST) !== parse_url('http://' . ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST)) {
+        emu_fail('Origine non ammessa', 403);
+    }
+}
+function emu_write(string $path, array $v): bool
+{
+    return @file_put_contents("$path.tmp", json_encode($v), LOCK_EX) !== false && @rename("$path.tmp", $path);
+}
+
 if (isset($_GET['data'])) {
     header('Content-Type: application/json');
     header('Cache-Control: no-store');
@@ -53,14 +70,7 @@ if (isset($_GET['data'])) {
 }
 
 if (isset($_GET['set'])) {
-    header('Content-Type: application/json');
-    header('Cache-Control: no-store');
-    // POST from this page only, so a link or another site can't change it.
-    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') emu_fail('Solo POST', 405);
-    $origin = (string)($_SERVER['HTTP_ORIGIN'] ?? '');
-    if ($origin !== '' && parse_url($origin, PHP_URL_HOST) !== parse_url('http://' . ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST)) {
-        emu_fail('Origine non ammessa', 403);
-    }
+    emu_post_only();
     $c = ['mode' => (string)($_POST['mode'] ?? '')];
     if (!in_array($c['mode'], ['estate', 'inverno'], true)) emu_fail('Modalità non valida');
     foreach (EMU_PARAMS as $k => [, $min, $max]) {
@@ -70,11 +80,20 @@ if (isset($_GET['set'])) {
     }
     if ($c['soc_stop'] <= $c['soc_start']) emu_fail('La fine carica deve essere sopra l\'inizio');
     if ($c['soc_hold'] < $c['soc_start']) emu_fail('Lo stop scarica non può stare sotto l\'inizio carica');
-    $tmp = EMU_CFG . '.tmp';
-    if (@file_put_contents($tmp, json_encode($c), LOCK_EX) === false || !@rename($tmp, EMU_CFG)) {
-        emu_fail('Impossibile salvare la configurazione', 500);
-    }
+    if (!emu_write(EMU_CFG, $c)) emu_fail('Impossibile salvare la configurazione', 500);
     echo json_encode(['ok' => true, 'cfg' => $c]);
+    exit;
+}
+
+// Recalibration by hand: on=1 starts it, on=0 stops it. shelly_emulator.py ends
+// it by itself at 100 %.
+if (isset($_GET['calib'])) {
+    emu_post_only();
+    $on = (string)($_POST['on'] ?? '');
+    if ($on !== '0' && $on !== '1') emu_fail('Comando non valido');
+    if ($on === '1' && (emu_json(EMU_STATE)['soc'] ?? 0) >= 100) emu_fail('La batteria è già al 100%');
+    if (!emu_write(EMU_CALIB, ['on' => $on === '1', 'ts' => time()])) emu_fail('Impossibile salvare la richiesta', 500);
+    echo json_encode(['ok' => true, 'msg' => $on === '1' ? 'Ricalibrazione avviata' : 'Ricalibrazione interrotta']);
     exit;
 }
 
@@ -192,6 +211,9 @@ function emu_input(string $k, string $unit, string $help): void
     button { height: 48px; padding: 0 1.5rem; border: 0; border-radius: 24px; font: 500 .875rem/1 Roboto, system-ui, sans-serif; letter-spacing: .007em; cursor: pointer; }
     .filled { background: var(--primary); color: var(--on-primary); }
     .text { background: none; color: var(--primary); padding: 0 .75rem; }
+    .recal { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; }
+    .recal > div { flex: 1 1 260px; }
+    .outlined { background: none; color: var(--primary); border: 1px solid var(--outline); }
     button:disabled { opacity: .4; cursor: default; }
 
     #snack { position: fixed; z-index: 4; left: 1rem; right: 1rem; bottom: calc(5.5rem + env(safe-area-inset-bottom)); max-width: 560px; margin: 0 auto; padding: .875rem 1rem; border-radius: 4px; background: var(--inv-surface); color: var(--inv-on-surface); font-size: .875rem; line-height: 1.25rem; box-shadow: 0 3px 8px rgba(0, 0, 0, .3); opacity: 0; visibility: hidden; transition: opacity .2s, visibility .2s; }
@@ -232,6 +254,12 @@ function emu_input(string $k, string $unit, string $help): void
       <h2>Livello batteria <span class="level-text" id="soc"></span></h2>
       <div class="level" aria-hidden="true"><i id="lv"></i><u id="t-start" hidden></u><u id="t-hold" hidden></u><u id="t-stop" hidden></u></div>
       <p class="body" id="lv-text"></p>
+    </section>
+
+    <section class="card recal">
+      <div><h2>Ricalibrazione</h2>
+        <p class="body" id="rc-text">Carica la batteria dalla rete a 500 W fino al 100% senza mai scaricarla, poi torna alle regole normali. Sopra 2000 W di prelievo si sospende, riprende sotto 1000 W.</p></div>
+      <button type="button" class="outlined" id="rc" disabled>Avvia ricalibrazione</button>
     </section>
 
     <form id="form">
@@ -330,7 +358,7 @@ function emu_input(string $k, string $unit, string $help): void
       else chart = new Chart($('chart'), { type: 'line', data, options });
     }
 
-    let standbyNote = '';
+    let standbyNote = '', recalOn = false, recalBusy = false;
     function status(kind, title, text) {
       if (kind === 'hold' && standbyNote) text += '. ' + standbyNote;
       $('st-icon').setAttribute('d', ICON[kind]);
@@ -356,6 +384,7 @@ function emu_input(string $k, string $unit, string $help): void
       standbyNote = s.standby ? `Prende ${W(s.charge)} dalla rete a vuoto: le si mandano, così passa in Standby` : '';
       if (age === null || age > 30) status('bad', 'Batteria non collegata', 'Non sta interrogando lo Shelly simulato: controlla il contatore scelto nell\'app Marstek.');
       else if (s.sent_ts === null || now - s.sent_ts > 15) status('bad', 'Shelly vero non raggiungibile', 'Alla batteria non viene inviato nulla.');
+      else if (s.forced) status('charge', 'Ricalibrazione', `Carica dalla rete a 500 W fino al 100%, avviata ${new Date(s.forced * 1000).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })} alle ${hhmm(s.forced)}` + (s.paused ? '; adesso sospesa: il prelievo ha superato 2000 W, riprende sotto 1000 W' : ''));
       else if (active) status('charge', `Carica dalla rete fino al ${c.soc_stop}%`, `Iniziata alle ${hhmm(s.since)}` + (s.limited ? ', ridotta per il prelievo massimo' : ''));
       else if (hold) status('hold', 'Scarica bloccata', `La carica dalla rete parte al ${c.soc_start}%`);
       else if (s.mode === 'inverno' && s.note !== 'letture reali') status(battOk ? 'ok' : 'bad', 'Inverno', s.note);
@@ -373,6 +402,13 @@ function emu_input(string $k, string $unit, string $help): void
       $('charge-sub').textContent = !battOk ? 'dato vecchio' : s.standby ? 'a vuoto dalla rete' : s.charge > 5 ? 'in carica' : s.charge < -5 ? 'in scarica' : 'ferma';
       $('soc').textContent = s.soc == null ? '–' : s.soc.toLocaleString('it-IT') + '%';
       $('lv').style.width = (s.soc || 0) + '%';
+      const left = s.soc == null ? null : (100 - s.soc) * 51.2;      // Wh of its 5.12 kWh
+      recalOn = !!s.forced;
+      $('rc').textContent = recalOn ? 'Interrompi ricalibrazione' : 'Avvia ricalibrazione';
+      $('rc').disabled = recalBusy || (!recalOn && (left === null || left <= 0));
+      $('rc-text').textContent = 'Carica la batteria dalla rete a 500 W fino al 100% senza mai scaricarla, poi torna alle regole normali. Sopra 2000 W di prelievo si sospende, riprende sotto 1000 W.' +
+        (left > 0 ? ` Mancano ${kWh(left)}: almeno ${Math.max(1, Math.round(left / 500))} h.` : left === null ? '' : ' È già al 100%.') +
+        (s.full_ts ? ` Ultimo 100%: ${new Date(s.full_ts * 1000).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })} alle ${hhmm(s.full_ts)}.` : '');
       const winter = s.mode === 'inverno';
       for (const k of ['start', 'hold', 'stop']) { $('t-' + k).hidden = !winter; $('t-' + k).style.left = c['soc_' + k] + '%'; }
       $('lv-text').textContent = (battOk ? '' : 'Dato vecchio. ') + (winter ? `Inizio carica ${c.soc_start}%, stop scarica ${c.soc_hold}%, fine carica ${c.soc_stop}%` : 'In Estate le soglie non sono attive');
@@ -402,6 +438,17 @@ function emu_input(string $k, string $unit, string $help): void
         setTimeout(load, 2500);
       } catch (e) { snack(e instanceof TypeError ? 'Non salvato: Raspberry non raggiungibile' : e.message); }
       $('save').disabled = false;
+    });
+    $('rc').addEventListener('click', async () => {
+      recalBusy = $('rc').disabled = true;
+      try {
+        const body = new FormData();
+        body.append('on', recalOn ? '0' : '1');
+        const r = await (await fetch('shelly_emu.php?calib=1', { method: 'POST', body })).json();
+        if (r.error) throw new Error(r.error);
+        snack(r.msg);
+      } catch (e) { snack(e instanceof TypeError ? 'Non riuscito: Raspberry non raggiungibile' : e.message); }
+      setTimeout(() => { recalBusy = false; load(); }, 2500);
     });
     form.addEventListener('input', () => document.body.classList.add('dirty'));
     $('undo').addEventListener('click', () => { form.reset(); document.body.classList.remove('dirty'); });

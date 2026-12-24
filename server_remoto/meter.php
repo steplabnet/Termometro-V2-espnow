@@ -4,7 +4,8 @@
 //
 // The Pi stays in charge. Each question goes to fan_remote.py on the Pi
 // (casa/meter/req, answer on casa/meter/resp/<id>), which passes on what its own
-// shelly_emu.php?data=1 says; "Salva" sends the settings on casa/meter/cmd,
+// shelly_emu.php?data=1 says; "Salva" sends the settings on casa/meter/cmd, and
+// so does the recalibration button ("calib": 1 starts it, 0 stops it),
 // confirmed on casa/meter/ack/<id>. The Pi checks every value.
 //
 // Nothing is stored on this server, and no MQTT message is retained.
@@ -128,20 +129,24 @@ if ($api === 'data') {
   json_out($r ?? ['error' => 'Il Raspberry non risponde']);
 }
 
-if ($api === 'set') {
+if ($api === 'set' || $api === 'calib') {
   if ($_SERVER['REQUEST_METHOD'] !== 'POST') json_out(['ok' => false, 'msg' => 'Solo POST'], 405);
   $origin = (string)($_SERVER['HTTP_ORIGIN'] ?? '');
   if ($origin !== '' && parse_url($origin, PHP_URL_HOST) !== ($_SERVER['HTTP_HOST'] ?? '')) {
     json_out(['ok' => false, 'msg' => 'Origine non ammessa'], 403);
   }
-  $cfg = ['mode' => substr((string)($_POST['mode'] ?? ''), 0, 10)];
-  foreach (EMU_PARAMS as $k => $_) $cfg[$k] = substr((string)($_POST[$k] ?? ''), 0, 10);
+  if ($api === 'calib') {
+    $cmd = ['calib' => ($_POST['on'] ?? '') === '1' ? 1 : 0];
+  } else {
+    $cmd = ['cfg' => ['mode' => substr((string)($_POST['mode'] ?? ''), 0, 10)]];
+    foreach (EMU_PARAMS as $k => $_) $cmd['cfg'][$k] = substr((string)($_POST[$k] ?? ''), 0, 10);
+  }
   try {
-    $r = ask_pi(TOPIC_CMD, TOPIC_ACK, ['cfg' => $cfg], ACK_WAIT);
+    $r = ask_pi(TOPIC_CMD, TOPIC_ACK, $cmd, ACK_WAIT);
   } catch (Throwable $e) {
     json_out(['ok' => false, 'msg' => 'Errore: ' . $e->getMessage()]);
   }
-  json_out($r ?? ['ok' => false, 'msg' => 'Il Raspberry non ha risposto: impostazioni non salvate.']);
+  json_out($r ?? ['ok' => false, 'msg' => $api === 'calib' ? 'Il Raspberry non ha risposto: guarda lo stato prima di riprovare.' : 'Il Raspberry non ha risposto: impostazioni non salvate.']);
 }
 
 header('Cache-Control: no-store');
@@ -261,6 +266,9 @@ function emu_input(string $k, string $unit, string $help): void
     button { height: 48px; padding: 0 1.5rem; border: 0; border-radius: 24px; font: 500 .875rem/1 Roboto, system-ui, sans-serif; letter-spacing: .007em; cursor: pointer; }
     .filled { background: var(--primary); color: var(--on-primary); }
     .text { background: none; color: var(--primary); padding: 0 .75rem; }
+    .recal { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; }
+    .recal > div { flex: 1 1 260px; }
+    .outlined { background: none; color: var(--primary); border: 1px solid var(--outline); }
     button:disabled { opacity: .4; cursor: default; }
 
     #snack { position: fixed; z-index: 4; left: 1rem; right: 1rem; bottom: calc(5.5rem + env(safe-area-inset-bottom)); max-width: 560px; margin: 0 auto; padding: .875rem 1rem; border-radius: 4px; background: var(--inv-surface); color: var(--inv-on-surface); font-size: .875rem; line-height: 1.25rem; box-shadow: 0 3px 8px rgba(0, 0, 0, .3); opacity: 0; visibility: hidden; transition: opacity .2s, visibility .2s; }
@@ -301,6 +309,12 @@ function emu_input(string $k, string $unit, string $help): void
       <h2>Livello batteria <span class="level-text" id="soc"></span></h2>
       <div class="level" aria-hidden="true"><i id="lv"></i><u id="t-start" hidden></u><u id="t-hold" hidden></u><u id="t-stop" hidden></u></div>
       <p class="body" id="lv-text"></p>
+    </section>
+
+    <section class="card recal">
+      <div><h2>Ricalibrazione</h2>
+        <p class="body" id="rc-text">Carica la batteria dalla rete a 500 W fino al 100% senza mai scaricarla, poi torna alle regole normali. Sopra 2000 W di prelievo si sospende, riprende sotto 1000 W.</p></div>
+      <button type="button" class="outlined" id="rc" disabled>Avvia ricalibrazione</button>
     </section>
 
     <form id="form">
@@ -410,7 +424,7 @@ function emu_input(string $k, string $unit, string $help): void
       else chart = new Chart($('chart'), { type: 'line', data, options });
     }
 
-    let standbyNote = '';
+    let standbyNote = '', recalOn = false, recalBusy = false;
     function status(kind, title, text) {
       if (kind === 'hold' && standbyNote) text += '. ' + standbyNote;
       $('st-icon').setAttribute('d', ICON[kind]);
@@ -438,6 +452,7 @@ function emu_input(string $k, string $unit, string $help): void
       standbyNote = s.standby ? `Prende ${W(s.charge)} dalla rete a vuoto: le si mandano, così passa in Standby` : '';
       if (age === null || age > 30) status('bad', 'Batteria non collegata', 'Non sta interrogando lo Shelly simulato: controlla il contatore scelto nell\'app Marstek.');
       else if (s.sent_ts === null || now - s.sent_ts > 15) status('bad', 'Shelly vero non raggiungibile', 'Alla batteria non viene inviato nulla.');
+      else if (s.forced) status('charge', 'Ricalibrazione', `Carica dalla rete a 500 W fino al 100%, avviata ${new Date(s.forced * 1000).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })} alle ${hhmm(s.forced)}` + (s.paused ? '; adesso sospesa: il prelievo ha superato 2000 W, riprende sotto 1000 W' : ''));
       else if (active) status('charge', `Carica dalla rete fino al ${c.soc_stop}%`, `Iniziata alle ${hhmm(s.since)}` + (s.limited ? ', ridotta per il prelievo massimo' : ''));
       else if (hold) status('hold', 'Scarica bloccata', `La carica dalla rete parte al ${c.soc_start}%`);
       else if (s.mode === 'inverno' && s.note !== 'letture reali') status(battOk ? 'ok' : 'bad', 'Inverno', s.note);
@@ -455,6 +470,13 @@ function emu_input(string $k, string $unit, string $help): void
       $('charge-sub').textContent = !battOk ? 'dato vecchio' : s.standby ? 'a vuoto dalla rete' : s.charge > 5 ? 'in carica' : s.charge < -5 ? 'in scarica' : 'ferma';
       $('soc').textContent = s.soc == null ? '–' : s.soc.toLocaleString('it-IT') + '%';
       $('lv').style.width = (s.soc || 0) + '%';
+      const left = s.soc == null ? null : (100 - s.soc) * 51.2;      // Wh of its 5.12 kWh
+      recalOn = !!s.forced;
+      $('rc').textContent = recalOn ? 'Interrompi ricalibrazione' : 'Avvia ricalibrazione';
+      $('rc').disabled = recalBusy || (!recalOn && (left === null || left <= 0));
+      $('rc-text').textContent = 'Carica la batteria dalla rete a 500 W fino al 100% senza mai scaricarla, poi torna alle regole normali. Sopra 2000 W di prelievo si sospende, riprende sotto 1000 W.' +
+        (left > 0 ? ` Mancano ${kWh(left)}: almeno ${Math.max(1, Math.round(left / 500))} h.` : left === null ? '' : ' È già al 100%.') +
+        (s.full_ts ? ` Ultimo 100%: ${new Date(s.full_ts * 1000).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })} alle ${hhmm(s.full_ts)}.` : '');
       const winter = s.mode === 'inverno';
       for (const k of ['start', 'hold', 'stop']) { $('t-' + k).hidden = !winter; $('t-' + k).style.left = c['soc_' + k] + '%'; }
       $('lv-text').textContent = (battOk ? '' : 'Dato vecchio. ') + (winter ? `Inizio carica ${c.soc_start}%, stop scarica ${c.soc_hold}%, fine carica ${c.soc_stop}%` : 'In Estate le soglie non sono attive');
@@ -489,6 +511,17 @@ function emu_input(string $k, string $unit, string $help): void
         setTimeout(load, 2500);
       } catch (e) { snack(e instanceof TypeError ? 'Non salvato: server non raggiungibile' : e.message); }
       $('save').disabled = !filled;
+    });
+    $('rc').addEventListener('click', async () => {
+      recalBusy = $('rc').disabled = true;
+      try {
+        const body = new FormData();
+        body.append('on', recalOn ? '0' : '1');
+        const r = await (await fetch('meter.php?api=calib', { method: 'POST', body, credentials: 'same-origin' })).json();
+        if (!r.ok) throw new Error(r.msg || 'Non riuscito');
+        snack(r.msg);
+      } catch (e) { snack(e instanceof TypeError ? 'Non riuscito: server non raggiungibile' : e.message); }
+      setTimeout(() => { recalBusy = false; load(); }, 2500);
     });
     form.addEventListener('input', () => document.body.classList.add('dirty'));
     $('undo').addEventListener('click', () => { form.reset(); document.body.classList.remove('dirty'); });

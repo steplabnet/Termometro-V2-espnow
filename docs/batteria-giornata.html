@@ -196,6 +196,8 @@
   <div class="regola sole"><span class="n">5</span><b>Mai carica dalla rete</b><small>Fuori dalla regola 1 la batteria si carica solo con il sole: un valore che la farebbe caricare dalla rete viene corretto subito. Estate e inverno</small></div>
 </div>
 
+<p><b>Ricalibrazione a mano.</b> Il pulsante <b>Avvia ricalibrazione</b>, nella pagina Shelly simulato o Meter, viene prima di tutte queste regole, a qualsiasi ora, in estate e in inverno: la batteria si carica dalla rete a 500 W fino al 100% senza mai scaricarsi, poi torna alla regola prevista per quell'ora. Se il prelievo dalla rete supera 2000 W la carica si sospende e la batteria resta ferma; riprende appena il prelievo scende sotto 1000 W.</p>
+
 <h2>In estate</h2>
 <p>In modalità <b>estate</b> la batteria segue le letture reali. Restano solo la calibrazione, la decisione dell'alba ("solo carica"), il consumo sotto 150 W e il divieto di caricare dalla rete: niente limite di notte, niente regole di mattina e pomeriggio, niente carica dalla rete al 16%.</p>
 
