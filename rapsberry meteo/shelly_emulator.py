@@ -313,6 +313,7 @@ class Control:
         self.calib = False            # calibration running
         self.solo = None              # {"giorno", "on", "previsto_wh", "manca_wh", "soc"}: today's "solo carica"
         self.guard = False            # the last value was raised by no_grid_charge()
+        self.standby = False          # a still battery is sent its few W of grid charge
         self.guard_log = 0
         self.pv = None                # W, from ENERGY_PATH
         self.pv_ts = 0
@@ -472,6 +473,7 @@ class Control:
         self.capped = False
         self.cap_why = self.cap_w = None
         self.guard = False
+        self.standby = False
         self.night = sun_elevation(now) < SUN_DOWN
         if self.note == "blocco scarica":
             value = self.hold_reading(grid)
@@ -635,12 +637,15 @@ class Control:
             return max(charge, min(0, now_charge))
         if charge > IDLE_W:               # on PV surplus: follow it, never below 0
             return min(grid, now_charge, charge)
-        if charge > 0:
+        if charge > 0 and grid > 0:
             # A few W of grid charge: send them, so it comes to 0. A 0 means
             # "carry on" to the battery: it stayed in Charge at ~10 W AC with
             # ~22 W off the pack instead of its ~10 W Standby (2026-12-23).
-            return max(0, min(grid, charge))
-        return min(0, grid, charge)       # discharge: take out the last few W
+            # Only while importing: with PV surplus it must see the export, or
+            # it never starts to charge (2026-12-24).
+            self.standby = True
+            return min(grid, charge)
+        return min(0, grid, charge)       # PV surplus, or the last few W of discharge
 
     def publish(self, now, clients):
         if now >= self.next_point and self.real is not None:
@@ -652,7 +657,7 @@ class Control:
         self.next_state = now + STATE_INTERVAL
         state = {"ts": int(now), "mode": self.cfg["mode"], "note": self.note,
                  "charging": self.charging, "holding": self.holding,
-                 "small": self.small_on, "night": self.night, "guard": self.guard,
+                 "small": self.small_on, "night": self.night, "guard": self.guard, "standby": self.standby,
                  "capped": self.capped, "cap_why": self.cap_why, "cap_w": self.cap_w,
                  "solo": self.solo, "full_ts": int(self.full_ts), "calib": self.calib,
                  "since": self.since,

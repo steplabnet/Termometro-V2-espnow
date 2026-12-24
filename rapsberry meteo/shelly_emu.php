@@ -330,7 +330,9 @@ function emu_input(string $k, string $unit, string $help): void
       else chart = new Chart($('chart'), { type: 'line', data, options });
     }
 
+    let standbyNote = '';
     function status(kind, title, text) {
+      if (kind === 'hold' && standbyNote) text += '. ' + standbyNote;
       $('st-icon').setAttribute('d', ICON[kind]);
       // Only on change, or a screen reader repeats it at every refresh.
       if ($('st-title').textContent !== title) $('st-title').textContent = title;
@@ -350,6 +352,8 @@ function emu_input(string $k, string $unit, string $help): void
       const age = ages.length ? Math.min(...ages) : null;
       const battOk = s.battery_ts && now - s.battery_ts <= 60;
       const active = s.charging && s.note === 'carica', hold = s.note === 'blocco scarica';
+      // Sent its few W of grid charge, so it leaves Charge at 0 W for Standby.
+      standbyNote = s.standby ? `Prende ${W(s.charge)} dalla rete a vuoto: le si mandano, così passa in Standby` : '';
       if (age === null || age > 30) status('bad', 'Batteria non collegata', 'Non sta interrogando lo Shelly simulato: controlla il contatore scelto nell\'app Marstek.');
       else if (s.sent_ts === null || now - s.sent_ts > 15) status('bad', 'Shelly vero non raggiungibile', 'Alla batteria non viene inviato nulla.');
       else if (active) status('charge', `Carica dalla rete fino al ${c.soc_stop}%`, `Iniziata alle ${hhmm(s.since)}` + (s.limited ? ', ridotta per il prelievo massimo' : ''));
@@ -366,7 +370,7 @@ function emu_input(string $k, string $unit, string $help): void
       $('sent').textContent = W(s.sent);
       $('sent-sub').textContent = active || hold || s.small || s.capped || s.guard ? 'alterata' : c.offset_w ? 'corretta' : 'uguale alla reale';
       $('charge').textContent = s.charge == null ? '–' : W(Math.abs(s.charge));
-      $('charge-sub').textContent = !battOk ? 'dato vecchio' : s.charge > 5 ? 'in carica' : s.charge < -5 ? 'in scarica' : 'ferma';
+      $('charge-sub').textContent = !battOk ? 'dato vecchio' : s.standby ? 'a vuoto dalla rete' : s.charge > 5 ? 'in carica' : s.charge < -5 ? 'in scarica' : 'ferma';
       $('soc').textContent = s.soc == null ? '–' : s.soc.toLocaleString('it-IT') + '%';
       $('lv').style.width = (s.soc || 0) + '%';
       const winter = s.mode === 'inverno';
