@@ -65,6 +65,8 @@ CFG_PATH = "/var/www/html/shelly_emu.json"       # written by shelly_emu.php
 STATE_PATH = "/dev/shm/shelly_emu_state.json"    # read by shelly_emu.php
 RECAL_PATH = "/var/www/html/shelly_emu_calib.json"   # shelly_emu.php: recalibration asked by hand
 RECAL_W = 500                     # W, its charge from the grid
+RECAL_TRIM_W = 150                # W from it within which the constant error is taken out
+RECAL_GAIN = 0.4                  # part of the distance sent at each poll: the battery may answer late
 RECAL_PAUSE_W = 2000              # W from the grid (its charge included) that suspend it...
 RECAL_RESUME_W = 1000             # ...until the grid is back below this
 BATTERY_PATH = "/dev/shm/battery_latest.json"    # mqtt_receiver.py, every ~7 s
@@ -334,7 +336,9 @@ class Control:
         self.pv = None                # W, from ENERGY_PATH
         self.pv_ts = 0
         self.grid_log = deque(maxlen=40)
-        self.sent_log = deque()       # recalibration: (time, W) sent since the last measurement
+        self.recal_moves = deque()    # recalibration: (time, W) the charge moved since the last measurement
+        self.recal_sent = deque(maxlen=3)     # ...the last values sent
+        self.recal_grid = None        # ...and the last grid reading
         self.note = ""
         self.real = self.sent = None
         self.sent_ts = None
@@ -463,7 +467,9 @@ class Control:
                 self.charging, self.since = True, int(now)
             self.holding = False
             self.trim = 0.0
-            self.sent_log.clear()
+            self.recal_moves.clear()
+            self.recal_sent.clear()
+            self.recal_grid = None
         elif self.forced and not forced:
             log(f"recalibration: {'cancelled' if self.request is None else 'done'}, SoC {self.soc} %")
             self.charging = False
@@ -508,7 +514,8 @@ class Control:
                     limit -= SMALL_HYST
                 # Surplus (demand <= 0) is left to the battery: it charges.
                 self.small = 0 < demand < limit
-        if self.charging and not self.limited:
+        if (self.charging and not self.limited
+                and (not self.forced or abs(RECAL_W - self.charge) < RECAL_TRIM_W)):
             # Takes out a constant error: the battery does not hold exactly 0.
             self.trim += TRIM_GAIN * (self.charge_w() - self.charge)
             self.trim = min(TRIM_MAX, max(-TRIM_MAX, self.trim))
@@ -551,7 +558,6 @@ class Control:
                     value = self.cap_reading(grid, value, cap, why)
         elif self.forced:
             value = self.recal_reading(grid, now)
-            self.sent_log.append((now, value))
         else:
             if self.rest is None:
                 self.rest = grid - (self.charge or 0)
@@ -573,11 +579,12 @@ class Control:
         """What holds the battery at the recalibration's charge, or stops it
         while suspended; never a value that makes it discharge.
 
-        Between two battery measurements its charge is worked out from what it
-        was sent since, not from the grid as for the winter charge: a load
-        switching on or off would look like charge and be answered again at
-        every poll. Without fresh data that goes on for as long as it takes,
-        and PV surplus is left out: an estimate built on it would drift."""
+        Between two battery measurements its charge is followed on the grid:
+        of each change there, what the last values sent can explain is the
+        battery, the rest is a load switching. So a value is repeated until the
+        battery really moves (it ignores a single one, seen 2026-12-24), and a
+        load is not taken for charge. Without fresh data that goes on for as
+        long as it takes, and PV surplus is left out."""
         paused = grid >= RECAL_RESUME_W if self.paused else grid > RECAL_PAUSE_W
         if paused != self.paused:
             log(f"recalibration: {'suspended' if paused else 'resumed'}, grid {grid:.0f} W")
@@ -585,16 +592,23 @@ class Control:
         self.limited = paused             # no trim meanwhile
         if self.charge is None:
             return 0                      # just started: carry on until it is measured
-        while self.sent_log and self.sent_log[0][0] <= self.battery_ts - 2:
-            self.sent_log.popleft()
-        charge = self.charge - sum(v for _, v in self.sent_log)
+        if self.recal_grid is not None and self.recal_sent:
+            low, high = min(0, -max(self.recal_sent)), max(0, -min(self.recal_sent))
+            self.recal_moves.append((now, min(high, max(low, grid - self.recal_grid))))
+        self.recal_grid = grid
+        while self.recal_moves and self.recal_moves[0][0] <= self.battery_ts - 1:
+            self.recal_moves.popleft()
+        charge = self.charge + sum(v for _, v in self.recal_moves)
         if now - self.battery_ts > BATTERY_MAX_AGE:
             grid = max(0, grid)
         if paused:
             # To 0 from either side: a discharge is stopped as well.
-            return charge if abs(charge) > 1 else 0
-        # More PV surplus than the charge: take it.
-        return min(charge - self.charge_w() - self.trim, grid, max(0, charge))
+            value = charge * (RECAL_GAIN if abs(charge) > IDLE_W else 1)
+        else:
+            # More PV surplus than the charge: take it.
+            value = RECAL_GAIN * min(charge - self.charge_w() - self.trim, grid, max(0, charge))
+        self.recal_sent.append(value)
+        return value
 
     def no_grid_charge(self, grid, value, now):
         """`value`, raised so a battery that is not discharging does not
