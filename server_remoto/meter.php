@@ -36,7 +36,7 @@ const EMU_PARAMS = [
     'max_grid_w' => [3000, 500, 6000],
     'offset_w' => [0, -500, 500],
     'min_discharge_w' => [150, 0, 1000],
-    'night_max_w' => [200, 0, 2500],
+    'night_max_w' => [150, 0, 2500],
     'afternoon_soc' => [70, 0, 100],
     'morning_soc' => [30, 0, 100],
     'solo_free_soc' => [80, 0, 100],
@@ -45,7 +45,7 @@ const EMU_PARAMS = [
 ];
 const EMU_NAMES = [
     'soc_hold' => 'Stop scarica', 'soc_start' => 'Inizio carica', 'soc_stop' => 'Fine carica', 'charge_w' => 'Potenza di carica',
-    'max_grid_w' => 'Prelievo massimo', 'offset_w' => 'Correzione letture', 'min_discharge_w' => 'Consumo minimo', 'night_max_w' => 'Scarica massima di notte', 'afternoon_soc' => 'Pomeriggio: limite al sole sotto', 'morning_soc' => 'Mattina: niente scarica sotto', 'solo_free_soc' => 'Solo carica: sblocco al', 'calib_days' => 'Calibrazione dopo', 'recal_w' => 'Potenza di ricalibrazione',
+    'max_grid_w' => 'Prelievo massimo', 'offset_w' => 'Correzione letture', 'min_discharge_w' => 'Consumo minimo', 'night_max_w' => 'Limite minimo di notte', 'afternoon_soc' => 'Pomeriggio: limite al sole sotto', 'morning_soc' => 'Mattina: niente scarica sotto', 'solo_free_soc' => 'Solo carica: sblocco al', 'calib_days' => 'Calibrazione dopo', 'recal_w' => 'Potenza di ricalibrazione',
 ];
 
 function auth_ok(): bool {
@@ -340,7 +340,7 @@ function emu_input(string $k, string $unit, string $help): void
           emu_input('soc_stop', '%', 'Qui la carica dalla rete finisce');
           emu_input('charge_w', 'W', 'Il surplus fotovoltaico può farla salire');
           emu_input('max_grid_w', 'W', 'Se la casa consuma molto, la carica si riduce');
-          emu_input('night_max_w', 'W', 'Dal tramonto all\'alba la batteria non cede di più. 0: nessun limite');
+          emu_input('night_max_w', 'W', 'Dal tramonto all\'alba la batteria cede al massimo la sua carica meno 1 kWh, divisa per le ore che mancano alle 9. Il limite non scende mai sotto questo valore. 0: nessun limite');
           emu_input('afternoon_soc', '%', 'Dalle 12 al tramonto, sotto questa carica, la batteria non cede più di quanto produce il fotovoltaico; con il sole sotto il consumo minimo non cede nulla. 0: mai');
           emu_input('morning_soc', '%', 'Da quando il fotovoltaico inizia a produrre fino alle 12, sotto questa carica, la batteria non cede nulla e si carica solo con il surplus del fotovoltaico. 0: mai');
           ?>
@@ -461,8 +461,8 @@ function emu_input(string $k, string $unit, string $help): void
       else if (s.mode === 'inverno' && s.note !== 'letture reali') status(battOk ? 'ok' : 'bad', 'Inverno', s.note);
       else if (s.small) status('hold', 'Consumo basso', `Sotto ${c.min_discharge_w} W la batteria non scarica (fino al 99%)`);
       else if (s.capped && s.cap_why === 'calibrazione') status('hold', 'Calibrazione', `Non arriva al 100% dal ${new Date(s.full_ts * 1000).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })} alle ${hhmm(s.full_ts)}: non cede nulla, giorno e notte, finché il sole non la riempie`);
-      else if (s.capped) status('hold', s.cap_why === 'solo carica' ? 'Solo carica fino al tramonto' : 'Scarica limitata', s.cap_why === 'solo carica' ? `Oggi il sole previsto (${kWh(s.solo && s.solo.previsto_wh)}) non basta a riempire la batteria (mancano ${kWh(s.solo && s.solo.manca_wh)}): fino al tramonto non cede nulla e si carica solo con il surplus del sole; si sblocca al ${c.solo_free_soc}%` : s.cap_why === 'mattina' ? `Sotto il ${c.morning_soc}% al mattino, con il sole, la batteria non cede nulla: si carica solo con il surplus del sole` : s.cap_why === 'pomeriggio' ? s.cap_w ? `Sotto il ${c.afternoon_soc}% nel pomeriggio la batteria cede al massimo quanto produce il sole (${W(s.cap_w)})` : `Sotto il ${c.afternoon_soc}% nel pomeriggio, con il sole sotto ${c.min_discharge_w} W, la batteria non cede nulla` : `Di notte la batteria cede al massimo ${c.night_max_w} W`);
-      else if (s.mode === 'inverno') status('ok', 'Inverno, letture reali', `Scarica bloccata dal ${c.soc_hold}%` + (s.night && c.night_max_w ? `, di notte al massimo ${c.night_max_w} W` : ''));
+      else if (s.capped) status('hold', s.cap_why === 'solo carica' ? 'Solo carica fino al tramonto' : 'Scarica limitata', s.cap_why === 'solo carica' ? `Oggi il sole previsto (${kWh(s.solo && s.solo.previsto_wh)}) non basta a riempire la batteria (mancano ${kWh(s.solo && s.solo.manca_wh)}): fino al tramonto non cede nulla e si carica solo con il surplus del sole; si sblocca al ${c.solo_free_soc}%` : s.cap_why === 'mattina' ? `Sotto il ${c.morning_soc}% al mattino, con il sole, la batteria non cede nulla: si carica solo con il surplus del sole` : s.cap_why === 'pomeriggio' ? s.cap_w ? `Sotto il ${c.afternoon_soc}% nel pomeriggio la batteria cede al massimo quanto produce il sole (${W(s.cap_w)})` : `Sotto il ${c.afternoon_soc}% nel pomeriggio, con il sole sotto ${c.min_discharge_w} W, la batteria non cede nulla` : `Di notte la batteria cede al massimo ${W(s.cap_w)}, per arrivare alle 9 con 1 kWh (limite minimo ${c.night_max_w} W)`);
+      else if (s.mode === 'inverno') status('ok', 'Inverno, letture reali', `Scarica bloccata dal ${c.soc_hold}%` + (s.night && s.night_cap_w ? `, adesso al massimo ${W(s.night_cap_w)}` : ''));
       else status('ok', 'Estate, letture reali', c.offset_w ? `Corrette di ${c.offset_w} W` : 'Nessuna modifica');
 
       $('real').textContent = W(s.real);

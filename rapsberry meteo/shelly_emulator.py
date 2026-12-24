@@ -95,6 +95,8 @@ FORECAST_MAX_AGE = 6 * 3600       # s; an older weather download is not used
 FULL_PATH = "/home/admin/Desktop/meteo/batt_full.json"   # SD: when the SoC last reached 100 %
 FULL_SAVE_EVERY = 600             # s between two writes while it stays at 100 %
 BATTERY_WH = 5120                 # Venus E 3.0, as BATT_WH in consigli.py
+NIGHT_KEEP_WH = 1000              # Wh the winter night leaves in the battery
+NIGHT_UNTIL = 9                   # local hour the rest has to last until
 GUARD_LOG_EVERY = 60              # s between two journal lines of the grid-charge guard
 
 # name -> (default, min, max); shelly_emu.php checks the same ranges
@@ -106,7 +108,7 @@ PARAMS = {
     "max_grid_w": (3000, 500, 6000),  # W, the charge is cut back above this
     "offset_w": (0, -500, 500),       # W added to the real readings
     "min_discharge_w": (150, 0, 1000),  # W, no discharge for a smaller demand; 0 = off
-    "night_max_w": (200, 0, 2500),    # W, winter: discharge cap from sunset to sunrise; 0 = off
+    "night_max_w": (150, 0, 2500),    # W, winter: lowest discharge cap from sunset to sunrise; 0 = no cap
     "afternoon_soc": (70, 0, 100),    # %, winter afternoon below this: discharge <= PV; 0 = off
     "morning_soc": (30, 0, 100),      # %, winter PV start to noon below this: no discharge; 0 = off
     "calib_days": (3, 0, 30),         # days without 100 % before the calibration; 0 = off
@@ -244,8 +246,11 @@ class Control:
     except that an idle battery is let go at once when the reading itself
     reaches the threshold.
 
-    In winter, from sunset to sunrise, the discharge is capped at night_max_w
-    the same way the charge is held at charge_w: the battery is sent its
+    In winter, from sunset to sunrise, the discharge is capped at what makes
+    the battery last until NIGHT_UNTIL: its energy less NIGHT_KEEP_WH, divided
+    by the hours left until then, worked out again at every poll and never
+    below night_max_w (user's rule, 2026-12-24; 0 = no cap at all). The cap is
+    held the same way the charge is held at charge_w: the battery is sent its
     distance from that discharge. The distance is also kept within cap minus
     the last measured discharge, so a load switching on between two
     measurements cannot push it past the cap.
@@ -696,12 +701,25 @@ class Control:
             self.morning_low = low
         return low
 
+    def night_cap(self, now):
+        """W the winter night discharge is capped at, None for no cap."""
+        low = self.cfg["night_max_w"]
+        if not low:
+            return None
+        if self.soc is None:
+            return low
+        t = _time.localtime(now)
+        day = t.tm_mday + (t.tm_hour >= NIGHT_UNTIL)
+        # mktime takes a day past the end of the month, and the DST change.
+        end = _time.mktime((t.tm_year, t.tm_mon, day, NIGHT_UNTIL, 0, 0, 0, 0, -1))
+        spare = self.soc / 100 * BATTERY_WH - NIGHT_KEEP_WH
+        return max(low, round(spare / ((end - now) / 3600)))
+
     def winter_cap(self, now):
         """(W, why) the winter discharge is capped at now, or (None, None)."""
         if self.night:
-            if self.cfg["night_max_w"]:
-                return self.cfg["night_max_w"], "notte"
-            return None, None
+            cap = self.night_cap(now)
+            return (cap, "notte") if cap else (None, None)
         limit = self.cfg["afternoon_soc"]
         if self.afternoon_low:
             limit += HOLD_RELEASE - 0.01      # released AT the upper level
@@ -765,6 +783,7 @@ class Control:
         state = {"ts": int(now), "mode": self.cfg["mode"], "note": self.note,
                  "charging": self.charging, "holding": self.holding,
                  "small": self.small_on, "night": self.night, "guard": self.guard, "standby": self.standby,
+                 "night_cap_w": self.night_cap(now) if self.night else None,
                  "capped": self.capped, "cap_why": self.cap_why, "cap_w": self.cap_w,
                  "solo": self.solo, "full_ts": int(self.full_ts), "calib": self.calib,
                  "forced": self.forced, "paused": self.paused,

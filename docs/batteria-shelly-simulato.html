@@ -209,7 +209,7 @@
   <div class="step">
     <div class="q"><b>Inverno</b> ed è notte, dal tramonto all'alba?</div>
     <div class="yes"><span>SÌ</span></div>
-    <div class="end cap"><b>Scarica al massimo 150 W</b><small>Il resto della casa lo copre la rete</small></div>
+    <div class="end cap"><b>Scarica al massimo (carica − 1 kWh) ÷ ore fino alle 9</b><small>Mai meno di 150 W. Alle 22 con 4 kWh: 3 kWh ÷ 11 ore = 273 W. Si ricalcola di continuo; il resto della casa lo copre la rete</small></div>
   </div>
   <div class="no"></div>
   <div class="step">
@@ -249,19 +249,19 @@
 <p>Quando questo controllo interviene, la pagina mostra il valore inviato come <b>alterata</b> e nel registro del servizio compare <code>grid charge stopped</code>, al massimo una riga al minuto.</p>
 
 <h3>Come si applica un limite</h3>
-<p>La batteria corregge la sua potenza ogni volta che riceve un valore, quindi un numero fisso la porterebbe al massimo. Per tenerla a un limite (500 W di carica, 150 W di scarica, la potenza del sole) le si manda invece <b>la distanza da quel limite</b>: quando ci arriva, riceve circa zero e resta lì.</p>
+<p>La batteria corregge la sua potenza ogni volta che riceve un valore, quindi un numero fisso la porterebbe al massimo. Per tenerla a un limite (500 W di carica, il limite di notte, la potenza del sole) le si manda invece <b>la distanza da quel limite</b>: quando ci arriva, riceve circa zero e resta lì.</p>
 <p>La potenza vera della batteria si misura solo ogni ~7 s. Nel frattempo il Raspberry la stima dalla rete, e tiene il valore anche entro il limite meno l'ultima scarica misurata. Così un carico che si accende tra due misure non la spinge oltre il limite. Al cambio di un carico può comunque superarlo per pochi secondi.</p>
 <p><b>Ferma davvero.</b> Per la batteria uno 0 vuol dire "resta come sei", non "spegniti". Il 23/12 sera, dopo la carica invernale, è rimasta in <i>Charge</i> a vuoto: prendeva 10 W dalla rete e dal pacco uscivano 22 W per tenere acceso l'inverter. Quando non deve scaricare, il Raspberry le manda quindi anche i pochi W (sotto i 20 W) che sta caricando dalla rete, come già faceva con una piccola scarica: scende a 0 W in AC e passa in <i>Standby</i>. In Standby il pacco perde comunque circa 10 W: è il consumo proprio della batteria, e con il contatore non si può togliere.</p>
 
 <h2>3. Una giornata d'inverno</h2>
 <p>Il 23 dicembre, con le impostazioni attuali. Alba e tramonto cambiano ogni giorno: lo script li ricalcola.</p>
 <div class="card">
-  <div class="day" role="img" aria-label="Giornata: notte fino alle 7:52 con scarica al massimo 150 W; dall'alba alla partenza del fotovoltaico nessun limite; dalla partenza del fotovoltaico alle 12 niente scarica se la carica è sotto il 30%; pomeriggio fino alle 16:30 con scarica al massimo pari al sole se la carica è sotto il 70%; notte dalle 16:30 con scarica al massimo 150 W">
-    <div style="flex: 7.87; background: var(--night)">Notte<br>max 150 W</div>
+  <div class="day" role="img" aria-label="Giornata: notte fino alle 7:52 con scarica limitata per arrivare alle 9 con 1 kWh, limite minimo 150 W; dall'alba alla partenza del fotovoltaico nessun limite; dalla partenza del fotovoltaico alle 12 niente scarica se la carica è sotto il 30%; pomeriggio fino alle 16:30 con scarica al massimo pari al sole se la carica è sotto il 70%; notte dalle 16:30 con lo stesso limite">
+    <div style="flex: 7.87; background: var(--night)">Notte<br>dura fino alle 9</div>
     <div style="flex: .6; background: #2563eb" title="Dall'alba alla partenza del fotovoltaico: nessun limite"></div>
     <div style="flex: 3.53; background: #b91c1c">Mattina<br>sotto 30%: non scarica</div>
     <div style="flex: 4.5; background: #b45309">Pomeriggio<br>sotto 70%: max sole</div>
-    <div style="flex: 7.5; background: var(--night)">Notte<br>max 150 W</div>
+    <div style="flex: 7.5; background: var(--night)">Notte<br>dura fino alle 9</div>
   </div>
   <div class="ticks"><span>0:00</span><span>alba 7:52</span><span>12:00</span><span>tramonto 16:30</span><span>24:00</span></div>
   <p>La mattina inizia quando il fotovoltaico arriva a 20 W, di solito poco dopo l'alba: prima di allora (la striscia blu) non c'è nessun limite. Sopra il 30% anche la mattina non ha limiti.</p>
@@ -279,7 +279,7 @@
   <tr><td>Potenza di carica</td><td class="n">500 W</td><td>Potenza della carica dalla rete</td></tr>
   <tr><td>Prelievo massimo</td><td class="n">900 W</td><td>Oltre questo prelievo la carica dalla rete si riduce</td></tr>
   <tr><td>Consumo minimo</td><td class="n">150 W</td><td>Sotto questa richiesta non scarica, salvo dal 99% in su. 0: scarica sempre</td></tr>
-  <tr><td>Scarica massima di notte</td><td class="n">150 W</td><td>Inverno, dal tramonto all'alba. 0: nessun limite</td></tr>
+  <tr><td>Limite minimo di notte</td><td class="n">150 W</td><td>Inverno, dal tramonto all'alba: il limite è (carica − 1 kWh) ÷ ore fino alle 9, minimo 150 W. 0: nessun limite</td></tr>
   <tr><td>Pomeriggio: limite al sole sotto</td><td class="n">70%</td><td>Inverno, dalle 12 al tramonto: scarica al massimo quanto produce il sole; con il sole sotto il consumo minimo non scarica. 0: mai</td></tr>
   <tr><td>Mattina: niente scarica sotto</td><td class="n">30%</td><td>Inverno, da quando il fotovoltaico produce almeno 20 W fino alle 12: non scarica, si carica solo con il surplus del sole; riprende al 31%. 0: mai</td></tr>
   <tr><td>Calibrazione dopo</td><td class="n">3 giorni</td><td>Estate e inverno: se non arriva al 100% da più di questi giorni non scarica, giorno e notte, finché il sole non la riempie. 0: mai</td></tr>
