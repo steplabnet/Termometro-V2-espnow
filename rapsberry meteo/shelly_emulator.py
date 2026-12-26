@@ -97,6 +97,10 @@ FULL_SAVE_EVERY = 600             # s between two writes while it stays at 100 %
 BATTERY_WH = 5120                 # Venus E 3.0, as BATT_WH in consigli.py
 NIGHT_KEEP_WH = 1000              # Wh the winter night leaves in the battery
 NIGHT_UNTIL = 9                   # local hour the rest has to last until
+RESERVE_SOC = 80                  # %; below this at sunset the night depends on tomorrow's sun:
+RESERVE_PV_WH = 4000              # Wh forecast for tomorrow it takes to discharge
+RESERVE_FLOOR = 40                # %; at RESERVE_SOC or more, little sun tomorrow: discharge down to this
+RESERVE_PATH = "/home/admin/Desktop/meteo/batt_riserva.json"   # SD: tonight's decision
 GUARD_LOG_EVERY = 60              # s between two journal lines of the grid-charge guard
 
 # name -> (default, min, max); shelly_emu.php checks the same ranges
@@ -297,6 +301,16 @@ class Control:
     before every other rule on real readings; the winter grid charge and the
     soc_hold block go on as before.
 
+    Night reserve, in both modes (user's rules, 2026-12-25), when the PV
+    forecast for the next day is RESERVE_PV_WH or less: with the SoC at sunset
+    below RESERVE_SOC the battery gives nothing until sunrise (hold_reading);
+    from RESERVE_SOC up it discharges down to RESERVE_FLOOR, then gives nothing
+    until sunrise, and the night cap spreads what is above that floor. Decided
+    at the first poll after sunset with fresh battery data, and kept on the SD
+    card (RESERVE_PATH), so a restart does not decide again on a lower SoC. No
+    fresh forecast counts as little sun, until it comes. It comes after the
+    calibration and before the night cap.
+
     Outside the winter charge from the grid, the battery must never charge
     from the grid. A battery that is not discharging is never sent less than
     the real export: a reading worked out from a wrong `rest` (a load switching
@@ -337,6 +351,8 @@ class Control:
         self.forced = None            # the same, while that recalibration runs
         self.paused = False           # ...and it is suspended, too much from the grid
         self.solo = None              # {"giorno", "on", "previsto_wh", "manca_wh", "soc"}: today's "solo carica"
+        self.reserve = None           # {"giorno", "on", "floor", "previsto_wh", "soc"}: the night before "giorno"
+        self.kept = False             # held by it now
         self.guard = False            # the last value was raised by no_grid_charge()
         self.standby = False          # a still battery is sent its few W of grid charge
         self.guard_log = 0
@@ -388,6 +404,9 @@ class Control:
 
     def resume(self, now):
         """Pick up a charge that was running before a restart."""
+        reserve = load_json(RESERVE_PATH)
+        if isinstance(reserve.get("on"), bool):
+            self.reserve = reserve
         old = load_json(STATE_PATH)
         if now - old.get("ts", 0) >= 600:
             return
@@ -448,7 +467,8 @@ class Control:
         elif self.cfg["mode"] != "inverno":
             self.stop("letture reali")
             self.holding = False
-        elif self.holding and now - self.battery_ts > BATTERY_MAX_AGE:
+        elif ((self.holding or self.kept and self.night)
+                and now - self.battery_ts > BATTERY_MAX_AGE):
             self.note = "blocco scarica"      # the safe side without a SoC
         elif now - self.battery_ts > BATTERY_MAX_AGE:
             # Not the end of the charge: it goes on when the data is back.
@@ -551,6 +571,9 @@ class Control:
             elif self.note == "letture reali" and self.solo_carica(now):
                 value = self.hold_reading(grid)
                 self.capped, self.cap_why, self.cap_w = True, "solo carica", 0
+            elif self.note == "letture reali" and self.night_reserve(now):
+                value = self.hold_reading(grid)
+                self.capped, self.cap_why, self.cap_w = True, "riserva", 0
             elif winter and self.morning_hold(now):
                 value = self.hold_reading(grid)
                 self.capped, self.cap_why, self.cap_w = True, "mattina", 0
@@ -680,6 +703,54 @@ class Control:
             f"battery lacks {manca / 1000:.2f} kWh (SoC {self.soc} %)")
         return on
 
+    def night_reserve(self, now):
+        """Whether the battery is kept as it is now, at night: see the class notes."""
+        self.kept = False
+        if not self.night:
+            return False
+        # The day this night ends in: tomorrow until midnight, then today.
+        giorno = _time.strftime("%Y-%m-%d", _time.localtime(now + 12 * 3600))
+        fresh = self.soc is not None and now - self.battery_ts <= BATTERY_MAX_AGE
+        old = self.reserve if (self.reserve or {}).get("giorno") == giorno else None
+        r = old
+        if r is None:
+            if not fresh:
+                return False              # not decided yet: tried again at the next poll
+            r = {"giorno": giorno, "soc": self.soc, "previsto_wh": None}
+        if r["previsto_wh"] is None:
+            f = load_json(FORECAST_PATH)
+            prev = None
+            if now - f.get("meteo", 0) <= FORECAST_MAX_AGE and isinstance(f.get("giorni"), dict):
+                prev = f["giorni"].get(giorno)
+            if old is None or prev is not None:
+                # No forecast counts as little sun, until it comes.
+                poor = prev is None or prev <= RESERVE_PV_WH
+                r = {"giorno": giorno, "soc": r["soc"], "previsto_wh": prev,
+                     "on": poor and r["soc"] < RESERVE_SOC,
+                     "floor": RESERVE_FLOOR if poor and r["soc"] >= RESERVE_SOC else None}
+                log(f"night reserve {'ON' if r['on'] else 'to %d %%' % r['floor'] if r['floor'] else 'off'}: "
+                    f"SoC {r['soc']} % at sunset, forecast for {giorno} "
+                    + ("missing" if prev is None else f"{prev / 1000:.2f} kWh"))
+        if r.get("floor") and not r["on"] and fresh and self.soc <= r["floor"]:
+            r = dict(r, on=True)          # until sunrise, whatever the SoC does
+            log(f"night reserve: SoC {self.soc} %, no more discharge until sunrise")
+        if r is not old:
+            self.reserve = r
+            self.save_reserve()
+        self.kept = r["on"]
+        return self.kept
+
+    def save_reserve(self):
+        try:
+            tmp = RESERVE_PATH + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(self.reserve, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, RESERVE_PATH)
+        except OSError as e:
+            log(f"night reserve not saved: {e}")
+
     def morning_hold(self, now):
         """Whether it is a winter morning with the SoC under morning_soc."""
         local = _time.localtime(now)
@@ -712,7 +783,10 @@ class Control:
         day = t.tm_mday + (t.tm_hour >= NIGHT_UNTIL)
         # mktime takes a day past the end of the month, and the DST change.
         end = _time.mktime((t.tm_year, t.tm_mon, day, NIGHT_UNTIL, 0, 0, 0, 0, -1))
-        spare = self.soc / 100 * BATTERY_WH - NIGHT_KEEP_WH
+        keep = NIGHT_KEEP_WH
+        if (self.reserve or {}).get("giorno") == _time.strftime("%Y-%m-%d", _time.localtime(now + 12 * 3600)):
+            keep = max(keep, (self.reserve.get("floor") or 0) / 100 * BATTERY_WH)
+        spare = self.soc / 100 * BATTERY_WH - keep
         return max(low, round(spare / ((end - now) / 3600)))
 
     def winter_cap(self, now):
@@ -785,7 +859,7 @@ class Control:
                  "small": self.small_on, "night": self.night, "guard": self.guard, "standby": self.standby,
                  "night_cap_w": self.night_cap(now) if self.night else None,
                  "capped": self.capped, "cap_why": self.cap_why, "cap_w": self.cap_w,
-                 "solo": self.solo, "full_ts": int(self.full_ts), "calib": self.calib,
+                 "solo": self.solo, "reserve": self.reserve, "full_ts": int(self.full_ts), "calib": self.calib,
                  "forced": self.forced, "paused": self.paused,
                  "since": self.since,
                  "limited": self.limited, "soc": self.soc, "charge": self.charge,

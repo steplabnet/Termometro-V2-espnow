@@ -75,9 +75,9 @@
   </div>
 
   <div class="schema">
-  <svg viewBox="0 0 1000 890" role="img" aria-labelledby="sch-t sch-d">
+  <svg viewBox="0 0 1000 1036" role="img" aria-labelledby="sch-t sch-d">
     <title id="sch-t">Diagramma a blocchi della giornata della batteria</title>
-    <desc id="sch-d">Prima di tutto, a qualsiasi ora: se la batteria non arriva al 100% da più di 3 giorni è in calibrazione, non scarica mai, né di giorno né di notte, e si carica solo col sole finché non arriva al 100%; poi tornano le regole della giornata. Di notte, fino all'alba, la batteria scarica al massimo la sua carica meno 1 kWh divisa per le ore che mancano alle 9, e il limite non scende sotto 150 W. All'alba si chiede se il sole previsto per il resto della giornata basta a riempire la batteria. Se no, fino al tramonto la batteria non scarica mai e si carica solo con il surplus del sole; se però arriva all'80% prima del tramonto, si sblocca e valgono le regole di mattina e pomeriggio. Se sì: dall'alba a quando il fotovoltaico dà 20 W nessun limite; al mattino fino alle 12, sotto il 30% di carica, non scarica, altrimenti nessun limite; dalle 12 al tramonto, sotto il 70%, scarica al massimo quanto produce il sole e niente se il sole è sotto 150 W, altrimenti nessun limite. Dal tramonto a mezzanotte vale lo stesso limite della notte.</desc>
+    <desc id="sch-d">Prima di tutto, a qualsiasi ora: se la batteria non arriva al 100% da più di 3 giorni è in calibrazione, non scarica mai, né di giorno né di notte, e si carica solo col sole finché non arriva al 100%; poi tornano le regole della giornata. Di notte, fino all'alba, la batteria scarica al massimo la sua carica meno 1 kWh divisa per le ore che mancano alle 9, e il limite non scende sotto 150 W. All'alba si chiede se il sole previsto per il resto della giornata basta a riempire la batteria. Se no, fino al tramonto la batteria non scarica mai e si carica solo con il surplus del sole; se però arriva all'80% prima del tramonto, si sblocca e valgono le regole di mattina e pomeriggio. Se sì: dall'alba a quando il fotovoltaico dà 20 W nessun limite; al mattino fino alle 12, sotto il 30% di carica, non scarica, altrimenti nessun limite; dalle 12 al tramonto, sotto il 70%, scarica al massimo quanto produce il sole e niente se il sole è sotto 150 W, altrimenti nessun limite. Al tramonto, se la carica è sotto l'80% e per il giorno dopo sono previsti 4 kWh di sole o meno, la batteria non scarica fino all'alba; altrimenti da lì vale il limite della notte. Dall'80% in su, con 4 kWh o meno previsti, scarica solo fino al 40%.</desc>
     <defs>
       <marker id="fr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
         <path d="M0 0L10 5L0 10z" fill="#1d2530"/>
@@ -107,7 +107,7 @@
     <rect x="340" y="20" width="320" height="86" rx="10" fill="var(--night)" stroke="var(--night-line)" stroke-width="2"/>
     <text class="t" x="500" y="47" text-anchor="middle">Notte · da mezzanotte all'alba</text>
     <text class="r" x="500" y="71" text-anchor="middle">Max (carica − 1 kWh) ÷ ore fino alle 9</text>
-    <text class="s" x="500" y="92" text-anchor="middle">limite mai sotto 150 W · il resto dalla rete</text>
+    <text class="s" x="500" y="92" text-anchor="middle">mai sotto 150 W · con la riserva: niente</text>
     <line class="fr" x1="500" y1="106" x2="500" y2="146" marker-end="url(#fr)"/>
 
     <!-- B: decisione dell'alba -->
@@ -176,11 +176,29 @@
     <text class="r" x="745" y="609"><tspan font-weight="700">NO</tspan> · nessun limite</text>
     <line class="fr" x1="500" y1="606" x2="500" y2="646" marker-end="url(#fr)"/>
 
+    <!-- riserva: decisione del tramonto -->
+    <rect x="340" y="650" width="320" height="92" rx="10" fill="var(--q)" stroke="var(--q-line)" stroke-width="2"/>
+    <text class="t" x="500" y="676" text-anchor="middle">Al tramonto: carica sotto l'80% e</text>
+    <text class="t" x="500" y="697" text-anchor="middle">domani previsti 4 kWh o meno?</text>
+    <text class="s" x="500" y="719" text-anchor="middle">si decide una volta, al tramonto</text>
+    <text class="s" x="500" y="735" text-anchor="middle">estate e inverno</text>
+    <line class="fr" x1="660" y1="696" x2="726" y2="696" marker-end="url(#fr)"/>
+    <text class="lab" x="693" y="688" text-anchor="middle">SÌ</text>
+    <rect x="730" y="656" width="250" height="80" rx="10" fill="var(--stop)" stroke="var(--stop-line)" stroke-width="2"/>
+    <text class="t" x="855" y="683" text-anchor="middle">Riserva</text>
+    <text class="r" x="855" y="705" text-anchor="middle">Non scarica fino all'alba,</text>
+    <text class="r" x="855" y="723" text-anchor="middle">nemmeno dopo mezzanotte</text>
+    <line class="fr" x1="500" y1="742" x2="500" y2="776" marker-end="url(#fr)"/>
+    <text class="lab" x="512" y="764">NO</text>
+
     <!-- F: sera e notte -->
-    <rect x="340" y="650" width="320" height="90" rx="10" fill="var(--night)" stroke="var(--night-line)" stroke-width="2"/>
+    <g transform="translate(0 130)">
+    <rect x="340" y="650" width="320" height="106" rx="10" fill="var(--night)" stroke="var(--night-line)" stroke-width="2"/>
     <text class="t" x="500" y="677" text-anchor="middle">Sera · dal tramonto a mezzanotte</text>
     <text class="r" x="500" y="701" text-anchor="middle">Max (carica − 1 kWh) ÷ ore fino alle 9</text>
     <text class="s" x="500" y="722" text-anchor="middle">limite mai sotto 150 W · all'alba si decide di nuovo</text>
+    <text class="s" x="500" y="740" text-anchor="middle">domani 4 kWh o meno: si ferma al 40%</text>
+    </g>
     </g>
   </svg>
   </div>
@@ -199,7 +217,7 @@
 <p><b>Ricalibrazione a mano.</b> Il pulsante <b>Avvia ricalibrazione</b>, nella pagina Shelly simulato o Meter, viene prima di tutte queste regole, a qualsiasi ora, in estate e in inverno: la batteria si carica dalla rete a 500 W (Potenza di ricalibrazione, regolabile da 100 a 1000 W) fino al 100% senza mai scaricarsi, poi torna alla regola prevista per quell'ora. Se il prelievo dalla rete supera 2000 W la carica si sospende e la batteria resta ferma; riprende appena il prelievo scende sotto 1000 W.</p>
 
 <h2>In estate</h2>
-<p>In modalità <b>estate</b> la batteria segue le letture reali. Restano solo la calibrazione, la decisione dell'alba ("solo carica"), il consumo sotto 150 W e il divieto di caricare dalla rete: niente limite di notte, niente regole di mattina e pomeriggio, niente carica dalla rete al 16%.</p>
+<p>In modalità <b>estate</b> la batteria segue le letture reali. Restano solo la calibrazione, la decisione dell'alba ("solo carica"), la riserva decisa al tramonto, il consumo sotto 150 W e il divieto di caricare dalla rete: niente limite di notte, niente regole di mattina e pomeriggio, niente carica dalla rete al 16%.</p>
 
 <h2>Esempio: 24 dicembre</h2>
 <table>

@@ -130,7 +130,7 @@
   <div class="step">
     <div class="q">Modalità <b>Estate</b>?</div>
     <div class="yes"><span>SÌ</span></div>
-    <div class="end ok"><b>Letture reali</b><small>Valgono solo le regole "solo carica" e consumo basso (passo B)</small></div>
+    <div class="end ok"><b>Letture reali</b><small>Valgono solo calibrazione, "solo carica", riserva di notte e consumo basso (passo B)</small></div>
   </div>
   <div class="no"></div>
   <div class="step">
@@ -195,6 +195,12 @@
   </div>
   <div class="no"></div>
   <div class="step">
+    <div class="q">È <b>notte</b>, per il giorno dopo sono previsti <b>4 kWh di sole o meno</b>, e al tramonto la carica era <b>sotto l'80%</b> oppure adesso è scesa al <b>40%</b>?<br><small>Dall'80% in su al tramonto può scaricare, ma solo fino al 40%. Lo decide una volta, al tramonto, e vale fino all'alba, anche dopo un riavvio (<code>~/Desktop/meteo/batt_riserva.json</code>). Senza previsione vale come poco sole, finché non arriva. Estate e inverno</small></div>
+    <div class="yes"><span>SÌ</span></div>
+    <div class="end stop"><b>Riserva: non scarica fino all'alba</b><small>Come il blocco scarica. Nel registro: <code>night reserve ON</code> / <code>off</code></small></div>
+  </div>
+  <div class="no"></div>
+  <div class="step">
     <div class="q"><b>Inverno</b>, da quando il fotovoltaico inizia a produrre (almeno 20 W) fino alle 12, con la carica sotto il <b>30%</b>?<br><small>Si sblocca al 31%. Una nuvola dopo la partenza non la ferma. Senza dati del fotovoltaico non parte</small></div>
     <div class="yes"><span>SÌ</span></div>
     <div class="end stop"><b>Mattina: non scarica</b><small>Come il blocco scarica: il prelievo dalla rete viene nascosto, il surplus del sole la carica</small></div>
@@ -209,7 +215,7 @@
   <div class="step">
     <div class="q"><b>Inverno</b> ed è notte, dal tramonto all'alba?</div>
     <div class="yes"><span>SÌ</span></div>
-    <div class="end cap"><b>Scarica al massimo (carica − 1 kWh) ÷ ore fino alle 9</b><small>Mai meno di 150 W. Alle 22 con 4 kWh: 3 kWh ÷ 11 ore = 273 W. Si ricalcola di continuo; il resto della casa lo copre la rete</small></div>
+    <div class="end cap"><b>Scarica al massimo (carica − 1 kWh) ÷ ore fino alle 9</b><small>Mai meno di 150 W. Con poco sole previsto il giorno dopo, al posto di 1 kWh si tiene il 40% (2 kWh). Alle 22 con 4 kWh: 3 kWh ÷ 11 ore = 273 W. Si ricalcola di continuo; il resto della casa lo copre la rete</small></div>
   </div>
   <div class="no"></div>
   <div class="step">
@@ -265,6 +271,7 @@
   </div>
   <div class="ticks"><span>0:00</span><span>alba 7:52</span><span>12:00</span><span>tramonto 16:30</span><span>24:00</span></div>
   <p>La mattina inizia quando il fotovoltaico arriva a 20 W, di solito poco dopo l'alba: prima di allora (la striscia blu) non c'è nessun limite. Sopra il 30% anche la mattina non ha limiti.</p>
+  <p>Se al tramonto la carica è sotto l'80% e per il giorno dopo sono previsti 4 kWh di sole o meno, di notte la batteria non scarica affatto, fino all'alba. Con lo stesso sole previsto, ma dall'80% in su, scarica fino al 40% e poi si ferma.</p>
   <p style="margin-bottom:0">Per tutto il giorno valgono anche la carica dalla rete al 16%, il blocco scarica al 20% e il consumo basso sotto 150 W. Hanno la precedenza sui limiti di orario.</p>
 </div>
 

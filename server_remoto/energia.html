@@ -1177,10 +1177,11 @@ function statoBatteria(d) {
   if (s.note !== 'letture reali') return null;
   if (s.capped && s.cap_why === 'calibrazione') return ['calib', 'Calibrazione: non arriva al 100% da più di ' + c.calib_days + ' giorni, non cede energia finché il sole non la riempie', 'Calibrazione'];
   if (s.capped && s.cap_why === 'solo carica') return ['solo', 'Solo carica fino al tramonto: oggi il sole previsto (' + kwh(s.solo && s.solo.previsto_wh) + ') non basta a riempirla (mancano ' + kwh(s.solo && s.solo.manca_wh) + ')', 'Solo carica'];
+  if (s.capped && s.cap_why === 'riserva') return ['blocco', 'Carica tenuta fino all\'alba: ' + (s.reserve && s.reserve.floor ? 'è scesa al ' + s.reserve.floor + '%' : 'al tramonto era sotto l\'80%') + ' e ' + (s.reserve && !manca(s.reserve.previsto_wh) ? 'il sole previsto per il giorno dopo (' + kwh(s.reserve.previsto_wh) + ') non supera 4 kWh' : 'manca la previsione del giorno dopo'), 'Non scarica'];
   if (s.capped && s.cap_why === 'mattina') return ['blocco', 'Mattina sotto il ' + c.morning_soc + '%: non cede energia, si carica col sole', 'Non scarica'];
   if (s.small) return ['basso', 'Consumo sotto ' + c.min_discharge_w + ' W: lo copre la rete', 'Consumo basso'];
   if (s.capped && s.cap_why === 'pomeriggio') return ['limite', s.cap_w ? 'Pomeriggio sotto il ' + c.afternoon_soc + '%: cede al massimo quanto dà il sole (' + fW(s.cap_w) + ')' : 'Pomeriggio sotto il ' + c.afternoon_soc + '% con poco sole: non cede energia', s.cap_w ? 'Max ' + fW(s.cap_w) : 'Non scarica'];
-  if (s.capped) return ['limite', 'Notte: cede al massimo ' + fW(s.cap_w) + ', per arrivare alle 9 con 1 kWh', 'Max ' + fW(s.cap_w)];
+  if (s.capped) return ['limite', 'Notte: cede al massimo ' + fW(s.cap_w) + ', per arrivare alle 9 con ' + (s.reserve && s.reserve.floor ? 'il ' + s.reserve.floor + '%' : '1 kWh'), 'Max ' + fW(s.cap_w)];
   return ['libera', 'Nessun limite: copre la casa e si carica col sole', 'Nessun limite'];
 }
 function caricaStato() {

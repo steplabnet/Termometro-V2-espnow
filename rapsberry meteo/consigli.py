@@ -424,22 +424,28 @@ class Consigli:
             self.sett = None
 
     def previsto(self, adesso):
-        """Today's PV forecast (Wh, whole day and from now on) to PREVISTO, for
-        shelly_emulator.py's "solo carica"; nothing without a fresh forecast."""
+        """The PV forecast (Wh: today, today from now on, and each day from
+        today) to PREVISTO, for shelly_emulator.py's "solo carica" and night
+        reserve; nothing without a fresh forecast."""
         if not self.meteo or adesso - self.meteo_ts > METEO_MAX_ETA:
             return
-        oggi, tutto, resto = locale(adesso).date(), 0.0, 0.0
+        oggi, tutto, resto, giorni = locale(adesso).date(), 0.0, 0.0, {}
         for o in self.meteo:
             d = locale(o["da"])
-            if d.date() != oggi:
+            if d.date() < oggi:
                 continue
             wh = o["gti"] * KWP * self.resa[d.hour]
+            g = d.date().isoformat()
+            giorni[g] = giorni.get(g, 0.0) + wh
+            if d.date() != oggi:
+                continue
             tutto += wh
             fine = o["da"] + 3600
             if fine > adesso:
                 resto += wh * (min(1.0, (fine - adesso) / 3600))
         v = {"ts": int(adesso), "meteo": int(self.meteo_ts), "giorno": oggi.isoformat(),
-             "giorno_wh": round(tutto), "resto_wh": round(resto)}
+             "giorno_wh": round(tutto), "resto_wh": round(resto),
+             "giorni": {g: round(wh) for g, wh in giorni.items()}}
         try:
             with open(PREVISTO + ".tmp", "w", encoding="utf-8") as f:
                 json.dump(v, f)

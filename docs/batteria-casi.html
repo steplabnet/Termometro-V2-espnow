@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Batteria: tutti i casi</title><style>
+:root{color-scheme:light;--line:#aeb7c2;--muted:#4b5563}
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:#1d2530;font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+main{max-width:1060px;margin:0 auto;padding:28px 20px 60px}
+h1{font-size:1.6rem;line-height:1.2;margin:0 0 .4rem}h2{font-size:1.15rem;margin:2rem 0 .4rem}
+p{max-width:80ch;margin:.3rem 0 .7rem}.nota{color:var(--muted);font-size:.88rem}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:.9rem}
+th,td{border:1px solid var(--line);padding:.42rem .55rem;text-align:left;vertical-align:top}
+thead th{background:#e9edf2}tbody th{background:#f6f7f9;white-space:nowrap}
+.n{white-space:nowrap;font-variant-numeric:tabular-nums}td small{display:block;color:var(--muted)}
+.stop{background:#fdecea}.free{background:#e7f6ec}.cap{background:#eef0fb}.rete{background:#fff1d6}
+@page{size:A4 portrait;margin:11mm}
+@media print{body{font-size:9.5pt}main{max-width:none;padding:0}.scroll{overflow:visible}h2{break-after:avoid;margin-top:1.1rem}h2+p{break-after:avoid}section,tr{break-inside:avoid}thead{display:table-header-group}table{font-size:8.5pt}th,td{padding:.2rem .4rem}}
+</style></head><body><main>
+<h1>Batteria: tutti i casi, per carica e sole previsto</h1>
+<p>Cosa fa la batteria (5,12 kWh) di notte e di giorno. Modalità inverno, impostazioni al 25/12/2026. Si parte dalla carica al tramonto del giorno 1 e dal sole previsto per il giorno 2.</p>
+
+<section><h2>1. La notte: dal tramonto del giorno 1 all'alba del giorno 2</h2>
+<p>Si decide una volta, al tramonto.</p>
+<div class="scroll"><table><thead><tr><th>Carica al tramonto</th><th>Giorno 2: 4 kWh o meno</th><th>Giorno 2: più di 4 kWh</th></tr></thead><tbody>
+<tr><th>16% o meno</th><td class="rete" colspan="2"><b>Carica dalla rete</b> a 800 W fino al 20%, poi non scarica</td></tr>
+<tr><th>Dal 17 al 20%</th><td class="stop" colspan="2"><b>Non scarica</b><small>Se scende al 16% si carica dalla rete</small></td></tr>
+<tr><th>Dal 21 al 79%</th><td class="stop"><b>Non scarica</b> fino all'alba</td><td class="cap"><b>Scarica fino al 20%</b><small>Potenza limitata, per durare fino alle 9</small></td></tr>
+<tr><th>80% o più</th><td class="cap"><b>Scarica fino al 40%</b>, poi si ferma fino all'alba<small>Potenza limitata, per arrivare alle 9 con il 40%</small></td><td class="cap"><b>Scarica fino al 20%</b><small>Potenza limitata, per arrivare alle 9 con 1 kWh</small></td></tr>
+</tbody></table></div>
+<p class="nota">Se manca la previsione vale la colonna "4 kWh o meno", finché non arriva. Il limite di potenza è l'energia da usare divisa per le ore fino alle 9, mai meno di 150 W.</p></section>
+
+<section><h2>2. Il giorno 2: solo carica o regole a orario?</h2>
+<p>Si decide una volta, all'alba. Se il sole previsto non basta a riempire la batteria è <b>solo carica</b>: fino al tramonto non scarica e prende solo il sole che avanza dalla casa.</p>
+<div class="scroll"><table><thead><tr><th rowspan="2">Carica all'alba</th><th rowspan="2">Manca al 100%</th><th colspan="5">Sole previsto per la giornata</th></tr><tr><th>1 kWh</th><th>2 kWh</th><th>3 kWh</th><th>4 kWh</th><th>5 kWh</th></tr></thead><tbody>
+<tr><th>25%</th><td class="n">3,8 kWh</td><td class="stop">Solo carica</td><td class="stop">Solo carica</td><td class="stop">Solo carica</td><td class="free">Regole a orario</td><td class="free">Regole a orario</td></tr>
+<tr><th>30%</th><td class="n">3,6 kWh</td><td class="stop">Solo carica</td><td class="stop">Solo carica</td><td class="stop">Solo carica</td><td class="free">Regole a orario</td><td class="free">Regole a orario</td></tr>
+<tr><th>40%</th><td class="n">3,1 kWh</td><td class="stop">Solo carica</td><td class="stop">Solo carica</td><td class="stop">Solo carica</td><td class="free">Regole a orario</td><td class="free">Regole a orario</td></tr>
+<tr><th>50%</th><td class="n">2,6 kWh</td><td class="stop">Solo carica</td><td class="stop">Solo carica</td><td class="free">Regole a orario</td><td class="free">Regole a orario</td><td class="free">Regole a orario</td></tr>
+<tr><th>60%</th><td class="n">2,0 kWh</td><td class="stop">Solo carica</td><td class="stop">Solo carica</td><td class="free">Regole a orario</td><td class="free">Regole a orario</td><td class="free">Regole a orario</td></tr>
+<tr><th>70%</th><td class="n">1,5 kWh</td><td class="stop">Solo carica</td><td class="free">Regole a orario</td><td class="free">Regole a orario</td><td class="free">Regole a orario</td><td class="free">Regole a orario</td></tr>
+<tr><th>80%</th><td class="n">1,0 kWh</td><td class="free">Regole a orario</td><td class="free">Regole a orario</td><td class="free">Regole a orario</td><td class="free">Regole a orario</td><td class="free">Regole a orario</td></tr>
+<tr><th>90%</th><td class="n">0,5 kWh</td><td class="free">Regole a orario</td><td class="free">Regole a orario</td><td class="free">Regole a orario</td><td class="free">Regole a orario</td><td class="free">Regole a orario</td></tr>
+</tbody></table></div>
+<p class="nota">Se durante la solo carica arriva all'80%, per il resto del giorno valgono le regole a orario. Al 20% o meno non scarica in nessun caso.</p></section>
+
+<section><h2>3. Le regole a orario</h2>
+<div class="scroll"><table><thead><tr><th>Quando</th><th>Carica</th><th>Cosa fa</th></tr></thead><tbody>
+<tr><th>Dall'alba ai primi 20 W di sole</th><td>Oltre il 20%</td><td class="free"><b>Nessun limite</b></td></tr>
+<tr><th rowspan="2">Mattina, fino alle 12</th><td>Sotto il 30%</td><td class="stop"><b>Non scarica</b>, riprende al 31%</td></tr>
+<tr><td>30% o più</td><td class="free"><b>Nessun limite</b></td></tr>
+<tr><th rowspan="2">Dalle 12 al tramonto</th><td>Sotto il 70%</td><td class="cap"><b>Scarica al massimo quanto produce il sole</b><small>Con meno di 150 W di sole non scarica; il limite finisce al 71%</small></td></tr>
+<tr><td>70% o più</td><td class="free"><b>Nessun limite</b></td></tr>
+</tbody></table></div></section>
+
+<section><h2>4. Esempi: dalla sera del giorno 1 al giorno 2</h2>
+<div class="scroll"><table><thead><tr><th>Carica al tramonto</th><th>Sole giorno 2</th><th>Notte</th><th>Carica all'alba</th><th>Giorno 2</th></tr></thead><tbody>
+<tr><th>15%</th><td class="n">3 kWh</td><td class="rete">Carica dalla rete fino al 20%</td><td class="n">circa 20%</td><td class="stop">Solo carica<small>mancano 4,1 kWh</small></td></tr>
+<tr><th>50%</th><td class="n">2 kWh</td><td class="stop">Non scarica</td><td class="n">circa 47%</td><td class="stop">Solo carica<small>mancano 2,7 kWh</small></td></tr>
+<tr><th>50%</th><td class="n">6 kWh</td><td class="cap">Scarica al massimo a circa 150 W, fino al 20%</td><td class="n">circa 20%</td><td class="free">Regole a orario<small>mancano 4,1 kWh</small></td></tr>
+<tr><th>75%</th><td class="n">3 kWh</td><td class="stop">Non scarica</td><td class="n">circa 72%</td><td class="free">Regole a orario<small>mancano 1,4 kWh</small></td></tr>
+<tr><th>80%</th><td class="n">2 kWh</td><td class="cap">Scarica al massimo a circa 150 W, fino al 40%</td><td class="n">circa 40%</td><td class="stop">Solo carica<small>mancano 3,1 kWh</small></td></tr>
+<tr><th>80%</th><td class="n">6 kWh</td><td class="cap">Scarica al massimo a circa 190 W</td><td class="n">circa 24%</td><td class="free">Regole a orario<small>mancano 3,9 kWh</small></td></tr>
+<tr><th>100%</th><td class="n">1 kWh</td><td class="cap">Scarica al massimo a circa 190 W</td><td class="n">circa 44%</td><td class="stop">Solo carica<small>mancano 2,9 kWh</small></td></tr>
+<tr><th>100%</th><td class="n">3,5 kWh</td><td class="cap">Scarica al massimo a circa 190 W</td><td class="n">circa 44%</td><td class="free">Regole a orario<small>mancano 2,9 kWh</small></td></tr>
+<tr><th>100%</th><td class="n">6 kWh</td><td class="cap">Scarica al massimo a circa 250 W</td><td class="n">circa 25%</td><td class="free">Regole a orario<small>mancano 3,8 kWh</small></td></tr>
+</tbody></table></div>
+<p class="nota">Stime con tramonto alle 16:30 e alba alle 7:52, se la casa chiede sempre almeno il limite di potenza. Con consumi più bassi all'alba ne resta di più. Quando non scarica perde circa 10 W per il proprio consumo.</p></section>
+
+<section><h2>5. Regole che vincono su tutte le altre</h2>
+<p>In ordine di precedenza.</p>
+<div class="scroll"><table><thead><tr><th>Caso</th><th>Cosa fa</th><th>Quando vale</th></tr></thead><tbody>
+<tr><th>Ricalibrazione avviata a mano</th><td class="rete"><b>Carica dalla rete</b> a 1000 W fino al 100%<small>Sospesa se il prelievo supera 2000 W</small></td><td>Inverno ed estate</td></tr>
+<tr><th>Carica al 16% o meno</th><td class="rete"><b>Carica dalla rete</b> a 800 W fino al 20%<small>Ridotta se il prelievo supera 1000 W</small></td><td>Solo inverno</td></tr>
+<tr><th>Carica al 20% o meno</th><td class="stop"><b>Non scarica</b>, riprende al 21%</td><td>Solo inverno</td></tr>
+<tr><th>Più di 3 giorni senza arrivare al 100%</th><td class="stop"><b>Calibrazione: non scarica</b>, giorno e notte, finché il sole non la riempie</td><td>Inverno ed estate</td></tr>
+<tr><th>La casa chiede meno di 150 W</th><td class="stop"><b>Non scarica</b>: ci pensa la rete<small>Non vale dal 99% in su</small></td><td>Inverno ed estate</td></tr>
+</tbody></table></div>
+<p><b>In estate</b> valgono ancora la riserva di notte (non scarica, o si ferma al 40%) e la solo carica. Non ci sono le regole a orario, il limite di potenza di notte, il blocco al 20% e la carica dalla rete al 16%.</p></section>
+</main></body></html>
